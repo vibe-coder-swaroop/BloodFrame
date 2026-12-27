@@ -1,0 +1,60 @@
+{
+  "style": "tilt_shift",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "fade_in_ms": 400,
+  "fade_out_ms": 600,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -22.0,
+  "captions_burn_in": true,
+  "caption_style": {
+    "font": "Inter",
+    "size": 21,
+    "color_hex": "#ecfdf5",
+    "accent_hex": "#34d399",
+    "bg_hex": "#065f46",
+    "bg_alpha": 228,
+    "position": "bottom",
+    "radius": 10.0,
+    "show_progress": true,
+    "word_highlight": false
+  },
+  "captions": [
+    { "start_ms": 300, "end_ms": 4300, "text": "Six a.m. One ferry. One bell." },
+    { "start_ms": 8800, "end_ms": 12700, "text": "Every green light speeds the town." },
+    { "start_ms": 13300, "end_ms": 17200, "text": "The seven-thirty crosses the harbor bridge." },
+    { "start_ms": 17800, "end_ms": 20700, "text": "By eight, the whole miniature world hums." }
+  ],
+  "layers": [
+    { "kind": "tilt_shift_city", "shape": "shot_twilight", "from": 0, "duration": 135 },
+    { "kind": "badge", "from": 0, "duration": 135, "x": 42, "y": 32, "title": "06:00  •  TIME-LAPSE" },
+
+    { "kind": "tilt_shift_city", "shape": "shot_title", "from": 135, "duration": 120 },
+    { "kind": "dissolve", "from": 129, "duration": 14 },
+    { "kind": "badge", "from": 135, "duration": 120, "x": 42, "y": 32, "title": "06:24  •  TIME-LAPSE" },
+    { "kind": "rich_text", "from": 142, "duration": 108, "x": 640, "y": 234, "align": "center", "title": "HARBOR MORNING", "size": 52, "weight": 800, "font": "Inter Display", "color_hex": "#fb7185", "grad_end_hex": "#67e8f9", "anim": "pop" },
+    { "kind": "rich_text", "from": 146, "duration": 104, "x": 640, "y": 318, "align": "center", "title": "A TILT-SHIFT MINIATURE", "size": 24, "weight": 700, "font": "Inter", "color_hex": "#fef9c3", "anim": "fade" },
+
+    { "kind": "tilt_shift_city", "shape": "shot_traffic", "from": 255, "duration": 135 },
+    { "kind": "dissolve", "from": 249, "duration": 14 },
+    { "kind": "badge", "from": 255, "duration": 135, "x": 42, "y": 32, "title": "07:08  •  TIME-LAPSE" },
+
+    { "kind": "tilt_shift_city", "shape": "shot_train", "from": 390, "duration": 135 },
+    { "kind": "dissolve", "from": 384, "duration": 14 },
+    { "kind": "badge", "from": 390, "duration": 135, "x": 42, "y": 32, "title": "07:32  •  EXPRESS" },
+
+    { "kind": "tilt_shift_city", "shape": "shot_drone", "from": 525, "duration": 105 },
+    { "kind": "dissolve", "from": 519, "duration": 14 },
+    { "kind": "badge", "from": 525, "duration": 105, "x": 42, "y": 32, "title": "08:00  •  OVERHEAD" },
+
+    { "kind": "tilt_shift_city", "shape": "shot_finale", "from": 630, "duration": 90 },
+    { "kind": "dissolve", "from": 624, "duration": 14 },
+    { "kind": "badge", "from": 630, "duration": 90, "x": 42, "y": 32, "title": "08:30  •  FINALE" },
+    { "kind": "rect", "from": 636, "duration": 84, "x": 350, "y": 252, "w": 580, "h": 190, "radius": 14, "color_hex": "#065f46", "alpha": 236, "border_hex": "#fbbf24", "border_width": 3.0 },
+    { "kind": "rich_text", "from": 640, "duration": 80, "x": 640, "y": 290, "align": "center", "title": "Harbor Morning", "size": 52, "weight": 800, "font": "Inter Display", "color_hex": "#ecfdf5", "anim": "pop" },
+    { "kind": "rich_text", "from": 644, "duration": 76, "x": 640, "y": 366, "align": "center", "title": "TILT-SHIFT MINIATURE  •  PURE BLOOD ENGINE", "size": 19, "weight": 700, "font": "Noto Mono", "color_hex": "#a7f3d0", "anim": "fade" }
+  ]
+}

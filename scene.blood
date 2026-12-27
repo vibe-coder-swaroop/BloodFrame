@@ -949,6 +949,10 @@ priv fn draw_layer_inner(
                 _ => draw_sketch_line(mut c, x0, y0, x0 + dw, y0 + dh, sw, stroke_col, jit, dlen, glen, tr.draw_on, layer.seed)
             }
         }
+        "tilt_shift_city" => {
+            let shot_name = if !layer.shape.is_empty() { layer.shape } else { "shot_traffic" }
+            draw_tilt_shift_city(mut c, shot_name, local_s, dur_s)
+        }
         "sequence" | "group" | "series" => {
             for ci in 0..layer.children.len() {
                 let child = layer.children[ci]
@@ -1163,6 +1167,9 @@ pub fn render_frame(
     apply_halftone(mut out_canvas, cfg_halftone(cfg, styles), cfg.halftone_cell, cfg_theme(cfg, styles).is_light)
     apply_dither(mut out_canvas, cfg_dither(cfg, styles), cfg.dither_levels)
     apply_scanlines(mut out_canvas, cfg_scanlines(cfg, styles))
+    if cfg.tilt_shift_blur > 0.005 {
+        apply_tilt_shift(mut out_canvas, cfg.tilt_shift_focus, cfg.tilt_shift_band, cfg.tilt_shift_blur)
+    }
     apply_vignette(mut out_canvas, cfg_vignette(cfg, styles))
     apply_grain(mut out_canvas, cfg_grain(cfg, styles), frame)
     apply_letterbox(mut out_canvas, cfg_letterbox(cfg, styles), Rgb { r: 6, g: 6, b: 8 })

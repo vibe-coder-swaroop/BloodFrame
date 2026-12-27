@@ -259,6 +259,9 @@ pub struct Config {
     pub bloom_threshold: f64 = 0.62
     pub pixelate: i64 = -1
     pub frame_step: i64 = -1
+    pub tilt_shift_blur: f64 = 0.0
+    pub tilt_shift_focus: f64 = 0.52
+    pub tilt_shift_band: f64 = 0.28
     pub chromatic: f64 = -1.0
     pub letterbox: f64 = -1.0
     pub sepia: f64 = -1.0

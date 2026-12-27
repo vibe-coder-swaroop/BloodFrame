@@ -118,7 +118,7 @@ pub fn sdk_gradient_rect(x: i64, y: i64, w: i64, h: i64, radius: u64, color_hex:
 pub fn engine_schema_json() -> str {
     let s = "{\n"
     s.push("  \"version\": \"0.11.0\",\n")
-    s.push("  \"layers\": [\"aurora_bg\",\"noise_bg\",\"wave_ribbon\",\"particles\",\"gradient_rect\",\"shape\",\"sketch_stroke\",\"rect\",\"glass_card\",\"rotated_card\",\"sliding_card\",\"badge\",\"rich_text\",\"typewriter\",\"text\",\"vector_text\",\"counter\",\"lower_third\",\"bar_chart\",\"line_chart\",\"ring_chart\",\"image\",\"svg\",\"video\",\"lottie\",\"mesh_3d\",\"audio_meter\",\"circle_pulse\",\"camera\",\"sequence\",\"group\",\"series\",\"iris\",\"dissolve\",\"flash\",\"line_wipe\",\"curtain\",\"clock_wipe\",\"slide_wipe\",\"dip_to_color\",\"light_leak\"],\n")
+    s.push("  \"layers\": [\"aurora_bg\",\"noise_bg\",\"wave_ribbon\",\"particles\",\"gradient_rect\",\"shape\",\"sketch_stroke\",\"rect\",\"glass_card\",\"rotated_card\",\"sliding_card\",\"badge\",\"rich_text\",\"typewriter\",\"text\",\"vector_text\",\"counter\",\"lower_third\",\"bar_chart\",\"line_chart\",\"ring_chart\",\"image\",\"svg\",\"video\",\"lottie\",\"mesh_3d\",\"tilt_shift_city\",\"audio_meter\",\"circle_pulse\",\"camera\",\"sequence\",\"group\",\"series\",\"iris\",\"dissolve\",\"flash\",\"line_wipe\",\"curtain\",\"clock_wipe\",\"slide_wipe\",\"dip_to_color\",\"light_leak\"],\n")
     s.push("  \"shapes\": [\"circle\",\"ellipse\",\"triangle\",\"diamond\",\"star\",\"polygon\",\"arrow\",\"heart\",\"callout\",\"rect\",\"path\"],\n")
     s.push("  \"sketch_shapes\": [\"line\",\"rect\",\"circle\",\"arrow\",\"underline\"],\n")
     s.push("  \"meshes_3d\": [\"cube\",\"pyramid\",\"octahedron\"],\n")
