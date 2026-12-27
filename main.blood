@@ -1,0 +1,578 @@
+namespace engine
+
+pub const WIDTH: u64 = 640
+pub const HEIGHT: u64 = 360
+pub const FPS: u64 = 30
+
+@derive(Copy)
+pub struct Rect {
+    pub x: u64
+    pub y: u64
+    pub w: u64
+    pub h: u64
+    pub r: u8
+    pub g: u8
+    pub b: u8
+}
+
+/// One data point for the bar chart scene.
+@derive(std.Json)
+pub struct BarItem {
+    pub label: str
+    pub value: u64
+}
+
+/// Everything a user can change without editing code.
+@derive(std.Json)
+pub struct Config {
+    pub title: str
+    pub label: str
+    pub subtitle: str
+    pub intro_frames: u64
+    pub chart_frames: u64
+    pub outro_frames: u64
+    pub accent_r: u8
+    pub accent_g: u8
+    pub accent_b: u8
+    pub bars: Vec<BarItem>
+}
+
+/// Parameters for a closed-form damped harmonic oscillator spring.
+@derive(Copy)
+pub struct Spring {
+    pub stiffness: f64
+    pub damping: f64
+    pub mass: f64
+}
+
+/// Default bouncy entrance spring (underdamped).
+pub fn spring_bouncy() -> Spring {
+    Spring { stiffness: 180.0, damping: 14.0, mass: 1.0 }
+}
+
+/// Snappy UI spring with minimal overshoot.
+pub fn spring_snappy() -> Spring {
+    Spring { stiffness: 260.0, damping: 24.0, mass: 1.0 }
+}
+
+/// Closed-form spring displacement from 0.0 toward 1.0 at `frame`.
+/// Pure function of `(frame, fps, cfg)` so frames can render in any order.
+/// Covers underdamped, critically damped, and overdamped regimes.
+pub fn spring_unit(frame: u64, fps: u64, cfg: Spring) -> f64 {
+    if frame == 0 {
+        return 0.0
+    }
+    if fps == 0 || cfg.stiffness <= 0.0 || cfg.mass <= 0.0 {
+        return 1.0
+    }
+    let t = frame.to_f64() / fps.to_f64()
+    let omega0 = std.f64.sqrt(cfg.stiffness / cfg.mass)
+    let zeta = cfg.damping / (2.0 * std.f64.sqrt(cfg.stiffness * cfg.mass))
+    let val = if zeta < 0.9999 {
+        let omega_d = omega0 * std.f64.sqrt(1.0 - zeta * zeta)
+        let decay = std.f64.exp(-zeta * omega0 * t)
+        let a = 1.0
+        let b = (zeta * omega0) / omega_d
+        1.0 - decay * (a * std.f64.cos(omega_d * t) + b * std.f64.sin(omega_d * t))
+    } else if zeta <= 1.0001 {
+        let decay = std.f64.exp(-omega0 * t)
+        1.0 - decay * (1.0 + omega0 * t)
+    } else {
+        let root = std.f64.sqrt(zeta * zeta - 1.0)
+        let r1 = -omega0 * (zeta - root)
+        let r2 = -omega0 * (zeta + root)
+        let c1 = r2 / (r2 - r1)
+        let c2 = -r1 / (r2 - r1)
+        1.0 - (c1 * std.f64.exp(r1 * t) + c2 * std.f64.exp(r2 * t))
+    }
+    if std.f64.is_finite(val) { val } else { 1.0 }
+}
+
+/// Maps `spring_unit` onto an integer range `[from, to]` (overshoot allowed).
+pub fn spring_value(frame: u64, fps: u64, cfg: Spring, from: i64, to: i64) -> i64 {
+    let p = spring_unit(frame, fps, cfg)
+    from + std.f64.round((to - from).to_f64() * p).to_i64()
+}
+
+/// Like Remotion's interpolate: 0 before `from`, `distance` after `from + len`, eased between.
+pub fn tween(frame: u64, from: u64, len: u64, distance: u64) -> u64 {
+    if len == 0 {
+        return if frame >= from { distance } else { 0 }
+    }
+    if frame <= from {
+        return 0
+    }
+    if frame >= from + len {
+        return distance
+    }
+    ease(frame - from, len, distance)
+}
+
+/// Smoothstep easing: maps t in 0..=end onto 0..=distance.
+/// Guards against zero `end` and clamps `t` at `end`.
+pub fn ease(t: u64, end: u64, distance: u64) -> u64 {
+    if end == 0 || t >= end {
+        return distance
+    }
+    let ratio = t.to_f64() / end.to_f64()
+    let s = ratio * ratio * (3.0 - 2.0 * ratio)
+    std.f64.round(distance.to_f64() * s).to_u64()
+}
+
+/// Pushes a rectangle clipped safely to `[0, WIDTH) x [0, HEIGHT)`.
+/// Handles negative/overshooting coordinates produced by underdamped springs.
+pub fn push_rect(x: i64, y: i64, w: i64, h: i64, r: u8, g: u8, b: u8, mut out: Vec<Rect>) {
+    if w <= 0 || h <= 0 {
+        return
+    }
+    let x0 = std.num.max(x, 0)
+    let y0 = std.num.max(y, 0)
+    let x1 = std.num.min(x + w, WIDTH.to_i64())
+    let y1 = std.num.min(y + h, HEIGHT.to_i64())
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    out.push(Rect {
+        x: x0.to_u64(),
+        y: y0.to_u64(),
+        w: (x1 - x0).to_u64(),
+        h: (y1 - y0).to_u64(),
+        r,
+        g,
+        b,
+    })
+}
+
+@derive(Copy)
+pub enum Clip {
+    SlidingSquare
+    LowerThird
+    BarChart
+    Curtain
+}
+
+/// A clip on the timeline: starts at frame `from`, lasts `duration` frames.
+@derive(Copy)
+pub struct Sequence {
+    pub clip: Clip
+    pub from: u64
+    pub duration: u64
+}
+
+/// Draws a clip at its own local frame `n` within `total` frames. Lists no services.
+pub fn clip_rects(clip: Clip, config: Config, n: u64, total: u64, mut out: Vec<Rect>) {
+    let last = if total > 1 { total - 1 } else { 0 }
+    match clip {
+        .SlidingSquare => {
+            // Spring-driven horizontal glide with subtle vertical drop-in.
+            let x = spring_value(n, FPS, spring_bouncy(), 40, 480)
+            let drop = spring_value(n, FPS, spring_snappy(), 60, 128)
+            // Soft shadow offset under square.
+            push_rect(x + 8, drop + 8, 84, 84, 10, 10, 20, mut out)
+            push_rect(x, drop, 84, 84, config.accent_r, config.accent_g, config.accent_b, mut out)
+            // Thin progress bar along the bottom edge of the intro.
+            let progress_w = ease(n, last, WIDTH - 80).to_i64()
+            push_rect(40, 324, (WIDTH - 80).to_i64(), 6, 40, 44, 68, mut out)
+            push_rect(40, 324, progress_w, 6, config.accent_r, config.accent_g, config.accent_b, mut out)
+        }
+        .LowerThird => {
+            // Slides in with a spring, holds steady, then exits cleanly over the final 15 frames.
+            let enter_x = spring_value(n, FPS, spring_bouncy(), -420, 40)
+            let exit_len = std.num.min(15, if total > 1 { total / 3 } else { 1 })
+            let exit_start = if total > exit_len { total - exit_len } else { 0 }
+            let exit_offset = tween(n, exit_start, exit_len, 460).to_i64()
+            let x = enter_x - exit_offset
+            let y: i64 = 240
+            // Backing panel & accent stripe.
+            push_rect(x, y, 390, 66, 28, 30, 50, mut out)
+            push_rect(x, y, 6, 66, config.accent_r, config.accent_g, config.accent_b, mut out)
+            text_color(config.label, x + 20, y + 12, 2, config.accent_r, config.accent_g, config.accent_b, mut out)
+            text_color(config.subtitle, x + 20, y + 36, 2, 235, 238, 248, mut out)
+        }
+        .BarChart => {
+            let chart_left: i64 = 60
+            let chart_right: i64 = 580
+            let baseline_y: i64 = 290
+            let max_bar_h: i64 = 175
+            let chart_w = chart_right - chart_left
+
+            // Subtle chart guide lines.
+            for step in 0..4 {
+                let gy = baseline_y - (step.to_i64() * max_bar_h) / 3
+                push_rect(chart_left, gy, chart_w, 1, 44, 48, 72, mut out)
+            }
+            // Baseline rule.
+            push_rect(chart_left, baseline_y, chart_w, 3, 180, 186, 210, mut out)
+
+            let count = config.bars.len()
+            if count == 0 {
+                return
+            }
+            let max_val: u64 = 0
+            for i in 0..count {
+                if config.bars[i].value > max_val {
+                    max_val = config.bars[i].value
+                }
+            }
+            if max_val == 0 {
+                max_val = 1
+            }
+
+            let slot_w = chart_w / count.to_i64()
+            let bar_w = std.num.max(12, (slot_w * 6) / 10)
+            for i in 0..count {
+                let delay = i * 6
+                let local = if n > delay { n - delay } else { 0 }
+                let target_h = (config.bars[i].value.to_f64() / max_val.to_f64()) * max_bar_h.to_f64()
+                let grown = spring_unit(local, FPS, spring_bouncy()) * target_h
+                let h = std.num.max(0, std.f64.round(grown).to_i64())
+                let bx = chart_left + i.to_i64() * slot_w + (slot_w - bar_w) / 2
+                let by = baseline_y - h
+                let is_peak = config.bars[i].value == max_val
+                let cr: u8 = if is_peak { config.accent_r } else { 69 }
+                let cg: u8 = if is_peak { config.accent_g } else { 180 }
+                let cb: u8 = if is_peak { config.accent_b } else { 160 }
+                push_rect(bx, by, bar_w, h, cr, cg, cb, mut out)
+
+                // Label below baseline.
+                let label = config.bars[i].label
+                let lw = ascii_char_count(label).to_i64() * 12
+                let lx = bx + (bar_w - lw) / 2
+                text_color(label, lx, baseline_y + 12, 2, 215, 220, 235, mut out)
+
+                // Value readout above bar once it begins rising.
+                if local >= 4 {
+                    let val_str = u64_to_str(config.bars[i].value)
+                    let vw = ascii_char_count(val_str).to_i64() * 12
+                    let vx = bx + (bar_w - vw) / 2
+                    text_color(val_str, vx, by - 20, 2, 255, 255, 255, mut out)
+                }
+            }
+        }
+        .Curtain => {
+            let w = 1 + ease(n, last, WIDTH - 1)
+            push_rect(0, 0, w.to_i64(), HEIGHT.to_i64(), 69, 180, 160, mut out)
+        }
+    }
+}
+
+/// Formats an unsigned integer as base-10 text without extra allocations.
+pub fn u64_to_str(v: u64) -> str {
+    let s = ""
+    std.text.push_u64(mut s, v)
+    s
+}
+
+/// Counts Unicode scalar values so typewriter slicing never splits a UTF-8 codepoint.
+pub fn prefix_chars(s: str, count: u64) -> str {
+    if count == 0 {
+        return ""
+    }
+    let seen: u64 = 0
+    let idx: u64 = 0
+    while idx < s.len() && seen < count {
+        let dec = std.text.decode_char(s, idx)
+        if dec.len == 0 {
+            break
+        }
+        idx = idx + dec.len
+        seen = seen + 1
+    }
+    s[0..idx].clone()
+}
+
+/// Counts printable/advanceable columns matching `text_color` (skips non-ASCII codepoints).
+pub fn ascii_char_count(s: str) -> u64 {
+    let count: u64 = 0
+    for c in s.chars() {
+        if c < 128 {
+            count = count + 1
+        }
+    }
+    count
+}
+
+/// 5x7 glyph, one byte per row, top row first. Unknown characters are blank.
+pub fn glyph(c: u8) -> u64 {
+    match c {
+        'A' => 0x0E11111F111111
+        'B' => 0x1E11111E11111E
+        'C' => 0x0E11101010110E
+        'D' => 0x1E11111111111E
+        'E' => 0x1F10101E10101F
+        'F' => 0x1F10101E101010
+        'G' => 0x0E11101713110F
+        'H' => 0x1111111F111111
+        'I' => 0x0E04040404040E
+        'J' => 0x0702020202120C
+        'K' => 0x11121418141211
+        'L' => 0x1010101010101F
+        'M' => 0x111B1515111111
+        'N' => 0x11111915131111
+        'O' => 0x0E11111111110E
+        'P' => 0x1E11111E101010
+        'Q' => 0x0E11111115120D
+        'R' => 0x1E11111E141211
+        'S' => 0x0F10100E01011E
+        'T' => 0x1F040404040404
+        'U' => 0x1111111111110E
+        'V' => 0x11111111110A04
+        'W' => 0x1111111515150A
+        'X' => 0x11110A040A1111
+        'Y' => 0x11110A04040404
+        'Z' => 0x1F01020408101F
+        '0' => 0x0E11131519110E
+        '1' => 0x040C040404040E
+        '2' => 0x0E11010204081F
+        '3' => 0x1F02040201110E
+        '4' => 0x02060A121F0202
+        '5' => 0x1F101E0101110E
+        '6' => 0x0608101E11110E
+        '7' => 0x1F010204080808
+        '8' => 0x0E11110E11110E
+        '9' => 0x0E11110F01020C
+        '.' => 0x00000000000004
+        ',' => 0x00000000000408
+        '!' => 0x04040404040004
+        '?' => 0x0E110102040004
+        '-' => 0x0000001F000000
+        ':' => 0x00040000000400
+        '/' => 0x01020204080810
+        '%' => 0x19190204081313
+        '_' => 0x0000000000001F
+        _ => 0
+    }
+}
+
+/// Adds a line of uppercase ASCII text in color `(r, g, b)`.
+/// Non-ASCII UTF-8 codepoints (e.g., Hindi, emoji) are safely skipped instead of crashing.
+pub fn text_color(s: str, x: i64, y: i64, size: u64, r: u8, g: u8, b: u8, mut out: Vec<Rect>) {
+    let sz = size.to_i64()
+    let col_idx: i64 = 0
+    for code in s.chars() {
+        if code >= 128 {
+            continue
+        }
+        let raw = code.to_u8()
+        let c = if raw >= 'a' && raw <= 'z' { raw - 32 } else { raw }
+        let bits = glyph(c)
+        for row in 0..7 {
+            for col in 0..5 {
+                if (bits >> ((6 - row) * 8 + 4 - col)) & 1 == 1 {
+                    let px = x + (col_idx * 6 + col.to_i64()) * sz
+                    let py = y + row.to_i64() * sz
+                    push_rect(px, py, sz, sz, r, g, b, mut out)
+                }
+            }
+        }
+        col_idx = col_idx + 1
+    }
+}
+
+/// Adds a line of white uppercase text as small squares of side `size`.
+pub fn text(s: str, x: u64, y: u64, size: u64, mut out: Vec<Rect>) {
+    text_color(s, x.to_i64(), y.to_i64(), size, 255, 255, 255, mut out)
+}
+
+pub fn total_frames(config: Config) -> u64 {
+    config.intro_frames + config.chart_frames + config.outro_frames
+}
+
+pub fn timeline(config: Config) -> Vec<Sequence> {
+    let out: Vec<Sequence> = []
+    if config.intro_frames > 0 {
+        out.push(Sequence { clip: .SlidingSquare, from: 0, duration: config.intro_frames })
+    }
+    if config.intro_frames > 10 {
+        out.push(Sequence { clip: .LowerThird, from: 10, duration: config.intro_frames - 10 })
+    }
+    if config.chart_frames > 0 {
+        out.push(Sequence { clip: .BarChart, from: config.intro_frames, duration: config.chart_frames })
+    }
+    if config.outro_frames > 0 {
+        out.push(Sequence { clip: .Curtain, from: config.intro_frames + config.chart_frames, duration: config.outro_frames })
+    }
+    out
+}
+
+pub fn active(s: Sequence, frame: u64) -> bool {
+    frame >= s.from && frame < s.from + s.duration
+}
+
+/// Pure scene graph function: depends only on `(config, frame)` with no services.
+pub fn scene(config: Config, frame: u64) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    out.push(Rect { x: 0, y: 0, w: WIDTH, h: HEIGHT, r: 18, g: 18, b: 32 })
+    let sequences = timeline(config)
+    for i in 0..sequences.len() {
+        if active(sequences[i], frame) {
+            clip_rects(sequences[i].clip, config, frame - sequences[i].from, sequences[i].duration, mut out)
+        }
+    }
+    // Typewriter title: one more Unicode scalar every 2 frames (UTF-8 safe).
+    let shown = std.num.min(frame / 2, ascii_char_count(config.title) + config.title.len())
+    text(prefix_chars(config.title, shown), 40, 36, 4, mut out)
+    out
+}
+
+/// Scales every pixel towards black. 255 leaves the frame unchanged.
+pub fn fade(mut frame: std.bytes.Bytes, level: u64) {
+    if level >= 255 {
+        return
+    }
+    let pixels = frame.slice_mut(0, frame.len())
+    for i in 0..pixels.len() {
+        pixels[i] = (pixels[i].to_u64() * level / 255).to_u8()
+    }
+}
+
+/// Renders one frame at a time, so memory does not grow with video length.
+pub fn render_frames(config: Config) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let total = total_frames(config)
+    let frame = std.bytes.Bytes.new()
+    for n in 0..total {
+        frame.clear()
+        draw(mut frame, scene(config, n), WIDTH, HEIGHT)
+        let level = std.num.min(tween(n, 0, 12, 255), 255 - tween(n + 12, total, 11, 255))
+        fade(mut frame, level)
+        std.sys.Stdio.write_out(frame.view_of())?
+    }
+}
+
+pub fn draw(mut video: std.bytes.Bytes, rects: Vec<Rect>, width: u64, height: u64) {
+    let start = video.len()
+    for i in 0..width * height * 3 {
+        video.push_byte(0)
+    }
+    let pixels = video.slice_mut(start, video.len())
+    for k in 0..rects.len() {
+        for y in rects[k].y..std.num.min(rects[k].y + rects[k].h, height) {
+            for x in rects[k].x..std.num.min(rects[k].x + rects[k].w, width) {
+                let at = (y * width + x) * 3
+                pixels[at] = rects[k].r
+                pixels[at + 1] = rects[k].g
+                pixels[at + 2] = rects[k].b
+            }
+        }
+    }
+}
+
+/// Writes raw RGB frames to stdout. render.sh pipes them into the encoder.
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let config: Config = std.json.decode(std.sys.Fs.read_text("video.json")?)?
+        render_frames(config)?
+    }
+}
+
+priv fn sample_config() -> Config {
+    let bars: Vec<BarItem> = []
+    bars.push(BarItem { label: "A", value: 25 })
+    bars.push(BarItem { label: "B", value: 100 })
+    Config {
+        title: "Hello!",
+        label: "DEMO",
+        subtitle: "v0.2",
+        intro_frames: 60,
+        chart_frames: 60,
+        outro_frames: 30,
+        accent_r: 230,
+        accent_g: 57,
+        accent_b: 70,
+        bars,
+    }
+}
+
+test "easing starts and ends in place and guards zero duration" {
+    assert ease(0, 89, 480) == 0
+    assert ease(89, 89, 480) == 480
+    assert ease(5, 0, 480) == 480
+    assert ease(120, 89, 480) == 480
+}
+
+test "spring starts at zero, overshoots when underdamped, and settles at one" {
+    let cfg = spring_bouncy()
+    assert spring_unit(0, 30, cfg) == 0.0
+    let peaked = false
+    for f in 1..30 {
+        if spring_unit(f, 30, cfg) > 1.01 {
+            peaked = true
+        }
+    }
+    assert peaked
+    let settled = spring_unit(90, 30, cfg)
+    assert std.f64.abs(settled - 1.0) < 0.01
+}
+
+test "critically damped and overdamped springs converge without overshoot" {
+    let crit = Spring { stiffness: 100.0, damping: 20.0, mass: 1.0 }
+    let over = Spring { stiffness: 100.0, damping: 32.0, mass: 1.0 }
+    for f in 0..90 {
+        assert spring_unit(f, 30, crit) <= 1.0001
+        assert spring_unit(f, 30, over) <= 1.0001
+    }
+    assert std.f64.abs(spring_unit(60, 30, crit) - 1.0) < 0.01
+    assert std.f64.abs(spring_unit(90, 30, over) - 1.0) < 0.02
+}
+
+test "a sequence is active only inside its range" {
+    let s = Sequence { clip: .Curtain, from: 60, duration: 30 }
+    assert !active(s, 59)
+    assert active(s, 60)
+    assert active(s, 89)
+    assert !active(s, 90)
+}
+
+test "text draws known glyphs and skips unknown and non-ASCII ones" {
+    let out: Vec<Rect> = []
+    text("I #", 0, 0, 1, mut out)
+    assert out.len() == 11
+    let utf8_out: Vec<Rect> = []
+    text("I नमस्ते!", 0, 0, 1, mut utf8_out)
+    assert utf8_out.len() == 17
+}
+
+test "prefix_chars slices safely on UTF-8 boundaries" {
+    assert prefix_chars("नमस्ते", 0) == ""
+    assert prefix_chars("नमस्ते", 2) == "नम"
+    assert prefix_chars("Hi!", 10) == "Hi!"
+}
+
+test "push_rect clips negative and offscreen bounds" {
+    let out: Vec<Rect> = []
+    push_rect(-20, -10, 50, 30, 255, 0, 0, mut out)
+    assert out.len() == 1
+    assert out[0].x == 0
+    assert out[0].y == 0
+    assert out[0].w == 30
+    assert out[0].h == 20
+    push_rect(700, 10, 50, 50, 0, 255, 0, mut out)
+    assert out.len() == 1
+}
+
+test "tween clamps at both ends" {
+    assert tween(0, 10, 20, 100) == 0
+    assert tween(20, 10, 20, 100) == 50
+    assert tween(99, 10, 20, 100) == 100
+}
+
+test "scene renders intro, overlapping lower third, bar chart, and curtain" {
+    let cfg = sample_config()
+    let intro = scene(cfg, 25)
+    let chart = scene(cfg, 80)
+    let curtain = scene(cfg, 130)
+    assert intro.len() > 20
+    assert chart.len() > 20
+    assert curtain.len() > 1
+}
+
+test "fade scales pixel values and leaves 255 unchanged" {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(200)
+    b.push_byte(100)
+    fade(mut b, 255)
+    assert b.view_of()[0] == 200
+    fade(mut b, 128)
+    assert b.view_of()[0] == 100
+    assert b.view_of()[1] == 50
+}

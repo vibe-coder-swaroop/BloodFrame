@@ -1,0 +1,125 @@
+# Build Plan: blood-video-engine
+
+A deterministic, code-to-video engine written in [Blood](https://github.com/anomalyco/blood) (`v0.0.25+`) — an alternative to Remotion designed around capability-enforced pure frame functions, native performance, zero browser dependency, and an eventual FFmpeg-free export pipeline.
+
+> **Original code & licensing note:** All engine code in this repository is written from scratch. Ideas are drawn from Remotion's public programming model and [lemomo-ai/lemo-opuscar](https://github.com/lemomo-ai/lemo-opuscar)'s `TECHNIQUE.md` / `DIRECTOR.md` guides. No code or assets are copied from either project.
+
+---
+
+## 1. Core Architectural Principles
+
+1. **The picture is a pure function of `(config, frame)`** *(Remotion + Lemo-Opuscar)*
+   - `scene(config, frame)` and all clip functions declare **no capabilities** (`needs {}` / `caps: []`) and no errors (`fails {}`).
+   - They cannot read the filesystem, system clock, network, or unseeded randomness.
+   - Any frame `n` can be rendered independently, in any order, across worker threads or cached safely.
+2. **One timeline drives everything** *(Lemo-Opuscar)*
+   - Clips are placed on a single timeline via `Sequence { clip, from, duration }`, each counting its own local frame from `0`.
+   - Future audio cues, beat grids, subtitles, and `readcheck` hold-duration verification read from this exact same timeline definition.
+3. **Strict encoder boundary**
+   - The Blood binary emits raw RGB24 frames to stdout (`render_frames`).
+   - Today, `render.sh` is the **only** file that invokes `ffmpeg`. Swapping FFmpeg out for a native Blood exporter (GIF, MJPEG AVI, FFV1, or minimal H.264/MP4) requires zero changes to scene code.
+4. **Streaming memory footprint**
+   - Frames are rendered, faded, and flushed one at a time, so RAM usage stays constant regardless of video length, and piping directly to the encoder eliminates multi-GB intermediate `.rgb` files.
+5. **Leverage Blood's pure standard packages**
+   - `anomalyco/blood` (`v0.0.25`) ships pure-Blood, zero-FFI, `caps: []` packages directly relevant to this engine:
+     - `pkg/motion` — closed-form springs, motion tokens, easing curves, `flow` paths
+     - `pkg/timeline` — drift-free nanosecond timebases, rational frame rates, shutter sampling, `EditClock`, `TimeRamp`
+     - `pkg/image` — PNG/JPEG/GIF/WebP/BMP/QOI/PPM encode & decode (incl. JPEG 4:2:0 baseline for MJPEG AVI!), Lanczos resize/resample, SIMD `image.diff` for golden-frame regression testing
+     - `pkg/svg` — SVG 1.1 parser & analytic anti-aliased RGBA8 CPU rasterizer
+     - `pkg/color` — Oklab, Rec.709, Display P3, ACES, `.cube` 3D LUTs, CSS/hex/OKLCH color parsing
+     - `pkg/audio` — WAV encode/decode (PCM 8/16/24/32 & float), DSP synths, SFX, mixers, Foley-to-beat sync, BS.1770-4 LUFS verifier
+     - `pkg/ffv1` — pure-Blood lossless FFV1 video codec
+     - `pkg/shader` — WGSL fragment shaders runnable on CPU (and GPU later)
+     - `pkg/ui` — native cross-platform desktop/web windows for future live preview
+
+---
+
+## 2. Current Status (`v0.2.0`)
+
+Completed milestones from prototype through `v0.2.0`:
+
+- [x] **Prototype v0.0.1:** Moving rectangle rendered in Blood 0.0.25, eased, piped to FFmpeg (`out.mp4`).
+- [x] **Streaming & Timeline:** Frame-by-frame streaming (`O(1)` memory) and `Sequence` timeline supporting overlapping clips.
+- [x] **Built-in Bitmap Font:** 5×7 uppercase ASCII + digits + basic punctuation (`glyph`, `text`, `text_color`).
+- [x] **JSON Template Engine:** `@derive(std.Json)` config (`video.json`) for zero-recompile video variants, typewriter title, fade-in/fade-out, and `tween()` (inspired by Remotion's `interpolate`).
+- [x] **Zero Temp File Streaming:** Blood writes raw RGB24 to stdout; `render.sh` pipes straight into FFmpeg.
+- [x] **v0.2.0 — Spring & Data-Driven Scenes:**
+  - Closed-form damped harmonic oscillator (`Spring`, `spring_unit`, `spring_value`) supporting underdamped, critically damped, and overdamped regimes with zero inter-frame state.
+  - Bounds-safe signed clipping helper (`push_rect`) for spring overshoot past frame edges.
+  - `Clip.LowerThird` overlapping the intro with spring enter, hold, and eased exit driven by `label` and `subtitle` in `video.json`.
+  - `Clip.BarChart` with staggered spring growth, auto-scaling, accent peak highlight, guide rules, labels, and value readouts driven by `bars` in `video.json`.
+  - UTF-8-safe typewriter slicing (`prefix_chars`) and non-ASCII skipping in `text_color` (prevents crashes on Hindi/emoji inputs).
+  - Zero-duration and edge-case guards in `ease`, `tween`, `clip_rects`, and `timeline`.
+  - Expanded Blood unit tests (10 tests covering springs, easing, UTF-8 safety, clipping, fade, and scene composition).
+
+---
+
+## 3. Phased Roadmap
+
+### Phase 1 — Core Engine Polish (`v0.3.0`)
+- [ ] Configurable `width`, `height`, `fps`, and background/theme palette in `video.json` (passed cleanly to `render.sh` via header or CLI flags).
+- [ ] Full declarative scene list in JSON (array of typed layers/sequences so users can author arbitrary timelines without editing `.blood` files).
+- [ ] Richer primitives: rounded rectangles, circles/ellipses, anti-aliased lines, linear gradients, alpha blending (`Rgba`), and drop shadows.
+- [ ] Adopt `pkg/motion` and `pkg/timeline` for rational frame rates (23.976 / 24 / 29.97 / 30 / 60 fps), motion-blur sub-frame shutter taps, and designer spring tokens.
+- [ ] Single-frame CLI mode (`--frame N` / `--range a:b:step`) for fast contact-sheet inspection (from Lemo-Opuscar's review loop).
+- [ ] Readability check (`readcheck`): verify every on-screen text stays visible long enough to read (inspired by Lemo-Opuscar: `letters / 15 + 1.5s` for English).
+
+### Phase 2 — Assets, Color, Typography & Multilingual Text (`v0.4.0`)
+- [ ] Integrate `pkg/image` for PNG/JPEG/WebP image layers, cover/contain fitting, and Lanczos resizing.
+- [ ] Integrate `pkg/svg` for crisp vector icons, logos, charts, and diagrams.
+- [ ] Integrate `pkg/color` for hex/OKLCH CSS colors, linear-light alpha blending, and `.cube` LUT color grading.
+- [ ] Proper TrueType/OpenType font rasterization & HarfBuzz-style shaping (unlocking **Hindi/Devanagari**, CJK, Arabic, and color emoji — the hardest gap vs. browser-based Remotion).
+- [ ] Camera rig (`world -> screen` transform): push, pull, pan, zoom, and parallax layers (from Lemo-Opuscar: "every effect follows one world→screen function").
+- [ ] Transitions grammar: wipe, iris, cross-dissolve, slide, zoom-through, and shutter flash.
+
+### Phase 3 — Audio, Captions & Beat Sync (`v0.5.0`)
+- [ ] Unified cue/event export (`EV` list emitted from the timeline for every transition, hit, pop, and text reveal).
+- [ ] Integrate `pkg/audio` to decode/trim/volume-adjust/mix WAV tracks and synthesize procedural SFX (clicks, whooshes, thumps) placed at exact frame offsets.
+- [ ] Subtitle engine: import/export `.srt`, styled burned-in captions, word-level highlight synced to timestamps.
+- [ ] Audio-reactive animation: extract RMS / FFT bands via `pkg/audio` into pure per-frame envelope tables so scenes remain deterministic and capability-free.
+- [ ] Automated loudness QA using `pkg/audio/verify` (target −14 LUFS, true-peak ceiling) and blank-frame detection.
+
+### Phase 4 — Speed: Parallelism & Incremental Caching (`v0.6.0`)
+- [ ] Because `scene(config, frame)` declares no services, fan out frame chunks across CPU cores using Blood's structured concurrency (`PoolTasks`) and reorder packets for streaming output.
+- [ ] Content-addressed scene/frame cache: hash `(clip, config_slice, local_frame)` so editing one clip only re-renders affected frames.
+- [ ] CPU shader/post-processing pass using `pkg/shader` (film grain, vignette, chromatic aberration, CRT, bloom). Note from Lemo-Opuscar: keep optional grain at encode time to preserve compression efficiency.
+- [ ] Performance profiling & zero-alloc hot loops using `blood profile`, `blood bench`, and `@budget`.
+
+### Phase 5 — FFmpeg-Free Native Exporter (`v0.7.0`–`v1.0.0`)
+Define an `Exporter` interface behind `render_frames` so FFmpeg becomes optional:
+
+| Stage | Format | Implementation Strategy | Trade-off |
+| --- | --- | --- | --- |
+| 1 | **GIF** | `pkg/image.gif_encode` + color quantizer / median-cut palette | Easy, universal preview, 256 colors, no audio |
+| 2 | **AVI (MJPEG + PCM)** | RIFF/AVI writer in Blood + `pkg/image.jpeg_encode_420` + 16-bit PCM WAV from `pkg/audio` | Real video with sound, zero external tools; ~1–2 GB container limit |
+| 3 | **FFV1 (Lossless)** | `pkg/ffv1` wrapped in Matroska/AVI | Pure-Blood lossless archival master |
+| 4 | **MP4 (Stage 1: I_PCM)** | Pure-Blood ISO BMFF (`ftyp`/`moov`/`mdat`) muxer + H.264 Annex-B / AVCC `I_PCM` raw macroblocks | Valid silent MP4 without FFmpeg, huge files |
+| 5 | **MP4 (Stage 2–3)** | Intra prediction + integer DCT + quantization + CAVLC, then P_Skip blocks for static motion-graphics backgrounds | Practical file sizes for motion graphics |
+| 6 | **MP4 (Stage 4 + Audio)** | Motion search (optional) + AAC encoder (or OS hardware encoder fallback) | Full FFmpeg replacement |
+
+> **Patent reminder:** H.264 and AAC can involve patent licensing depending on distribution and commercial use. Evaluate licensing (or consider royalty-free codecs like AV1/VP9/FFV1) before shipping a commercial product.
+
+### Phase 6 — Live Preview, Templates & Bulk SaaS (`v1.1+`)
+- [ ] Native desktop live-preview window using `pkg/ui` with timeline scrubber and hot-reload on `video.json` / `.blood` changes.
+- [ ] CLI batch renderer: CSV/JSONL rows -> hundreds of personalized videos from one template.
+- [ ] Automated contact-sheet QA tool + golden-frame regression suite using `pkg/image.diff`.
+- [ ] Optional HTTP rendering service using `pkg/http` for cloud/API bulk generation.
+- [ ] WebAssembly target preview (`--target wasm32`) reusing the exact same pure `scene()` code.
+
+---
+
+## 4. Testing & Quality Bar
+
+Every change must pass:
+```sh
+blood check
+blood test
+blood lint
+bash render.sh out/test.mp4
+```
+
+Visual review loop (adapted from Lemo-Opuscar):
+1. Extract key frames at scene transitions (e.g., intro + lower third, bar chart rise/settled, curtain wipe) via `ffmpeg -ss ... -frames:v 1` (or `--frame` mode in Phase 1).
+2. Inspect contact sheets to verify legibility, contrast, alignment, clipping, and spring timing.
+3. Verify video metadata with `ffprobe` (resolution, pixel format `yuv420p`, fps, frame count, duration).
+4. Once `pkg/image.diff` is wired in, maintain golden PNG frames for regression tests with `DiffOptions.within(1)`.

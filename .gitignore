@@ -1,0 +1,13 @@
+# Build artifacts & rendered media
+engine-bin
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.gif
+*.rgb
+*.wav
+*.png
+out/
+.blood/

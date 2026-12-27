@@ -1,0 +1,17 @@
+{
+  "title": "Make videos with code!",
+  "label": "BLOOD ENGINE",
+  "subtitle": "Pure frame rendering v0.2",
+  "intro_frames": 75,
+  "chart_frames": 90,
+  "outro_frames": 30,
+  "accent_r": 230,
+  "accent_g": 57,
+  "accent_b": 70,
+  "bars": [
+    { "label": "V1", "value": 30 },
+    { "label": "V2", "value": 55 },
+    { "label": "V3", "value": 72 },
+    { "label": "V4", "value": 96 }
+  ]
+}

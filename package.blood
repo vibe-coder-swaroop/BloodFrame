@@ -1,0 +1,5 @@
+Package {
+    name: "engine"
+    version: "0.2.0"
+    entry: "engine.main"
+}
