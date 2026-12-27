@@ -1,0 +1,87 @@
+{
+  "style": "thermal_camera",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "duotone_dark_hex": "#0b0429",
+  "duotone_light_hex": "#fef08a",
+  "duotone_strength": 0.55,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 165
+    },
+    {
+      "kind": "rich_text",
+      "from": 0,
+      "duration": 300,
+      "x": 86,
+      "y": 54,
+      "title": "IR-CAM  04   [IRONBOW]",
+      "size": 24,
+      "weight": 700,
+      "font": "Noto Mono",
+      "anim": "fade"
+    },
+    {
+      "kind": "counter",
+      "from": 0,
+      "duration": 300,
+      "x": 1194,
+      "y": 54,
+      "align": "right",
+      "from_val": 21.4,
+      "to_val": 88.6,
+      "suffix": " C",
+      "decimals": 1,
+      "size": 28,
+      "weight": 700,
+      "font": "Noto Mono",
+      "color_hex": "#fef08a"
+    },
+    {
+      "kind": "mesh_3d",
+      "shape": "cube",
+      "from": 0,
+      "duration": 300,
+      "x": 640,
+      "y": 360,
+      "size": 135,
+      "color_hex": "#ff6a00",
+      "edge_hex": "#fef08a",
+      "wireframe": true
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "circle",
+      "from": 12,
+      "duration": 288,
+      "x": 640,
+      "y": 360,
+      "size": 310,
+      "stroke_width": 2.0,
+      "dash_len": 14.0,
+      "gap_len": 10.0,
+      "color_hex": "#fef08a"
+    },
+    {
+      "kind": "rich_text",
+      "from": 0,
+      "duration": 300,
+      "x": 86,
+      "y": 626,
+      "title": "LOCK: TRACKING   \u2022   EMISSIVITY 0.95",
+      "size": 22,
+      "weight": 600,
+      "font": "Noto Mono",
+      "anim": "fade"
+    }
+  ]
+}

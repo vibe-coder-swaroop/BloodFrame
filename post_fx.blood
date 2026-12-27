@@ -273,7 +273,228 @@ pub fn apply_grid_overlay(mut c: Canvas, mode: str, col: Rgb, accent: Rgb, is_li
             stroke_line(mut c, 22.0, (ch_i - 22).to_f64() - len, 22.0 + len, (ch_i - 22).to_f64(), 2.0, rgba(accent, 210))
             stroke_line(mut c, (cw_i - 22).to_f64() - len, (ch_i - 22).to_f64(), (cw_i - 22).to_f64(), (ch_i - 22).to_f64() - len, 2.0, rgba(accent, 210))
         }
+        "brackets" => {
+            // Instrument / thermal camera corner reticles and subtle crosshair ticks.
+            let bc = rgba(accent, 210)
+            let mc = rgba(col, 95)
+            let pad: f64 = 30.0
+            let arm: f64 = 42.0
+            let w_f = cw.to_f64()
+            let h_f = ch.to_f64()
+            stroke_line(mut c, pad, pad, pad + arm, pad, 2.5, bc)
+            stroke_line(mut c, pad, pad, pad, pad + arm, 2.5, bc)
+            stroke_line(mut c, w_f - pad, pad, w_f - pad - arm, pad, 2.5, bc)
+            stroke_line(mut c, w_f - pad, pad, w_f - pad, pad + arm, 2.5, bc)
+            stroke_line(mut c, pad, h_f - pad, pad + arm, h_f - pad, 2.5, bc)
+            stroke_line(mut c, pad, h_f - pad, pad, h_f - pad - arm, 2.5, bc)
+            stroke_line(mut c, w_f - pad, h_f - pad, w_f - pad - arm, h_f - pad, 2.5, bc)
+            stroke_line(mut c, w_f - pad, h_f - pad, w_f - pad, h_f - pad - arm, 2.5, bc)
+            let mx = w_f * 0.5
+            let my = h_f * 0.5
+            stroke_line(mut c, mx - 18.0, my, mx - 5.0, my, 1.5, mc)
+            stroke_line(mut c, mx + 5.0, my, mx + 18.0, my, 1.5, mc)
+            stroke_line(mut c, mx, my - 18.0, mx, my - 5.0, 1.5, mc)
+            stroke_line(mut c, mx, my + 5.0, mx, my + 18.0, 1.5, mc)
+        }
+        "terminal" => {
+            stroke_rounded_rect(mut c, 28, 24, cw_i - 56, ch_i - 48, 10.0, 2.0, rgba(accent, 145))
+            stroke_line(mut c, 28.0, 62.0, (cw_i - 28).to_f64(), 62.0, 1.5, rgba(accent, 110))
+            fill_circle(mut c, 54.0, 43.0, 6.0, rgba(accent, 180))
+            fill_circle(mut c, 74.0, 43.0, 6.0, rgba(col, 110))
+            fill_circle(mut c, 94.0, 43.0, 6.0, rgba(col, 70))
+        }
+        "pixel" => {
+            let step: i64 = 16
+            let pc = Rgba { r: col.r, g: col.g, b: col.b, a: 14 }
+            let x: i64 = step
+            while x < cw_i {
+                stroke_line(mut c, x.to_f64(), 0.0, x.to_f64(), ch.to_f64(), 1.0, pc)
+                x = x + step
+            }
+            let y: i64 = step
+            while y < ch_i {
+                stroke_line(mut c, 0.0, y.to_f64(), cw.to_f64(), y.to_f64(), 1.0, pc)
+                y = y + step
+            }
+        }
         _ => {}
+    }
+}
+
+/// Nearest-neighbor pixelation pass (`block_px` >= 2) for retro game / pixel-art styles.
+pub fn apply_pixelate(mut c: Canvas, block_px: u64) {
+    if block_px <= 1 {
+        return
+    }
+    let blk = std.num.min(block_px, 24)
+    let cw = c.width
+    let ch = c.height
+    let src = c.pixels.clone()
+    let sv = src.view_of()
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in 0..ch {
+        let sy = std.num.min((py / blk) * blk + blk / 2, ch - 1)
+        for pxx in 0..cw {
+            let sx = std.num.min((pxx / blk) * blk + blk / 2, cw - 1)
+            let sat = (sy * cw + sx) * 3
+            let dat = (py * cw + pxx) * 3
+            px[dat] = sv[sat]
+            px[dat + 1] = sv[sat + 1]
+            px[dat + 2] = sv[sat + 2]
+        }
+    }
+}
+
+/// Fast bright-pass soft bloom glow (4x downsampled box-blurred highlights added back).
+pub fn apply_bloom(mut c: Canvas, strength: f64, threshold: f64) {
+    let s = std.f64.clamp(strength, 0.0, 1.5)
+    if s <= 0.005 {
+        return
+    }
+    let th = std.f64.clamp(threshold, 0.1, 0.98)
+    let cw = c.width
+    let ch = c.height
+    let dw = std.num.max(1, cw / 4)
+    let dh = std.num.max(1, ch / 4)
+    let gsize = dw * dh * 3
+    let bright: Vec<f64> = Vec.filled(gsize, 0.0)
+    let btmp: Vec<f64> = Vec.filled(gsize, 0.0)
+    let inv_scale = 1.0 / (1.0 - th)
+    {
+        let sv = c.pixels.view_of()
+        let bv = bright.items.slice_mut(0, gsize)
+        for dy in 0..dh {
+            let sy = std.num.min(dy * 4 + 2, ch - 1)
+            for dx in 0..dw {
+                let sx = std.num.min(dx * 4 + 2, cw - 1)
+                let sat = (sy * cw + sx) * 3
+                let r = sv[sat].to_f64() / 255.0
+                let g = sv[sat + 1].to_f64() / 255.0
+                let b = sv[sat + 2].to_f64() / 255.0
+                let luma = r * 0.299 + g * 0.587 + b * 0.114
+                if luma > th {
+                    let gain = std.f64.clamp((luma - th) * inv_scale, 0.0, 1.0)
+                    let dat = (dy * dw + dx) * 3
+                    bv[dat] = r * gain
+                    bv[dat + 1] = g * gain
+                    bv[dat + 2] = b * gain
+                }
+            }
+        }
+    }
+
+    // Horizontal + vertical 5-tap separable blur in downsampled glow buffer.
+    let dw_i = dw.to_i64()
+    let dh_i = dh.to_i64()
+    {
+        let tv = btmp.items.slice_mut(0, gsize)
+        let br = bright.view_of()
+        for dy in 0..dh {
+            for dx in 0..dw {
+                let r: f64 = 0.0
+                let g: f64 = 0.0
+                let b: f64 = 0.0
+                let dxi = dx.to_i64()
+                for k in 0..5 {
+                    let xx = std.num.clamp(dxi + k.to_i64() - 2, 0, dw_i - 1).to_u64()
+                    let at = (dy * dw + xx) * 3
+                    r = r + br[at]
+                    g = g + br[at + 1]
+                    b = b + br[at + 2]
+                }
+                let dat = (dy * dw + dx) * 3
+                tv[dat] = r * 0.2
+                tv[dat + 1] = g * 0.2
+                tv[dat + 2] = b * 0.2
+            }
+        }
+    }
+    {
+        let bv2 = bright.items.slice_mut(0, gsize)
+        let tv_ro = btmp.view_of()
+        for dy in 0..dh {
+            let dyi = dy.to_i64()
+            for dx in 0..dw {
+                let r: f64 = 0.0
+                let g: f64 = 0.0
+                let b: f64 = 0.0
+                for k in 0..5 {
+                    let yy = std.num.clamp(dyi + k.to_i64() - 2, 0, dh_i - 1).to_u64()
+                    let at = (yy * dw + dx) * 3
+                    r = r + tv_ro[at]
+                    g = g + tv_ro[at + 1]
+                    b = b + tv_ro[at + 2]
+                }
+                let dat = (dy * dw + dx) * 3
+                bv2[dat] = r * 0.2
+                bv2[dat + 1] = g * 0.2
+                bv2[dat + 2] = b * 0.2
+            }
+        }
+    }
+
+    let br_final = bright.view_of()
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in 0..ch {
+        let dy = std.num.min(py / 4, dh - 1)
+        for pxx in 0..cw {
+            let dx = std.num.min(pxx / 4, dw - 1)
+            let gat = (dy * dw + dx) * 3
+            let at = (py * cw + pxx) * 3
+            let nr = px[at].to_f64() + br_final[gat] * 255.0 * s
+            let ng = px[at + 1].to_f64() + br_final[gat + 1] * 255.0 * s
+            let nb = px[at + 2].to_f64() + br_final[gat + 2] * 255.0 * s
+            px[at] = std.f64.round(std.f64.clamp(nr, 0.0, 255.0)).to_u8()
+            px[at + 1] = std.f64.round(std.f64.clamp(ng, 0.0, 255.0)).to_u8()
+            px[at + 2] = std.f64.round(std.f64.clamp(nb, 0.0, 255.0)).to_u8()
+        }
+    }
+}
+
+priv fn bayer4(x: u64, y: u64) -> f64 {
+    let idx = (y % 4) * 4 + (x % 4)
+    let v: f64 = match idx {
+        0 => 0.0
+        1 => 8.0
+        2 => 2.0
+        3 => 10.0
+        4 => 12.0
+        5 => 4.0
+        6 => 14.0
+        7 => 6.0
+        8 => 3.0
+        9 => 11.0
+        10 => 1.0
+        11 => 9.0
+        12 => 15.0
+        13 => 7.0
+        14 => 13.0
+        _ => 5.0
+    }
+    (v + 0.5) / 16.0 - 0.5
+}
+
+/// Ordered 4x4 Bayer dithering with configurable quantization levels per channel.
+pub fn apply_dither(mut c: Canvas, strength: f64, levels: u64) {
+    let s = std.f64.clamp(strength, 0.0, 1.0)
+    if s <= 0.005 {
+        return
+    }
+    let lv = std.num.max(2, std.num.min(levels, 32)).to_f64()
+    let step = 255.0 / (lv - 1.0)
+    let cw = c.width
+    let ch = c.height
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in 0..ch {
+        for pxx in 0..cw {
+            let bias = bayer4(pxx, py) * step * 0.85
+            let at = (py * cw + pxx) * 3
+            for ch_i in 0..3 {
+                let orig = px[at + ch_i].to_f64()
+                let q = std.f64.clamp(std.f64.round((orig + bias) / step) * step, 0.0, 255.0)
+                px[at + ch_i] = std.f64.round(std.f64.lerp(orig, q, s)).to_u8()
+            }
+        }
     }
 }
 

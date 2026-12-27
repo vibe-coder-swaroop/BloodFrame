@@ -205,6 +205,11 @@ pub struct Layer {
     pub stagger_ms: u64 = 90
     pub spectrum: bool = false
     pub video_frames: u64 = 0
+    pub jitter: f64 = 0.0
+    pub dash_len: f64 = 0.0
+    pub gap_len: f64 = 0.0
+    pub draw_on: f64 = 1.0
+    pub seed: u64 = 1
     pub tracks: Vec<PropertyTrack> = []
     pub color_tracks: Vec<ColorTrack> = []
     pub children: Vec<Layer> = []
@@ -248,6 +253,12 @@ pub struct Config {
     pub halftone: f64 = -1.0
     pub halftone_cell: u64 = 8
     pub scanlines: f64 = -1.0
+    pub dither: f64 = -1.0
+    pub dither_levels: u64 = 5
+    pub bloom: f64 = -1.0
+    pub bloom_threshold: f64 = 0.62
+    pub pixelate: i64 = -1
+    pub frame_step: i64 = -1
     pub chromatic: f64 = -1.0
     pub letterbox: f64 = -1.0
     pub sepia: f64 = -1.0
@@ -526,6 +537,28 @@ pub fn cfg_halftone(cfg: Config, styles: StyleRegistry) -> f64 {
 
 pub fn cfg_scanlines(cfg: Config, styles: StyleRegistry) -> f64 {
     if cfg.scanlines >= 0.0 { cfg.scanlines } else { cfg_theme(cfg, styles).scanlines }
+}
+
+pub fn cfg_dither(cfg: Config, styles: StyleRegistry) -> f64 {
+    if cfg.dither >= 0.0 { cfg.dither } else { cfg_theme(cfg, styles).dither }
+}
+
+pub fn cfg_bloom(cfg: Config, styles: StyleRegistry) -> f64 {
+    if cfg.bloom >= 0.0 { cfg.bloom } else { cfg_theme(cfg, styles).bloom }
+}
+
+pub fn cfg_pixelate(cfg: Config, styles: StyleRegistry) -> u64 {
+    if cfg.pixelate >= 1 { cfg.pixelate.to_u64() } else { cfg_theme(cfg, styles).pixelate }
+}
+
+pub fn cfg_frame_step(cfg: Config, styles: StyleRegistry) -> u64 {
+    if cfg.frame_step >= 1 {
+        cfg.frame_step.to_u64()
+    } else if cfg_theme(cfg, styles).frame_step >= 1 {
+        cfg_theme(cfg, styles).frame_step
+    } else {
+        1
+    }
 }
 
 pub fn cfg_chromatic(cfg: Config, styles: StyleRegistry) -> f64 {

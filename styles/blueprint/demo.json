@@ -1,0 +1,144 @@
+{
+  "style": "blueprint",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -24.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "badge",
+      "from": 0,
+      "duration": 300,
+      "x": 76,
+      "y": 58,
+      "title": "SPEC 01  \u2022  DRAFTING GRID"
+    },
+    {
+      "kind": "rich_text",
+      "from": 6,
+      "duration": 294,
+      "x": 76,
+      "y": 122,
+      "title": "Modular Frame",
+      "subtitle": "Precision line diagrams in pure Blood",
+      "size": 58,
+      "weight": 700,
+      "anim": "wipe_left"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "rect",
+      "from": 10,
+      "duration": 290,
+      "x": 76,
+      "y": 286,
+      "w": 610,
+      "h": 286,
+      "stroke_width": 2.5,
+      "color_hex": "#7dd3fc",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            75
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "arrow",
+      "from": 35,
+      "duration": 265,
+      "x": 116,
+      "y": 428,
+      "w": 520,
+      "h": 0,
+      "stroke_width": 2.5,
+      "dash_len": 12.0,
+      "gap_len": 7.0,
+      "color_hex": "#facc15",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            60
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "crisp"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "circle",
+      "from": 50,
+      "duration": 250,
+      "x": 380,
+      "y": 428,
+      "size": 164,
+      "stroke_width": 2.0,
+      "color_hex": "#eff6ff",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            70
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "glide"
+        }
+      ]
+    },
+    {
+      "kind": "rich_text",
+      "from": 85,
+      "duration": 215,
+      "x": 116,
+      "y": 526,
+      "title": "SPAN 610.0 MM  |  TOL +/- 0.2",
+      "size": 22,
+      "weight": 600,
+      "font": "Noto Mono",
+      "anim": "typewriter"
+    },
+    {
+      "kind": "mesh_3d",
+      "shape": "octahedron",
+      "from": 15,
+      "duration": 285,
+      "x": 965,
+      "y": 412,
+      "size": 135,
+      "rx_deg": 18.0,
+      "ry_deg": 35.0,
+      "color_hex": "#0ea5e9",
+      "edge_hex": "#facc15",
+      "wireframe": true
+    },
+    {
+      "kind": "line_wipe",
+      "from": 270,
+      "duration": 30,
+      "direction": "right"
+    }
+  ]
+}

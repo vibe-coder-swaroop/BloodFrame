@@ -1,0 +1,66 @@
+{
+  "style": "silent_film",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -26.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "iris",
+      "from": 0,
+      "duration": 42,
+      "invert": true
+    },
+    {
+      "kind": "rich_text",
+      "from": 18,
+      "duration": 250,
+      "x": 640,
+      "y": 230,
+      "align": "center",
+      "title": "\u201cA Story Told\nin Pure Light\u201d",
+      "subtitle": "ACT I  \u2022  ARCHIVAL INTERTITLE",
+      "size": 70,
+      "weight": 700,
+      "font": "Bitstream Charter",
+      "font_style": "italic",
+      "anim": "fade"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "line",
+      "from": 35,
+      "duration": 235,
+      "x": 460,
+      "y": 532,
+      "w": 360,
+      "h": 0,
+      "stroke_width": 2.0,
+      "color_hex": "#e8d6ae",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            45
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "glide"
+        }
+      ]
+    },
+    {
+      "kind": "iris",
+      "from": 258,
+      "duration": 42,
+      "invert": false
+    }
+  ]
+}

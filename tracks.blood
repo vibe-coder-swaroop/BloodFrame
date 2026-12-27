@@ -41,6 +41,7 @@ pub struct LayerTrackState {
     pub thickness: f64
     pub stroke_width: f64
     pub reveal: f64
+    pub draw_on: f64
     pub zoom: f64
     pub blur: f64
     pub brightness: f64
@@ -73,6 +74,7 @@ pub fn eval_layer_tracks(layer: Layer, local_frame: f64) -> LayerTrackState {
         thickness: layer.thickness,
         stroke_width: layer.stroke_width,
         reveal: 1.0,
+        draw_on: std.f64.clamp(layer.draw_on, 0.0, 1.0),
         zoom: layer.zoom,
         blur: layer.filter_blur,
         brightness: layer.filter_brightness,
@@ -115,6 +117,7 @@ pub fn eval_layer_tracks(layer: Layer, local_frame: f64) -> LayerTrackState {
             "thickness" => st.thickness = std.f64.max(0.0, v)
             "stroke_width" => st.stroke_width = std.f64.max(0.0, v)
             "reveal" => st.reveal = std.f64.clamp(v, 0.0, 1.0)
+            "draw_on" => st.draw_on = std.f64.clamp(v, 0.0, 1.0)
             "zoom" => st.zoom = std.f64.max(0.05, v)
             "blur" | "filter_blur" => st.blur = std.f64.max(0.0, v)
             "brightness" | "filter_brightness" => st.brightness = std.f64.max(0.0, v)

@@ -1,0 +1,224 @@
+{
+  "style": "whiteboard",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -26.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "rich_text",
+      "from": 0,
+      "duration": 300,
+      "x": 86,
+      "y": 78,
+      "title": "How It Works",
+      "subtitle": "Hand-drawn jitter strokes on twos",
+      "size": 60,
+      "weight": 800,
+      "anim": "slide_up"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "underline",
+      "from": 18,
+      "duration": 282,
+      "x": 86,
+      "y": 152,
+      "w": 388,
+      "stroke_width": 5.0,
+      "color_hex": "#dc2626",
+      "jitter": 2.2,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            35
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "rect",
+      "from": 25,
+      "duration": 275,
+      "x": 86,
+      "y": 290,
+      "w": 280,
+      "h": 170,
+      "stroke_width": 4.0,
+      "color_hex": "#1d4ed8",
+      "seed": 11,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            48
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "rich_text",
+      "from": 50,
+      "duration": 250,
+      "x": 226,
+      "y": 328,
+      "align": "center",
+      "title": "1. JSON",
+      "subtitle": "Scene spec",
+      "size": 34,
+      "weight": 700,
+      "anim": "fade"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "arrow",
+      "from": 68,
+      "duration": 232,
+      "x": 382,
+      "y": 375,
+      "w": 116,
+      "h": 0,
+      "stroke_width": 4.0,
+      "color_hex": "#18181b",
+      "seed": 22,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            30
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "rect",
+      "from": 90,
+      "duration": 210,
+      "x": 514,
+      "y": 290,
+      "w": 280,
+      "h": 170,
+      "stroke_width": 4.0,
+      "color_hex": "#dc2626",
+      "seed": 33,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            48
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "rich_text",
+      "from": 115,
+      "duration": 185,
+      "x": 654,
+      "y": 328,
+      "align": "center",
+      "title": "2. Blood",
+      "subtitle": "Pure render",
+      "size": 34,
+      "weight": 700,
+      "anim": "fade"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "arrow",
+      "from": 135,
+      "duration": 165,
+      "x": 810,
+      "y": 375,
+      "w": 116,
+      "h": 0,
+      "stroke_width": 4.0,
+      "color_hex": "#18181b",
+      "seed": 44,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            30
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "circle",
+      "from": 158,
+      "duration": 142,
+      "x": 1068,
+      "y": 375,
+      "size": 176,
+      "stroke_width": 4.5,
+      "color_hex": "#1d4ed8",
+      "seed": 55,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            50
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "rich_text",
+      "from": 185,
+      "duration": 115,
+      "x": 1068,
+      "y": 328,
+      "align": "center",
+      "title": "3. MP4",
+      "subtitle": "Exact hash",
+      "size": 34,
+      "weight": 700,
+      "anim": "fade"
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "style": "pixel_art",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -22.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 160
+    },
+    {
+      "kind": "shape",
+      "shape": "rect",
+      "from": 0,
+      "duration": 300,
+      "x": 0,
+      "y": 545,
+      "w": 1280,
+      "h": 175,
+      "color_hex": "#2f2461"
+    },
+    {
+      "kind": "shape",
+      "shape": "rect",
+      "from": 0,
+      "duration": 300,
+      "x": 0,
+      "y": 545,
+      "w": 1280,
+      "h": 24,
+      "color_hex": "#00f5d4"
+    },
+    {
+      "kind": "rich_text",
+      "from": 0,
+      "duration": 300,
+      "x": 640,
+      "y": 98,
+      "align": "center",
+      "title": "STAGE 01",
+      "size": 96,
+      "weight": 800,
+      "anim": "pop",
+      "color_hex": "#ffd166"
+    },
+    {
+      "kind": "rich_text",
+      "from": 4,
+      "duration": 296,
+      "x": 640,
+      "y": 212,
+      "align": "center",
+      "title": "BAYER DITHER  \u2022  PIXEL GRID",
+      "size": 30,
+      "weight": 700,
+      "anim": "fade",
+      "color_hex": "#fff8e8"
+    },
+    {
+      "kind": "mesh_3d",
+      "shape": "cube",
+      "from": 0,
+      "duration": 300,
+      "x": 380,
+      "y": 380,
+      "size": 92,
+      "rx_deg": 24.0,
+      "ry_deg": 35.0,
+      "color_hex": "#ff4d6d",
+      "edge_hex": "#fff8e8",
+      "wireframe": true
+    },
+    {
+      "kind": "counter",
+      "from": 20,
+      "duration": 260,
+      "x": 860,
+      "y": 340,
+      "align": "center",
+      "from_val": 0.0,
+      "to_val": 9999.0,
+      "prefix": "SCORE ",
+      "size": 58,
+      "weight": 800,
+      "color_hex": "#00f5d4"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "rect",
+      "from": 0,
+      "duration": 300,
+      "x": 620,
+      "y": 305,
+      "w": 490,
+      "h": 126,
+      "stroke_width": 6.0,
+      "color_hex": "#ffd166"
+    },
+    {
+      "kind": "particles",
+      "from": 0,
+      "duration": 300,
+      "count": 28,
+      "alpha": 175
+    }
+  ]
+}

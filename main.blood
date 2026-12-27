@@ -209,6 +209,40 @@ priv fn scaled_dim(base: u64, scale: f64) -> u64 {
     if raw % 2 == 1 { raw + 1 } else { raw }
 }
 
+priv fn scale_layer(mut l: Layer, sc: f64) {
+    l.x = std.f64.round(l.x.to_f64() * sc).to_i64()
+    l.y = std.f64.round(l.y.to_f64() * sc).to_i64()
+    l.to_x = std.f64.round(l.to_x.to_f64() * sc).to_i64()
+    l.to_y = std.f64.round(l.to_y.to_f64() * sc).to_i64()
+    l.w = std.f64.round(l.w.to_f64() * sc).to_i64()
+    l.h = std.f64.round(l.h.to_f64() * sc).to_i64()
+    if l.size > 10 {
+        l.size = std.num.max(8, std.f64.round(l.size.to_f64() * sc).to_u64())
+    }
+    if l.radius > 0 {
+        l.radius = std.num.max(1, std.f64.round(l.radius.to_f64() * sc).to_u64())
+    }
+    if l.max_width > 0 {
+        l.max_width = std.num.max(32, std.f64.round(l.max_width.to_f64() * sc).to_u64())
+    }
+    if l.thickness > 0.0 { l.thickness = std.f64.max(1.0, l.thickness * sc) }
+    if l.stroke_width > 0.0 { l.stroke_width = std.f64.max(0.75, l.stroke_width * sc) }
+    if l.jitter > 0.0 { l.jitter = l.jitter * sc }
+    if l.dash_len > 0.0 { l.dash_len = l.dash_len * sc }
+    if l.gap_len > 0.0 { l.gap_len = l.gap_len * sc }
+    for ti in 0..l.tracks.len() {
+        let p = l.tracks[ti].prop
+        if p == "x" || p == "y" || p == "w" || p == "h" || p == "radius" || p == "thickness" || p == "stroke_width" || p == "blur" || p == "filter_blur" {
+            for oi in 0..l.tracks[ti].output.len() {
+                l.tracks[ti].output[oi] = l.tracks[ti].output[oi] * sc
+            }
+        }
+    }
+    for ci in 0..l.children.len() {
+        scale_layer(mut l.children[ci], sc)
+    }
+}
+
 priv fn load_active_config(
     code_comps: CompositionRegistry,
     code_comp_id: str,
@@ -413,8 +447,9 @@ pub fn main() fails {
             let dir = "styles/${init_slug}"
             std.sys.Fs.make_dir_all(dir)?
             std.sys.write_text("${dir}/style.json", style_pack_json_template(init_slug))?
-            std.sys.write_text("${dir}/STYLE.md", style_pack_md_template(init_slug))?
-            std.sys.Stdio.write_out("created style pack ${dir}/style.json and ${dir}/STYLE.md\n")?
+            std.sys.write_text("${dir}/GUIDE.md", style_pack_md_template(init_slug))?
+            std.sys.write_text("${dir}/demo.json", style_pack_demo_template(init_slug))?
+            std.sys.Stdio.write_out("created style pack ${dir}/style.json, GUIDE.md, and demo.json\n")?
             return
         }
 
@@ -462,21 +497,10 @@ pub fn main() fails {
             cfg.width = scaled_dim(cfg.width, sc)
             cfg.height = scaled_dim(cfg.height, sc)
             for i in 0..cfg.layers.len() {
-                cfg.layers[i].x = std.f64.round(cfg.layers[i].x.to_f64() * sc).to_i64()
-                cfg.layers[i].y = std.f64.round(cfg.layers[i].y.to_f64() * sc).to_i64()
-                cfg.layers[i].to_x = std.f64.round(cfg.layers[i].to_x.to_f64() * sc).to_i64()
-                cfg.layers[i].to_y = std.f64.round(cfg.layers[i].to_y.to_f64() * sc).to_i64()
-                cfg.layers[i].w = std.f64.round(cfg.layers[i].w.to_f64() * sc).to_i64()
-                cfg.layers[i].h = std.f64.round(cfg.layers[i].h.to_f64() * sc).to_i64()
-                if cfg.layers[i].size > 10 {
-                    cfg.layers[i].size = std.num.max(8, std.f64.round(cfg.layers[i].size.to_f64() * sc).to_u64())
-                }
-                if cfg.layers[i].radius > 0 {
-                    cfg.layers[i].radius = std.num.max(1, std.f64.round(cfg.layers[i].radius.to_f64() * sc).to_u64())
-                }
-                if cfg.layers[i].max_width > 0 {
-                    cfg.layers[i].max_width = std.num.max(32, std.f64.round(cfg.layers[i].max_width.to_f64() * sc).to_u64())
-                }
+                scale_layer(mut cfg.layers[i], sc)
+            }
+            if cfg.pixelate > 1 {
+                cfg.pixelate = std.num.max(1, std.f64.round(cfg.pixelate.to_f64() * sc).to_i64())
             }
             cfg.caption_style.size = std.num.max(12, std.f64.round(cfg.caption_style.size.to_f64() * sc).to_u64())
         }

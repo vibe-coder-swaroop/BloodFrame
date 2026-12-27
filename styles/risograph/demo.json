@@ -1,0 +1,109 @@
+{
+  "style": "risograph",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 175
+    },
+    {
+      "kind": "shape",
+      "shape": "circle",
+      "from": 0,
+      "duration": 300,
+      "x": 850,
+      "y": 140,
+      "w": 320,
+      "h": 320,
+      "color_hex": "#00a896",
+      "opacity": 0.72
+    },
+    {
+      "kind": "shape",
+      "shape": "triangle",
+      "from": 0,
+      "duration": 300,
+      "x": 810,
+      "y": 275,
+      "w": 270,
+      "h": 265,
+      "color_hex": "#ff5e78",
+      "opacity": 0.78
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "rect",
+      "from": 6,
+      "duration": 294,
+      "x": 64,
+      "y": 64,
+      "w": 1152,
+      "h": 592,
+      "stroke_width": 4.0,
+      "color_hex": "#1a2a4a",
+      "jitter": 1.3,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            70
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "rich_text",
+      "from": 10,
+      "duration": 290,
+      "x": 112,
+      "y": 175,
+      "title": "SOY INK\nPRESS 03",
+      "subtitle": "Halftone \u2022 Plate offset \u2022 Cotton stock",
+      "size": 84,
+      "weight": 900,
+      "color_hex": "#1a2a4a",
+      "anim": "slide_up"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "underline",
+      "from": 35,
+      "duration": 265,
+      "x": 112,
+      "y": 405,
+      "w": 430,
+      "stroke_width": 6.0,
+      "color_hex": "#f0445a",
+      "jitter": 1.6,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            40
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    }
+  ]
+}

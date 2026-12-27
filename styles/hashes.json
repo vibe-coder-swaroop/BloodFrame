@@ -1,0 +1,752 @@
+{
+  "bar_charts": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "4b4b37000e2464a0",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "7772ccb2b20b1927",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "fb6610b631105292",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "0096823d5eab8ffe",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "773c93dbf5f6be1c",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "437dd6d7ee0b1522",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "1e417fae6e4efe59",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "6aa018614492ff11",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "44ff09bd1715fb5f",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "88fda25365b9616d",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "6bcb95b937817dca",
+      "frame": 275
+    }
+  ],
+  "blueprint": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "4f7b57676535b2eb",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "ba6c7ced08faa7a5",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "bbf993f193be8b68",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "812c15fcf96fe347",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "bcc1b9f7b0bf267f",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "047e280cc2f91ee6",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "977ba86a06213cbf",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "783572a86a4a6f47",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "b4b0e47ae958833c",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "a01c08f9907749d5",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "2657f5f0d5259d81",
+      "frame": 275
+    }
+  ],
+  "captioned_news": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "a2c63839e91acbe8",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "47fa9818a9b921fa",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "2231c7200a6c12d7",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "216f00f1476adb99",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "b26e08cce6fedf14",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "4d65f22ebedbf458",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "6aa13ef8c994b96d",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "6ab04ede0cf2b3da",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "fd88f8aaddd7fb95",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "f890ea2a8a974ad6",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "152e02bfcd80df6c",
+      "frame": 275
+    }
+  ],
+  "flat_midcentury": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "6e8301ba937ef847",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "2c5082e34b94654b",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "9a565518bfaec829",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "8ab5badbcace958b",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "e1f0c0afbf96068b",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "15f77f391cc9b964",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "d1b152f874357043",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "0ac3e1b7303ae56b",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "25de55c8dff6b29f",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "7b0261a81d1952d4",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "4bafff0b34cae710",
+      "frame": 275
+    }
+  ],
+  "kinetic_type": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "45217168b5517877",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "f227915deb37b21d",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "8d62dc4787a2c9d7",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "d4c9d02b8892b0d9",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "f0873b95c1283bea",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "adcaf73b5c94b1e5",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "21a8ceb4df341a74",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "647bdf18f8ea770e",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "351070481929df1b",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "2fe4f135b5f09997",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "ede1e114545db6ef",
+      "frame": 275
+    }
+  ],
+  "low_poly_island": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "910649545a023982",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "ea61321bca4e71c6",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "796b389556615c6d",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "4e226cdf4e1faeb2",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "f3d40961ff655678",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "a5243ace957f89d3",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "7fbef414e68c3718",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "352a1ea9b624f26e",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "396aac4fbf3044ee",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "743a0777df86e6dc",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "82278b2329e8cbfb",
+      "frame": 275
+    }
+  ],
+  "neon": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "107f1ebf78ba9929",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "7876594deeab49e8",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "420ccccc9e7f4233",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "21e0cf69b3b07cc7",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "b025af229d6a9ed6",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "0b5d19198f18c6ad",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "68a8ec78ab21cf93",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "7bd150be4240c08b",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "03ab00597aa3024f",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "bf3e62e6caf0f954",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "0ee3eeae33b35688",
+      "frame": 275
+    }
+  ],
+  "paper_cut": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "cd22023424cedb33",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "d2f57ae375046fa8",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "adeb5b35e66651cf",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "86810cec4812bfea",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "5edfda395b6b49f6",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "0ab2f6b5f7935e0d",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "dcc252d83aa0e8b6",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "b2a49af0114b6177",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "de13810600298c63",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "86841a3b35c88dc3",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "46c77ff1aa0997e2",
+      "frame": 275
+    }
+  ],
+  "pixel_art": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "642077271673af47",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "0dc2124174f639ad",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "df7d830d7f3fd834",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "1a65244be6a0c9b1",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "343c6c6a0fe3994e",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "3e7cf60f05fa8380",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "bfc4f23239ea3f81",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "38e919d5771af465",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "bdf29818c9092641",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "76d83a1b0e456b5b",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "9414af147b20f09c",
+      "frame": 275
+    }
+  ],
+  "risograph": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "d4121094f2de514d",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "c66365a06e87310a",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "78b3b87213e621fa",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "790ece2de9e41066",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "9b30d4c6d826f898",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "f85fe182c1e0208a",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "bca0a94871a14edc",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "143192522857a108",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "919f5072a74db1f8",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "ee7eaa5c83a9a641",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "181411ee3476794a",
+      "frame": 275
+    }
+  ],
+  "silent_film": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "ccedf6d24fc3c28b",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "7da267dc384fa169",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "3d81c71dc0e1be5a",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "c2da5731a06f845d",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "f0fc76aa83a50e9d",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "bf8f0d124758b4ea",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "54327f627b6bc39c",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "0dad399c68c6d539",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "35c94393227d64e1",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "e3e7ef159455c248",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "da40f168ff354bab",
+      "frame": 275
+    }
+  ],
+  "terminal": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "f88397542bd42dd7",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "4f15db0f092b3710",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "f280c64d768725f2",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "76ceb49656d20355",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "820589c5327959a8",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "69670384d690c4ea",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "626f3f136d16ed33",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "14eeef9ac8a85712",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "dca3ad52fe677f1a",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "c9889e579f9bb4f0",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "0cd12e03caf4f501",
+      "frame": 275
+    }
+  ],
+  "thermal_camera": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "28f97fa6e463fdd4",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "534e365ef146f68b",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "df0a54d351b501b4",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "bfd1622648e0cea3",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "e41921b166f22dc3",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "4122cf62f87998d3",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "a38f8e26e7beae89",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "76a2c217e51127d8",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "37704ed88a2fd087",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "0cade2a328883183",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "32a90be439aa5701",
+      "frame": 275
+    }
+  ],
+  "watercolour": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "59c5c9fa54b5cc9c",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "ea09645218af883f",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "ae56e3029f00f3c5",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "13ec1343cde700b8",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "4c33b79902aba585",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "a8f7bc7ee5e47fda",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "b08678de1afda414",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "997fb4d7578989a0",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "98fde280751f671c",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "031a6cb6dbda0f66",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "d6200df72bc4a20b",
+      "frame": 275
+    }
+  ],
+  "whiteboard": [
+    {
+      "fnv1a64": "90a471bd4f135f25",
+      "frame": 0
+    },
+    {
+      "fnv1a64": "3e4abf46fb47c12c",
+      "frame": 25
+    },
+    {
+      "fnv1a64": "3d2fc1a80081624e",
+      "frame": 50
+    },
+    {
+      "fnv1a64": "558588e45bb2357b",
+      "frame": 75
+    },
+    {
+      "fnv1a64": "68807cc6ea6611a4",
+      "frame": 100
+    },
+    {
+      "fnv1a64": "f23a7620855202be",
+      "frame": 125
+    },
+    {
+      "fnv1a64": "c7ae2c44f6e171de",
+      "frame": 150
+    },
+    {
+      "fnv1a64": "0379c3d5fdbdd398",
+      "frame": 175
+    },
+    {
+      "fnv1a64": "55d25e80351227e6",
+      "frame": 200
+    },
+    {
+      "fnv1a64": "ef55ca23fdd10cbd",
+      "frame": 225
+    },
+    {
+      "fnv1a64": "64194d9d8afe0b94",
+      "frame": 250
+    },
+    {
+      "fnv1a64": "61bb78b150969ff8",
+      "frame": 275
+    }
+  ]
+}

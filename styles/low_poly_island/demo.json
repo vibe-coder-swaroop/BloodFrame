@@ -1,0 +1,95 @@
+{
+  "style": "low_poly_island",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -24.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 140
+    },
+    {
+      "kind": "shape",
+      "shape": "circle",
+      "from": 0,
+      "duration": 300,
+      "x": 985,
+      "y": 235,
+      "w": 150,
+      "h": 150,
+      "color_hex": "#fde68a",
+      "opacity": 0.9
+    },
+    {
+      "kind": "wave_ribbon",
+      "from": 0,
+      "duration": 300,
+      "y": 545,
+      "h": 28,
+      "count": 4,
+      "alpha": 165
+    },
+    {
+      "kind": "mesh_3d",
+      "shape": "pyramid",
+      "from": 0,
+      "duration": 300,
+      "x": 640,
+      "y": 405,
+      "size": 150,
+      "rx_deg": 18.0,
+      "ry_deg": 24.0,
+      "color_hex": "#10b981",
+      "edge_hex": "#fde68a",
+      "wireframe": true
+    },
+    {
+      "kind": "mesh_3d",
+      "shape": "octahedron",
+      "from": 0,
+      "duration": 300,
+      "x": 420,
+      "y": 430,
+      "size": 72,
+      "rx_deg": 22.0,
+      "ry_deg": 40.0,
+      "color_hex": "#fb923c",
+      "edge_hex": "#fffbeb",
+      "wireframe": true
+    },
+    {
+      "kind": "mesh_3d",
+      "shape": "cube",
+      "from": 0,
+      "duration": 300,
+      "x": 860,
+      "y": 442,
+      "size": 62,
+      "rx_deg": 14.0,
+      "ry_deg": 15.0,
+      "color_hex": "#38bdf8",
+      "edge_hex": "#fffbeb",
+      "wireframe": true
+    },
+    {
+      "kind": "rich_text",
+      "from": 10,
+      "duration": 290,
+      "x": 640,
+      "y": 82,
+      "align": "center",
+      "title": "Low-Poly Island",
+      "subtitle": "Pure-Blood software 3D diorama \u2022 Lambertian shading",
+      "size": 58,
+      "weight": 800,
+      "anim": "slide_up"
+    }
+  ]
+}

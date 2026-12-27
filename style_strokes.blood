@@ -1,0 +1,253 @@
+namespace engine
+
+// Deterministic hand-drawn stroke engine (STYLES_PLAN.md piece #3):
+// supports hash-seeded polyline jitter, dashed strokes, and arc-length draw-on reveals.
+
+priv fn stroke_hash_signed(seed: u64, idx: u64) -> f64 {
+    let x = seed ^ idx.wrapping_mul(0x9e3779b97f4a7c15)
+    let x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb)
+    let x = x ^ (x >> 31)
+    let u = (x & 0xffff).to_f64() / 65535.0
+    u * 2.0 - 1.0
+}
+
+/// Renders a polyline with optional dash/gap pattern and progressive `draw_on` (`0.0..1.0`).
+pub fn draw_styled_polyline(
+    mut c: Canvas,
+    pts_x: [f64],
+    pts_y: [f64],
+    stroke_w: f64,
+    col: Rgba,
+    dash_len: f64,
+    gap_len: f64,
+    draw_on: f64,
+) {
+    let n = pts_x.len()
+    if n < 2 || pts_y.len() < n {
+        return
+    }
+    let frac = std.f64.clamp(draw_on, 0.0, 1.0)
+    if frac <= 0.001 {
+        return
+    }
+    let total: f64 = 0.0
+    for i in 1..n {
+        let dx = pts_x[i] - pts_x[i - 1]
+        let dy = pts_y[i] - pts_y[i - 1]
+        total = total + std.f64.sqrt(dx * dx + dy * dy)
+    }
+    if total <= 0.001 {
+        return
+    }
+    let max_len = total * frac
+    let use_dash = dash_len > 0.5 && gap_len > 0.5
+    let period = dash_len + gap_len
+    let drawn: f64 = 0.0
+
+    for i in 1..n {
+        if drawn >= max_len {
+            break
+        }
+        let x0 = pts_x[i - 1]
+        let y0 = pts_y[i - 1]
+        let dx = pts_x[i] - x0
+        let dy = pts_y[i] - y0
+        let seg_len = std.f64.sqrt(dx * dx + dy * dy)
+        if seg_len <= 0.001 {
+            continue
+        }
+        let remain = max_len - drawn
+        let active_len = std.f64.min(seg_len, remain)
+        let ux = dx / seg_len
+        let uy = dy / seg_len
+        if !use_dash {
+            stroke_line(mut c, x0, y0, x0 + ux * active_len, y0 + uy * active_len, stroke_w, col)
+        } else {
+            let local: f64 = 0.0
+            while local < active_len {
+                let phase = (drawn + local) - std.f64.floor((drawn + local) / period) * period
+                if phase < dash_len {
+                    let step = std.f64.min(dash_len - phase, active_len - local)
+                    stroke_line(
+                        mut c,
+                        x0 + ux * local,
+                        y0 + uy * local,
+                        x0 + ux * (local + step),
+                        y0 + uy * (local + step),
+                        stroke_w,
+                        col,
+                    )
+                    local = local + std.f64.max(step, 0.5)
+                } else {
+                    let skip = period - phase
+                    local = local + std.f64.max(skip, 0.5)
+                }
+            }
+        }
+        drawn = drawn + seg_len
+    }
+}
+
+priv fn append_jitter_seg(
+    mut xs: Vec<f64>,
+    mut ys: Vec<f64>,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    jitter: f64,
+    seed: u64,
+    include_start: bool,
+) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len = std.f64.sqrt(dx * dx + dy * dy)
+    let steps = std.num.max(2, std.f64.round(len / 28.0).to_u64())
+    let nx = if len > 0.001 { -dy / len } else { 0.0 }
+    let ny = if len > 0.001 { dx / len } else { 0.0 }
+    let start_k: u64 = if include_start { 0 } else { 1 }
+    for k in start_k..steps + 1 {
+        let t = k.to_f64() / steps.to_f64()
+        let env = if k == 0 || k == steps { 0.25 } else { 1.0 }
+        let off = if jitter > 0.001 { stroke_hash_signed(seed, k + 1) * jitter * env } else { 0.0 }
+        xs.push(x0 + dx * t + nx * off)
+        ys.push(y0 + dy * t + ny * off)
+    }
+}
+
+/// Hand-drawn jittered, dashed, draw-on line segment.
+pub fn draw_sketch_line(
+    mut c: Canvas,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    stroke_w: f64,
+    col: Rgba,
+    jitter: f64,
+    dash_len: f64,
+    gap_len: f64,
+    draw_on: f64,
+    seed: u64,
+) {
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    append_jitter_seg(mut xs, mut ys, x0, y0, x1, y1, jitter, seed, true)
+    draw_styled_polyline(mut c, xs.view_of(), ys.view_of(), stroke_w, col, dash_len, gap_len, draw_on)
+}
+
+/// Hand-drawn jittered rectangle outline with progressive draw-on.
+pub fn draw_sketch_rect(
+    mut c: Canvas,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    stroke_w: f64,
+    col: Rgba,
+    jitter: f64,
+    dash_len: f64,
+    gap_len: f64,
+    draw_on: f64,
+    seed: u64,
+) {
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    append_jitter_seg(mut xs, mut ys, x, y, x + w, y, jitter, seed + 11, true)
+    append_jitter_seg(mut xs, mut ys, x + w, y, x + w, y + h, jitter, seed + 23, false)
+    append_jitter_seg(mut xs, mut ys, x + w, y + h, x, y + h, jitter, seed + 37, false)
+    append_jitter_seg(mut xs, mut ys, x, y + h, x, y, jitter, seed + 53, false)
+    draw_styled_polyline(mut c, xs.view_of(), ys.view_of(), stroke_w, col, dash_len, gap_len, draw_on)
+}
+
+/// Hand-drawn jittered circular ring with progressive draw-on.
+pub fn draw_sketch_circle(
+    mut c: Canvas,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    stroke_w: f64,
+    col: Rgba,
+    jitter: f64,
+    dash_len: f64,
+    gap_len: f64,
+    draw_on: f64,
+    seed: u64,
+) {
+    let segs: u64 = 48
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    let tau = 6.283185307179586
+    for i in 0..segs + 1 {
+        let ang = (i.to_f64() / segs.to_f64()) * tau - 1.5707963267948966
+        let j = if jitter > 0.001 { stroke_hash_signed(seed + 7, i % segs) * jitter } else { 0.0 }
+        let rr = std.f64.max(1.0, r + j)
+        xs.push(cx + std.f64.cos(ang) * rr)
+        ys.push(cy + std.f64.sin(ang) * rr)
+    }
+    draw_styled_polyline(mut c, xs.view_of(), ys.view_of(), stroke_w, col, dash_len, gap_len, draw_on)
+}
+
+/// Hand-drawn arrow (shaft + chevron head revealed at `draw_on > 0.72`).
+pub fn draw_sketch_arrow(
+    mut c: Canvas,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    stroke_w: f64,
+    col: Rgba,
+    jitter: f64,
+    dash_len: f64,
+    gap_len: f64,
+    draw_on: f64,
+    seed: u64,
+) {
+    let shaft_t = std.f64.clamp(draw_on / 0.78, 0.0, 1.0)
+    draw_sketch_line(mut c, x0, y0, x1, y1, stroke_w, col, jitter, dash_len, gap_len, shaft_t, seed)
+    if draw_on > 0.72 {
+        let head_t = std.f64.clamp((draw_on - 0.72) / 0.28, 0.0, 1.0)
+        let dx = x1 - x0
+        let dy = y1 - y0
+        let len = std.f64.sqrt(dx * dx + dy * dy)
+        if len > 2.0 {
+            let ux = dx / len
+            let uy = dy / len
+            let head = std.f64.max(12.0, stroke_w * 4.2)
+            let h1x = x1 - ux * head - uy * head * 0.55
+            let h1y = y1 - uy * head + ux * head * 0.55
+            let h2x = x1 - ux * head + uy * head * 0.55
+            let h2y = y1 - uy * head - ux * head * 0.55
+            draw_sketch_line(mut c, x1, y1, h1x, h1y, stroke_w, col, jitter * 0.5, 0.0, 0.0, head_t, seed + 101)
+            draw_sketch_line(mut c, x1, y1, h2x, h2y, stroke_w, col, jitter * 0.5, 0.0, 0.0, head_t, seed + 203)
+        }
+    }
+}
+
+/// Curved hand-drawn emphasis underline.
+pub fn draw_sketch_underline(
+    mut c: Canvas,
+    x0: f64,
+    y0: f64,
+    w: f64,
+    stroke_w: f64,
+    col: Rgba,
+    jitter: f64,
+    dash_len: f64,
+    gap_len: f64,
+    draw_on: f64,
+    seed: u64,
+) {
+    let segs: u64 = 24
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    for i in 0..segs + 1 {
+        let t = i.to_f64() / segs.to_f64()
+        let arch = -std.f64.sin(t * 3.141592653589793) * 4.5
+        let off = if jitter > 0.001 { stroke_hash_signed(seed + 19, i) * jitter * 0.7 } else { 0.0 }
+        xs.push(x0 + w * t)
+        ys.push(y0 + arch + off)
+    }
+    draw_styled_polyline(mut c, xs.view_of(), ys.view_of(), stroke_w, col, dash_len, gap_len, draw_on)
+}

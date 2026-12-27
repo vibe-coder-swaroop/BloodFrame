@@ -1,0 +1,100 @@
+{
+  "style": "paper_cut",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "rect",
+      "from": 0,
+      "duration": 300,
+      "x": 0,
+      "y": 460,
+      "w": 1280,
+      "h": 260,
+      "color_hex": "#3d5e50"
+    },
+    {
+      "kind": "shape",
+      "shape": "circle",
+      "from": 0,
+      "duration": 300,
+      "x": 890,
+      "y": 130,
+      "w": 210,
+      "h": 210,
+      "color_hex": "#d9a959"
+    },
+    {
+      "kind": "rotated_card",
+      "from": 0,
+      "duration": 300,
+      "x": 420,
+      "y": 300,
+      "w": 620,
+      "h": 280,
+      "angle_deg": -2.5,
+      "radius": 18,
+      "title": "Paper Cut Craft",
+      "subtitle": "Layered cards stepped at 10 fps"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "rect",
+      "from": 10,
+      "duration": 290,
+      "x": 110,
+      "y": 160,
+      "w": 620,
+      "h": 280,
+      "stroke_width": 3.0,
+      "color_hex": "#2b211a",
+      "jitter": 2.1,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            60
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "shape",
+      "shape": "triangle",
+      "from": 20,
+      "duration": 280,
+      "x": 910,
+      "y": 340,
+      "w": 220,
+      "h": 190,
+      "color_hex": "#b8553a",
+      "tracks": [
+        {
+          "prop": "angle_deg",
+          "input": [
+            0,
+            260
+          ],
+          "output": [
+            -4.0,
+            4.0
+          ],
+          "ease": "ease_in_out"
+        }
+      ]
+    }
+  ]
+}

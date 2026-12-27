@@ -386,7 +386,7 @@ test "v0.8 tracks, color_tracks, anchor, counter, noise, env, shapes, and filter
     let lp = sdk_loop(Layer { kind: "rect", duration: 60 }, 20)
     let fr = sdk_freeze(Layer { kind: "rect", duration: 60 }, 10)
     assert lp.looped && lp.loop_frames == 20 && fr.freeze_frame == 10
-    assert engine_schema_json().contains("\"version\": \"0.9.0\"")
+    assert engine_schema_json().contains("\"version\": \"0.10.0\"")
 }
 
 test "v0.9 mesh_3d, lottie, WebVTT, CSV batch, FNV-1a hash, and DFT spectrum" {
@@ -419,6 +419,41 @@ test "v0.9 mesh_3d, lottie, WebVTT, CSV batch, FNV-1a hash, and DFT spectrum" {
     let svec: Vec<f32> = Vec.filled(512, 0.25)
     let bands = compute_spectrum_bands(svec.view_of(), 0, 128, 48000, 8)
     assert bands.len() == 8
+}
+
+test "v0.10 STYLES_PLAN strokes, dither, bloom, pixelate, and style pack fields" {
+    let c = canvas_new(96, 64)
+    canvas_clear(mut c, Rgb { r: 12, g: 18, b: 36 })
+    draw_sketch_rect(mut c, 8.0, 8.0, 80.0, 48.0, 2.5, Rgba { r: 248, g: 250, b: 252, a: 255 }, 1.6, 8.0, 5.0, 0.85, 7)
+    draw_sketch_circle(mut c, 48.0, 32.0, 14.0, 2.0, Rgba { r: 56, g: 189, b: 248, a: 255 }, 1.2, 0.0, 0.0, 1.0, 13)
+    draw_sketch_arrow(mut c, 12.0, 32.0, 82.0, 32.0, 2.0, Rgba { r: 250, g: 204, b: 21, a: 255 }, 1.0, 0.0, 0.0, 1.0, 19)
+    draw_sketch_underline(mut c, 16.0, 52.0, 64.0, 2.0, Rgba { r: 244, g: 114, b: 182, a: 255 }, 1.0, 0.0, 0.0, 0.9, 29)
+    let h_pre = canvas_fnv1a_hash(c)
+    apply_pixelate(mut c, 4)
+    apply_bloom(mut c, 0.55, 0.55)
+    apply_dither(mut c, 0.65, 5)
+    assert canvas_fnv1a_hash(c) != h_pre
+
+    let c2 = canvas_new(96, 64)
+    canvas_clear(mut c2, Rgb { r: 12, g: 18, b: 36 })
+    draw_sketch_rect(mut c2, 8.0, 8.0, 80.0, 48.0, 2.5, Rgba { r: 248, g: 250, b: 252, a: 255 }, 1.6, 8.0, 5.0, 0.85, 7)
+    draw_sketch_circle(mut c2, 48.0, 32.0, 14.0, 2.0, Rgba { r: 56, g: 189, b: 248, a: 255 }, 1.2, 0.0, 0.0, 1.0, 13)
+    draw_sketch_arrow(mut c2, 12.0, 32.0, 82.0, 32.0, 2.0, Rgba { r: 250, g: 204, b: 21, a: 255 }, 1.0, 0.0, 0.0, 1.0, 19)
+    draw_sketch_underline(mut c2, 16.0, 52.0, 64.0, 2.0, Rgba { r: 244, g: 114, b: 182, a: 255 }, 1.0, 0.0, 0.0, 0.9, 29)
+    apply_pixelate(mut c2, 4)
+    apply_bloom(mut c2, 0.55, 0.55)
+    apply_dither(mut c2, 0.65, 5)
+    assert canvas_fnv1a_hash(c) == canvas_fnv1a_hash(c2)
+
+    let def = CustomStyleDef {
+        name: "test_pack", slug: "test_pack", base: "blueprint",
+        surface: "paper_grain", transition_default: "line_wipe",
+        dither: 0.4, bloom: 0.35, pixelate: 3, stroke_jitter: 1.5, stroke_dash: 6.0, frame_step: 3,
+    }
+    let ns = build_custom_style(def)
+    assert ns.surface == "paper_grain" && ns.transition_default == "line_wipe"
+    assert ns.theme.pixelate == 3 && ns.theme.frame_step == 3 && ns.theme.dither > 0.39 && ns.theme.bloom > 0.34
+    assert style_pack_demo_template("demo_x").contains("\"input\"")
 }
 
 

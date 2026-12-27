@@ -1,0 +1,113 @@
+{
+  "style": "flat_midcentury",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -24.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "circle",
+      "from": 0,
+      "duration": 300,
+      "x": 860,
+      "y": 115,
+      "w": 300,
+      "h": 300,
+      "color_hex": "#e3a829",
+      "tracks": [
+        {
+          "prop": "scale",
+          "input": [
+            0,
+            32
+          ],
+          "output": [
+            0.2,
+            1.0
+          ],
+          "ease": "back_out"
+        }
+      ]
+    },
+    {
+      "kind": "shape",
+      "shape": "triangle",
+      "from": 8,
+      "duration": 292,
+      "x": 745,
+      "y": 315,
+      "w": 260,
+      "h": 260,
+      "color_hex": "#2b6e6c",
+      "tracks": [
+        {
+          "prop": "y",
+          "input": [
+            0,
+            36
+          ],
+          "output": [
+            500.0,
+            315.0
+          ],
+          "ease": "back_out"
+        }
+      ]
+    },
+    {
+      "kind": "shape",
+      "shape": "diamond",
+      "from": 16,
+      "duration": 284,
+      "x": 960,
+      "y": 355,
+      "w": 190,
+      "h": 190,
+      "color_hex": "#d94e36",
+      "tracks": [
+        {
+          "prop": "angle_deg",
+          "input": [
+            0,
+            280
+          ],
+          "output": [
+            0.0,
+            180.0
+          ],
+          "ease": "linear"
+        }
+      ]
+    },
+    {
+      "kind": "shape",
+      "shape": "star",
+      "points": 8,
+      "from": 24,
+      "duration": 276,
+      "x": 88,
+      "y": 116,
+      "w": 68,
+      "h": 68,
+      "color_hex": "#d94e36"
+    },
+    {
+      "kind": "rich_text",
+      "from": 10,
+      "duration": 290,
+      "x": 88,
+      "y": 230,
+      "title": "Bold &\nGeometric",
+      "subtitle": "Flat mid-century cartoon language",
+      "size": 78,
+      "weight": 800,
+      "color_hex": "#1e2426",
+      "anim": "slide_up"
+    }
+  ]
+}

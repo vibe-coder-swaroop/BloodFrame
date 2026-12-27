@@ -1,0 +1,107 @@
+{
+  "style": "neon",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -22.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 165
+    },
+    {
+      "kind": "wave_ribbon",
+      "from": 0,
+      "duration": 300,
+      "y": 590,
+      "h": 34,
+      "count": 4,
+      "alpha": 175
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "circle",
+      "from": 0,
+      "duration": 300,
+      "x": 640,
+      "y": 325,
+      "size": 370,
+      "stroke_width": 4.5,
+      "color_hex": "#ff2e97",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            80
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "circle",
+      "from": 15,
+      "duration": 285,
+      "x": 640,
+      "y": 325,
+      "size": 410,
+      "stroke_width": 2.5,
+      "dash_len": 16.0,
+      "gap_len": 10.0,
+      "color_hex": "#00f5d4",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            95
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "glide"
+        }
+      ]
+    },
+    {
+      "kind": "rich_text",
+      "from": 10,
+      "duration": 290,
+      "x": 640,
+      "y": 248,
+      "align": "center",
+      "title": "ELECTRIC",
+      "subtitle": "Bloom \u2022 Chromatic Fringing \u2022 Light Vectors",
+      "size": 92,
+      "weight": 800,
+      "color_hex": "#f0fdff",
+      "grad_end_hex": "#00f5d4",
+      "anim": "pop"
+    },
+    {
+      "kind": "audio_meter",
+      "from": 0,
+      "duration": 300,
+      "x": 465,
+      "y": 445,
+      "w": 20,
+      "h": 80,
+      "size": 10,
+      "spectrum": true,
+      "color_hex": "#ff2e97"
+    }
+  ]
+}

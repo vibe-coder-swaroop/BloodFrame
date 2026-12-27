@@ -1,0 +1,76 @@
+{
+  "style": "watercolour",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -27.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 205
+    },
+    {
+      "kind": "wave_ribbon",
+      "from": 0,
+      "duration": 300,
+      "y": 510,
+      "h": 42,
+      "count": 4,
+      "alpha": 95
+    },
+    {
+      "kind": "rich_text",
+      "from": 16,
+      "duration": 268,
+      "x": 640,
+      "y": 240,
+      "align": "center",
+      "title": "Soft Pigment Wash",
+      "subtitle": "Translucent paper layers & organic motion",
+      "size": 76,
+      "weight": 600,
+      "font": "Bitstream Charter",
+      "font_style": "italic",
+      "anim": "fade"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "underline",
+      "from": 42,
+      "duration": 240,
+      "x": 420,
+      "y": 355,
+      "w": 440,
+      "stroke_width": 4.0,
+      "color_hex": "#c46d5e",
+      "jitter": 2.4,
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            75
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "glide"
+        }
+      ]
+    },
+    {
+      "kind": "particles",
+      "from": 0,
+      "duration": 300,
+      "count": 24,
+      "alpha": 80
+    }
+  ]
+}

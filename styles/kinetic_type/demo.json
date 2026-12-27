@@ -1,0 +1,109 @@
+{
+  "style": "kinetic_type",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -22.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "rect",
+      "from": 0,
+      "duration": 300,
+      "x": 64,
+      "y": 148,
+      "w": 220,
+      "h": 18,
+      "color_hex": "#e63024",
+      "tracks": [
+        {
+          "prop": "w",
+          "input": [
+            0,
+            28
+          ],
+          "output": [
+            0.0,
+            220.0
+          ],
+          "ease": "snap"
+        }
+      ]
+    },
+    {
+      "kind": "rich_text",
+      "from": 0,
+      "duration": 100,
+      "x": 64,
+      "y": 205,
+      "title": "MOVE FAST.",
+      "subtitle": "Staggered word rhythm \u2022 Swiss grid",
+      "size": 104,
+      "weight": 900,
+      "stagger_mode": "word",
+      "stagger_ms": 140,
+      "anim": "slide_up",
+      "color_hex": "#111111"
+    },
+    {
+      "kind": "rich_text",
+      "from": 100,
+      "duration": 100,
+      "x": 64,
+      "y": 205,
+      "title": "STAY EXACT.",
+      "subtitle": "Deterministic frame hashes on every run",
+      "size": 104,
+      "weight": 900,
+      "stagger_mode": "word",
+      "stagger_ms": 140,
+      "anim": "pop",
+      "color_hex": "#e63024"
+    },
+    {
+      "kind": "rich_text",
+      "from": 200,
+      "duration": 100,
+      "x": 64,
+      "y": 205,
+      "title": "PURE BLOOD.",
+      "subtitle": "Zero FFI video engine \u2022 v0.10",
+      "size": 104,
+      "weight": 900,
+      "stagger_mode": "word",
+      "stagger_ms": 140,
+      "anim": "slide_up",
+      "color_hex": "#111111"
+    },
+    {
+      "kind": "shape",
+      "shape": "rect",
+      "from": 0,
+      "duration": 300,
+      "x": 64,
+      "y": 540,
+      "w": 1152,
+      "h": 8,
+      "color_hex": "#111111"
+    },
+    {
+      "kind": "counter",
+      "from": 0,
+      "duration": 300,
+      "x": 1216,
+      "y": 565,
+      "align": "right",
+      "from_val": 1.0,
+      "to_val": 15.0,
+      "prefix": "STYLE ",
+      "suffix": " / 15",
+      "size": 36,
+      "weight": 800,
+      "color_hex": "#e63024"
+    }
+  ]
+}

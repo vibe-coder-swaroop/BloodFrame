@@ -73,11 +73,15 @@ pub fn remap_layer_time_ns(
         tb.frame_to_ns(layer.freeze_frame.to_u64())
     } else {
         let step_ns = std.num.max(1, tb.frame_step_ns())
+        let style_step = cfg_frame_step(cfg, styles)
         let eff_raw = if layer.posterize_frames > 1 {
             let q = step_ns * layer.posterize_frames
             (raw_local_ns / q) * q
         } else if layer.animate_on_twos || cfg_twos(cfg, styles) {
             let q = step_ns * 2
+            (raw_local_ns / q) * q
+        } else if style_step > 1 {
+            let q = step_ns * style_step
             (raw_local_ns / q) * q
         } else {
             raw_local_ns
@@ -332,8 +336,10 @@ priv fn draw_layer_inner(
             let p = layer_spring_progress(local_s, layer, tb)
             let w_base = (if layer.w > 0 { layer.w.to_f64() } else { 220.0 }) * pose.scale
             let h_base = (if layer.h > 0 { layer.h.to_f64() } else { 220.0 }) * pose.scale
-            let cx = proj_x(cam, ss, cw, std.f64.lerp(layer.x.to_f64(), layer.to_x.to_f64(), p), depth) + pose.dx
-            let cy = proj_y(cam, ss, ch, std.f64.lerp(layer.y.to_f64(), layer.to_y.to_f64(), p), depth) + pose.dy
+            let tx = if layer.to_x != 0 { layer.to_x.to_f64() } else { layer.x.to_f64() }
+            let ty = if layer.to_y != 0 { layer.to_y.to_f64() } else { layer.y.to_f64() }
+            let cx = proj_x(cam, ss, cw, std.f64.lerp(layer.x.to_f64(), tx, p), depth) + pose.dx
+            let cy = proj_y(cam, ss, ch, std.f64.lerp(layer.y.to_f64(), ty, p), depth) + pose.dy
             let ang = layer.angle_deg + pose.angle_deg + std.f64.sin(local_s * 1.1) * 2.5
             let eff_a = std.f64.round(std.f64.clamp(pose.opacity, 0.0, 1.0) * layer.alpha.to_f64()).to_u8()
             fill_rotated_rect(mut c, cx + 6.0, cy + 12.0, w_base, h_base, layer.radius.to_f64(), ang, Rgba { r: 6, g: 8, b: 18, a: (eff_a.to_u64() / 2).to_u8() })
@@ -918,6 +924,31 @@ priv fn draw_layer_inner(
                 .None => {}
             }
         }
+        "sketch_stroke" => {
+            let x0 = proj_x(cam, ss, cw, tr.x, depth)
+            let y0 = proj_y(cam, ss, ch, tr.y, depth)
+            let shape_name = if !layer.shape.is_empty() { layer.shape } else { "line" }
+            let dw_raw = if tr.w != 0.0 { tr.w } else { 220.0 }
+            let dh_raw = if shape_name == "rect" && tr.h <= 0.0 { 120.0 } else { tr.h }
+            let dw = proj_len(cam, ss, dw_raw, depth) * tr.scale_x
+            let dh = proj_len(cam, ss, dh_raw, depth) * tr.scale_y
+            let sw = std.f64.max(1.0, if tr.stroke_width > 0.0 { tr.stroke_width } else { 3.0 })
+            let jit = if layer.jitter > 0.0 { layer.jitter } else { theme.stroke_jitter }
+            let dlen = if layer.dash_len > 0.0 { layer.dash_len } else { theme.stroke_dash }
+            let glen = if layer.gap_len > 0.0 { layer.gap_len } else if dlen > 0.0 { dlen * 0.7 } else { 0.0 }
+            let eff_a = std.f64.round(tr.opacity * layer.alpha.to_f64()).to_u8()
+            let stroke_col = if tr.has_color { rgba(tr.color, eff_a) } else { rgba(primary, eff_a) }
+            match shape_name {
+                "rect" => draw_sketch_rect(mut c, x0, y0, dw, dh, sw, stroke_col, jit, dlen, glen, tr.draw_on, layer.seed)
+                "circle" => {
+                    let rr = proj_len(cam, ss, if layer.size > 0 { layer.size.to_f64() * 0.5 } else { dw * 0.5 }, depth)
+                    draw_sketch_circle(mut c, x0, y0, rr, sw, stroke_col, jit, dlen, glen, tr.draw_on, layer.seed)
+                }
+                "arrow" => draw_sketch_arrow(mut c, x0, y0, x0 + dw, y0 + dh, sw, stroke_col, jit, dlen, glen, tr.draw_on, layer.seed)
+                "underline" => draw_sketch_underline(mut c, x0, y0, dw, sw, stroke_col, jit, dlen, glen, tr.draw_on, layer.seed)
+                _ => draw_sketch_line(mut c, x0, y0, x0 + dw, y0 + dh, sw, stroke_col, jit, dlen, glen, tr.draw_on, layer.seed)
+            }
+        }
         "sequence" | "group" | "series" => {
             for ci in 0..layer.children.len() {
                 let child = layer.children[ci]
@@ -1126,8 +1157,11 @@ pub fn render_frame(
         let lt = pick_css_color(cfg.duotone_light_hex, Rgb { r: 248, g: 240, b: 224 })
         apply_duotone(mut out_canvas, dk, lt, cfg.duotone_strength)
     }
+    apply_pixelate(mut out_canvas, cfg_pixelate(cfg, styles))
+    apply_bloom(mut out_canvas, cfg_bloom(cfg, styles), cfg.bloom_threshold)
     apply_chromatic_aberration(mut out_canvas, cfg_chromatic(cfg, styles))
     apply_halftone(mut out_canvas, cfg_halftone(cfg, styles), cfg.halftone_cell, cfg_theme(cfg, styles).is_light)
+    apply_dither(mut out_canvas, cfg_dither(cfg, styles), cfg.dither_levels)
     apply_scanlines(mut out_canvas, cfg_scanlines(cfg, styles))
     apply_vignette(mut out_canvas, cfg_vignette(cfg, styles))
     apply_grain(mut out_canvas, cfg_grain(cfg, styles), frame)

@@ -1,0 +1,87 @@
+{
+  "style": "captioned_news",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": true,
+  "caption_style": {
+    "font": "Inter",
+    "size": 21,
+    "color_hex": "#f8fafc",
+    "accent_hex": "#ef4444",
+    "bg_hex": "#020617",
+    "bg_alpha": 225,
+    "position": "bottom",
+    "radius": 10.0,
+    "show_progress": true,
+    "word_highlight": false,
+    "lang": "en-hi"
+  },
+  "captions": [
+    {
+      "start_ms": 200,
+      "end_ms": 4800,
+      "text": "Pure-Blood video engine releases 15 original style packs.",
+      "text_alt": "\u092a\u094d\u092f\u094b\u0930-\u092c\u094d\u0932\u0921 \u0935\u0940\u0921\u093f\u092f\u094b \u0907\u0902\u091c\u0928 \u0928\u0947 15 \u092e\u0942\u0932 \u0938\u094d\u091f\u093e\u0907\u0932 \u092a\u0948\u0915 \u091c\u093e\u0930\u0940 \u0915\u093f\u090f\u0964"
+    },
+    {
+      "start_ms": 5000,
+      "end_ms": 9600,
+      "text": "Every frame is reproducible via deterministic FNV-1a hashes.",
+      "text_alt": "\u0939\u0930 \u092b\u093c\u094d\u0930\u0947\u092e FNV-1a \u0939\u0948\u0936 \u0926\u094d\u0935\u093e\u0930\u093e \u092a\u0942\u0930\u094d\u0923\u0924\u0903 \u092a\u0941\u0928\u0930\u0941\u0924\u094d\u092a\u093e\u0926\u0928\u0940\u092f \u0939\u0948\u0964"
+    }
+  ],
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 90
+    },
+    {
+      "kind": "badge",
+      "from": 0,
+      "duration": 300,
+      "x": 64,
+      "y": 54,
+      "title": "BRIEFING  \u2022  TECHNOLOGY DESK"
+    },
+    {
+      "kind": "rich_text",
+      "from": 6,
+      "duration": 294,
+      "x": 64,
+      "y": 135,
+      "title": "Open Video Toolchain",
+      "subtitle": "Bilingual documentary packaging & lower-third graphics",
+      "size": 58,
+      "weight": 800,
+      "anim": "slide_up"
+    },
+    {
+      "kind": "lower_third",
+      "from": 18,
+      "duration": 265,
+      "x": 64,
+      "y": 318,
+      "title": "Engine Desk",
+      "subtitle": "v0.10.0  \u2022  15 Style Families"
+    },
+    {
+      "kind": "audio_meter",
+      "from": 0,
+      "duration": 300,
+      "x": 920,
+      "y": 405,
+      "w": 18,
+      "h": 92,
+      "size": 10,
+      "spectrum": true,
+      "color_hex": "#ef4444"
+    }
+  ]
+}
