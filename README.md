@@ -25,5 +25,6 @@ Edit `video.json` to change the title, clip lengths and accent colour.
 ## Docs
 
 - [Build plan](BUILD_PLAN.md)
+- [Styles plan](STYLES_PLAN.md)
 - [Guide](docs/GUIDE.md)
 - [Remotion comparison](docs/COMPARISON.md)
