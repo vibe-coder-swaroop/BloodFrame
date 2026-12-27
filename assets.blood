@@ -1,0 +1,126 @@
+namespace engine
+
+/// Preloaded straight-RGBA8 bitmap asset (from `pkg/image` or `pkg/svg`).
+/// Loaded once in `main` so pure scene rendering never needs filesystem access.
+pub struct Asset {
+    pub key: str
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+}
+
+pub struct AssetStore {
+    pub items: Vec<Asset>
+}
+
+pub fn empty_assets() -> AssetStore {
+    AssetStore { items: [] }
+}
+
+pub fn find_asset(store: view AssetStore, key: str) -> Option<u64> {
+    for i in 0..store.items.len() {
+        if store.items[i].key == key {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+priv fn compute_fit_size(src_w: u32, src_h: u32, target_w: u32, target_h: u32, fit: str) -> (u32, u32) {
+    if target_w == 0 && target_h == 0 {
+        return (src_w, src_h)
+    }
+    if target_w == 0 {
+        let w = std.f64.round(src_w.to_f64() * (target_h.to_f64() / src_h.to_f64())).to_u32()
+        return (std.num.max(w, 1u32), target_h)
+    }
+    if target_h == 0 {
+        let h = std.f64.round(src_h.to_f64() * (target_w.to_f64() / src_w.to_f64())).to_u32()
+        return (target_w, std.num.max(h, 1u32))
+    }
+    if fit == "stretch" {
+        return (target_w, target_h)
+    }
+    let sx = target_w.to_f64() / src_w.to_f64()
+    let sy = target_h.to_f64() / src_h.to_f64()
+    let scale = if fit == "cover" { std.f64.max(sx, sy) } else { std.f64.min(sx, sy) }
+    let w = std.num.max(std.f64.round(src_w.to_f64() * scale).to_u32(), 1u32)
+    let h = std.num.max(std.f64.round(src_h.to_f64() * scale).to_u32(), 1u32)
+    (w, h)
+}
+
+/// Decodes and resizes an image asset (`PNG`, `JPEG`, `WebP`, `GIF`, `BMP`, `QOI`, `PPM`) via `pkg/image`.
+pub fn load_image_asset(key: str, path: str, target_w: u32, target_h: u32, fit: str) -> Asset needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let raw = std.sys.Fs.read(path)?
+    let decoded = image.decode(raw.view_of(), image.Caps.default())?
+    let (rw, rh) = compute_fit_size(decoded.w, decoded.h, target_w, target_h, fit)
+    let final_img = if rw != decoded.w || rh != decoded.h {
+        image.resize(decoded, rw, rh)?
+    } else {
+        decoded
+    }
+    Asset {
+        key: key.clone(),
+        width: final_img.w.to_u64(),
+        height: final_img.h.to_u64(),
+        pixels: move final_img.pixels,
+    }
+}
+
+/// Parses and rasterizes an SVG 1.1 document to a straight-RGBA8 `Asset` via `pkg/svg`.
+pub fn load_svg_asset(key: str, path: str, width: u64, height: u64) -> Asset needs { std.sys.Fs } fails { std.sys.IoError, svg.Error } {
+    let raw = std.sys.Fs.read(path)?
+    let surf = svg.render(raw.view_of(), width, height)?
+    Asset {
+        key: key.clone(),
+        width: surf.width,
+        height: surf.height,
+        pixels: move surf.pixels,
+    }
+}
+
+/// Loads all unique `image` / `svg` layer assets referenced by `cfg` once before rendering.
+pub fn preload_assets(cfg: Config) -> AssetStore needs { std.sys.Fs } fails { std.sys.IoError, image.Error, svg.Error } {
+    let store = empty_assets()
+    for i in 0..cfg.layers.len() {
+        let layer = cfg.layers[i]
+        if layer.src.is_empty() {
+            continue
+        }
+        let tw = if layer.w > 0 { layer.w.to_u32() } else { 0u32 }
+        let th = if layer.h > 0 { layer.h.to_u32() } else { 0u32 }
+        let key = "${layer.kind}:${layer.src}:${tw}x${th}:${layer.fit}"
+        let exists = for k in 0..store.items.len() {
+            if store.items[k].key == key {
+                break true
+            }
+        } else {
+            false
+        }
+        if exists {
+            continue
+        }
+        if layer.kind == "image" {
+            store.items.push(load_image_asset(key, layer.src, tw, th, layer.fit)?)
+        } else if layer.kind == "svg" {
+            store.items.push(load_svg_asset(key, layer.src, tw.to_u64(), th.to_u64())?)
+        }
+    }
+    store
+}
+
+/// Builds a deterministic cache key matching `preload_assets`.
+pub fn asset_key(layer: Layer) -> str {
+    let tw = if layer.w > 0 { layer.w.to_u32() } else { 0u32 }
+    let th = if layer.h > 0 { layer.h.to_u32() } else { 0u32 }
+    "${layer.kind}:${layer.src}:${tw}x${th}:${layer.fit}"
+}
+
+/// Loads an optional Adobe `.cube` 3D LUT file from `cfg.lut_path`.
+pub fn preload_lut(cfg: Config) -> Option<color.CubeLut> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, color.CubeError } {
+    if cfg.lut_path.is_empty() {
+        return Option.None
+    }
+    let text = std.sys.Fs.read_text(cfg.lut_path)?
+    Option.Some(color.CubeLut.parse(text)?)
+}

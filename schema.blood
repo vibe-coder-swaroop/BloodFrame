@@ -17,6 +17,8 @@ pub struct Layer {
     pub spring: str = "pop"
     pub title: str = ""
     pub subtitle: str = ""
+    pub src: str = ""
+    pub fit: str = "contain"
     pub x: i64 = 0
     pub y: i64 = 0
     pub to_x: i64 = 0
@@ -26,7 +28,12 @@ pub struct Layer {
     pub size: u64 = 4
     pub radius: u64 = 12
     pub alpha: u8 = 255
+    pub zoom: f64 = 1.0
+    pub to_zoom: f64 = 1.0
+    pub screen_space: bool = false
+    pub invert: bool = false
     pub color: Option<Rgb> = Option.None
+    pub color_hex: str = ""
     pub bars: Vec<BarItem> = []
 }
 
@@ -41,11 +48,19 @@ pub struct Config {
     pub shutter_deg: u16 = 180
     pub fade_in_ms: u64 = 400
     pub fade_out_ms: u64 = 400
+    pub linear_blend: bool = true
+    pub lut_path: str = ""
+    pub lut_strength: f64 = 1.0
     pub bg_top: Rgb = Rgb { r: 16, g: 18, b: 36 }
     pub bg_bottom: Rgb = Rgb { r: 28, g: 22, b: 48 }
     pub accent: Rgb = Rgb { r: 230, g: 57, b: 70 }
     pub secondary: Rgb = Rgb { r: 69, g: 180, b: 160 }
     pub text_color: Rgb = Rgb { r: 245, g: 247, b: 252 }
+    pub bg_top_hex: str = ""
+    pub bg_bottom_hex: str = ""
+    pub accent_hex: str = ""
+    pub secondary_hex: str = ""
+    pub text_hex: str = ""
     pub layers: Vec<Layer> = []
 }
 
@@ -80,12 +95,22 @@ pub fn validate_config(cfg: Config) -> str {
     if cfg.shutter_deg > 360 {
         return "shutter_deg must be between 0 and 360"
     }
+    if cfg.lut_strength < 0.0 || cfg.lut_strength > 1.0 {
+        return "lut_strength must be between 0.0 and 1.0"
+    }
     if cfg.layers.len() == 0 {
         return "layers must not be empty"
     }
     for i in 0..cfg.layers.len() {
-        if cfg.layers[i].duration == 0 {
+        let layer = cfg.layers[i]
+        if layer.duration == 0 {
             return "every layer must have duration >= 1"
+        }
+        if (layer.kind == "image" || layer.kind == "svg") && layer.src.is_empty() {
+            return "image and svg layers require a non-empty src path"
+        }
+        if layer.kind == "camera" && (layer.zoom <= 0.0 || layer.to_zoom <= 0.0) {
+            return "camera layers require zoom > 0 and to_zoom > 0"
         }
     }
     ""
@@ -103,10 +128,36 @@ pub fn total_frames(cfg: Config) -> u64 {
     total
 }
 
-/// Resolves a layer's optional color, falling back to `fallback`.
+/// Resolves a layer's color: `color_hex` (via `pkg/color`), then explicit `color`, then `fallback`.
 pub fn layer_color(layer: Layer, fallback: Rgb) -> Rgb {
+    if !layer.color_hex.is_empty() {
+        match parse_css_color(layer.color_hex) {
+            .Some(c) => return c
+            .None => {}
+        }
+    }
     match layer.color {
         .Some(c) => c
         .None => fallback
     }
+}
+
+pub fn cfg_bg_top(cfg: Config) -> Rgb {
+    pick_css_color(cfg.bg_top_hex, cfg.bg_top)
+}
+
+pub fn cfg_bg_bottom(cfg: Config) -> Rgb {
+    pick_css_color(cfg.bg_bottom_hex, cfg.bg_bottom)
+}
+
+pub fn cfg_accent(cfg: Config) -> Rgb {
+    pick_css_color(cfg.accent_hex, cfg.accent)
+}
+
+pub fn cfg_secondary(cfg: Config) -> Rgb {
+    pick_css_color(cfg.secondary_hex, cfg.secondary)
+}
+
+pub fn cfg_text_color(cfg: Config) -> Rgb {
+    pick_css_color(cfg.text_hex, cfg.text_color)
 }

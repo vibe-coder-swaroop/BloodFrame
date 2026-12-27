@@ -1,0 +1,69 @@
+namespace engine
+
+/// Unpacks a `0xRRGGBBAA` integer returned by `pkg/color` parsers into `Rgb`.
+priv fn unpack_rgb(packed: u32) -> Rgb {
+    Rgb {
+        r: ((packed >> 24) & 0xff).to_u8(),
+        g: ((packed >> 16) & 0xff).to_u8(),
+        b: ((packed >> 8) & 0xff).to_u8(),
+    }
+}
+
+/// Parses CSS hex (`#rgb`, `#rrggbb`), `oklch(...)`, `rgb(...)`, or named colors via `pkg/color`.
+pub fn parse_css_color(spec: str) -> Option<Rgb> {
+    let trimmed = spec.trim()
+    if trimmed.is_empty() {
+        return Option.None
+    }
+    let bytes = std.bytes.of_str(trimmed)
+    let bv = bytes.view_of()
+    match color.parse_hex(bv) {
+        .Some(v) => return Option.Some(unpack_rgb(v))
+        .None => {}
+    }
+    match color.parse_oklch(bv) {
+        .Some(v) => return Option.Some(unpack_rgb(v))
+        .None => {}
+    }
+    match color.parse_rgb(bv) {
+        .Some(v) => return Option.Some(unpack_rgb(v))
+        .None => {}
+    }
+    match color.lookup_named(bv) {
+        .Some(v) => Option.Some(unpack_rgb(v))
+        .None => Option.None
+    }
+}
+
+/// Resolves an optional CSS color string, falling back to `fallback`.
+pub fn pick_css_color(spec: str, fallback: Rgb) -> Rgb {
+    match parse_css_color(spec) {
+        .Some(c) => c
+        .None => fallback
+    }
+}
+
+/// Applies an Adobe `.cube` 3D LUT across the canvas with blend `strength` in `[0, 1]`.
+pub fn apply_cube_lut(lut: color.CubeLut, mut c: Canvas, strength: f64) {
+    let s = std.f64.clamp(strength, 0.0, 1.0)
+    if s <= 0.0001 {
+        return
+    }
+    let n = c.width * c.height
+    let px = c.pixels.slice_mut(0, n * 3)
+    for i in 0..n {
+        let at = i * 3
+        let src = color.Rgb.new(
+            px[at].to_f32() / 255.0,
+            px[at + 1].to_f32() / 255.0,
+            px[at + 2].to_f32() / 255.0,
+        )
+        let graded = color.CubeLut.sample(lut, src, color.Interpolation.Tetrahedral)
+        let gr = std.f64.clamp(graded.r.to_f64() * 255.0, 0.0, 255.0)
+        let gg = std.f64.clamp(graded.g.to_f64() * 255.0, 0.0, 255.0)
+        let gb = std.f64.clamp(graded.b.to_f64() * 255.0, 0.0, 255.0)
+        px[at] = std.f64.round(std.f64.lerp(px[at].to_f64(), gr, s)).to_u8()
+        px[at + 1] = std.f64.round(std.f64.lerp(px[at + 1].to_f64(), gg, s)).to_u8()
+        px[at + 2] = std.f64.round(std.f64.lerp(px[at + 2].to_f64(), gb, s)).to_u8()
+    }
+}

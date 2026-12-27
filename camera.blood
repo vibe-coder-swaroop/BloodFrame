@@ -1,0 +1,31 @@
+namespace engine
+
+/// Unified `world -> screen` camera transform (center target + uniform zoom).
+/// Every world-space layer routes through this transform so pans, pushes, and
+/// tracked transitions (like iris) stay perfectly locked.
+@derive(Copy)
+pub struct Camera {
+    pub cx: f64
+    pub cy: f64
+    pub zoom: f64
+}
+
+pub fn default_camera(width: u64, height: u64) -> Camera {
+    Camera {
+        cx: width.to_f64() * 0.5,
+        cy: height.to_f64() * 0.5,
+        zoom: 1.0,
+    }
+}
+
+pub fn world_to_screen_x(cam: Camera, width: u64, wx: f64) -> f64 {
+    (wx - cam.cx) * cam.zoom + width.to_f64() * 0.5
+}
+
+pub fn world_to_screen_y(cam: Camera, height: u64, wy: f64) -> f64 {
+    (wy - cam.cy) * cam.zoom + height.to_f64() * 0.5
+}
+
+pub fn world_to_screen_len(cam: Camera, len: f64) -> f64 {
+    len * cam.zoom
+}

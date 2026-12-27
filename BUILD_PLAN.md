@@ -64,13 +64,13 @@ Completed milestones from prototype through `v0.3.0`:
 - [x] Single-frame CLI mode (`--frame N` / `--range a:b:step`) for fast contact-sheet inspection (from Lemo-Opuscar's review loop).
 - [x] Readability check (`--readcheck`): verify every on-screen text stays visible long enough to read (inspired by Lemo-Opuscar: `letters / 15 + 1.5s` for English).
 
-### Phase 2 — Assets, Color, Typography & Multilingual Text (`v0.4.0`)
-- [ ] Integrate `pkg/image` for PNG/JPEG/WebP image layers, cover/contain fitting, and Lanczos resizing.
-- [ ] Integrate `pkg/svg` for crisp vector icons, logos, charts, and diagrams.
-- [ ] Integrate `pkg/color` for hex/OKLCH CSS colors, linear-light alpha blending, and `.cube` LUT color grading.
-- [ ] Proper TrueType/OpenType font rasterization & HarfBuzz-style shaping (unlocking **Hindi/Devanagari**, CJK, Arabic, and color emoji — the hardest gap vs. browser-based Remotion).
-- [ ] Camera rig (`world -> screen` transform): push, pull, pan, zoom, and parallax layers (from Lemo-Opuscar: "every effect follows one world→screen function").
-- [ ] Transitions grammar: wipe, iris, cross-dissolve, slide, zoom-through, and shutter flash.
+### Phase 2 — Assets, Color, Typography & Multilingual Text (`v0.4.0`) ✅
+- [x] Integrate `pkg/image` for PNG/JPEG/WebP/GIF/BMP/QOI/PPM image layers, `cover`/`contain`/`stretch` fitting, Lanczos3 resizing, and `image.diff` deterministic regression testing.
+- [x] Integrate `pkg/svg` for crisp analytic anti-aliased vector logos, icons, and illustrations (`assets/logo.svg`).
+- [x] Integrate `pkg/color` for CSS hex/OKLCH/rgb/named color parsing, linear-light alpha compositing, and tetrahedral Adobe `.cube` 3D LUT grading (`assets/look.cube`).
+- [ ] Pure-Blood TrueType/OpenType font rasterization & HarfBuzz-style shaping for **Hindi/Devanagari**, CJK, Arabic, and color emoji. *(Confirmed `anomalyco/blood` v0.0.25 does not yet ship a pure-Blood TTF/HarfBuzz shaper; `pkg/ui/linux/text_linux.c` wraps Pango/HarfBuzz via C. Until a pure-Blood shaper exists, multilingual text & emoji can already be composited via pre-rendered `svg` or transparent `png` overlays in `v0.4.0`.)*
+- [x] Camera rig (`camera.blood` `world -> screen` transform): pan, push, pull, zoom, keeping tracked effects like `iris` locked to world coordinates.
+- [x] Transitions grammar: `curtain`, `line_wipe`, `iris` (open/close), `dissolve`, and `flash`.
 
 ### Phase 3 — Audio, Captions & Beat Sync (`v0.5.0`)
 - [ ] Unified cue/event export (`EV` list emitted from the timeline for every transition, hit, pop, and text reveal).

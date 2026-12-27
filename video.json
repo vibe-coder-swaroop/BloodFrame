@@ -5,21 +5,48 @@
   "fps_den": 1,
   "shutter_samples": 1,
   "shutter_deg": 180,
-  "fade_in_ms": 350,
+  "fade_in_ms": 250,
   "fade_out_ms": 350,
-  "bg_top": { "r": 14, "g": 18, "b": 38 },
-  "bg_bottom": { "r": 30, "g": 20, "b": 52 },
-  "accent": { "r": 230, "g": 57, "b": 70 },
-  "secondary": { "r": 69, "g": 180, "b": 160 },
-  "text_color": { "r": 245, "g": 247, "b": 252 },
+  "linear_blend": true,
+  "lut_path": "assets/look.cube",
+  "lut_strength": 0.35,
+  "bg_top_hex": "#0e1226",
+  "bg_bottom_hex": "#1e1434",
+  "accent_hex": "#e63946",
+  "secondary_hex": "#45b4a0",
+  "text_hex": "#f5f7fc",
   "layers": [
+    {
+      "kind": "camera",
+      "from": 0,
+      "duration": 126,
+      "spring": "glide",
+      "x": 480,
+      "y": 270,
+      "to_x": 500,
+      "to_y": 266,
+      "zoom": 0.96,
+      "to_zoom": 1.04
+    },
+    {
+      "kind": "camera",
+      "from": 126,
+      "duration": 138,
+      "spring": "glide",
+      "x": 480,
+      "y": 270,
+      "to_x": 480,
+      "to_y": 270,
+      "zoom": 1.0,
+      "to_zoom": 1.0
+    },
     {
       "kind": "circle_pulse",
       "from": 0,
-      "duration": 75,
+      "duration": 78,
       "x": 740,
       "y": 245,
-      "radius": 180,
+      "radius": 185,
       "alpha": 130
     },
     {
@@ -36,18 +63,48 @@
       "radius": 24
     },
     {
+      "kind": "svg",
+      "from": 8,
+      "duration": 118,
+      "spring": "morph",
+      "src": "assets/logo.svg",
+      "x": 60,
+      "y": 176,
+      "to_x": 688,
+      "to_y": 193,
+      "w": 104,
+      "h": 104
+    },
+    {
       "kind": "lower_third",
       "from": 6,
       "duration": 120,
       "spring": "morph",
       "title": "BLOOD ENGINE",
-      "subtitle": "Pure Blood v0.3",
+      "subtitle": "SVG + Color v0.4",
       "x": 60,
       "y": 360,
-      "w": 460,
+      "w": 470,
       "h": 92,
       "size": 3,
-      "radius": 14
+      "radius": 14,
+      "screen_space": true
+    },
+    {
+      "kind": "iris",
+      "from": 0,
+      "duration": 26,
+      "x": 480,
+      "y": 270,
+      "color_hex": "#080a16",
+      "alpha": 255
+    },
+    {
+      "kind": "flash",
+      "from": 126,
+      "duration": 10,
+      "color_hex": "#fff8ee",
+      "alpha": 140
     },
     {
       "kind": "bar_chart",
@@ -64,7 +121,7 @@
         { "label": "V0.1", "value": 30 },
         { "label": "V0.2", "value": 58 },
         { "label": "V0.3", "value": 84 },
-        { "label": "GOAL", "value": 100 }
+        { "label": "V0.4", "value": 100 }
       ]
     },
     {
@@ -78,7 +135,7 @@
       "kind": "curtain",
       "from": 231,
       "duration": 33,
-      "color": { "r": 69, "g": 180, "b": 160 }
+      "color_hex": "#45b4a0"
     },
     {
       "kind": "typewriter",
@@ -87,7 +144,8 @@
       "title": "Make videos with code!",
       "x": 60,
       "y": 54,
-      "size": 5
+      "size": 5,
+      "screen_space": true
     }
   ]
 }

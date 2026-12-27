@@ -17,8 +17,8 @@ priv fn parse_u64_field(text: str, label: str) -> u64 fails { CliError } {
     try {
         std.num.parse_u64(text)?
     } catch {
-        std.Malformed { .. } => fail CliError { msg: "invalid ${label} in --range: ${text}" }
-        std.Overflow { .. } => fail CliError { msg: "${label} overflow in --range: ${text}" }
+        std.Malformed { .. } => fail CliError { msg: "invalid ${label}: ${text}" }
+        std.Overflow { .. } => fail CliError { msg: "${label} overflow: ${text}" }
     }
 }
 
@@ -54,7 +54,16 @@ priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 
 /// Streams raw RGB24 frames to stdout; `render.sh` pipes them into ffmpeg.
-pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, timeline.Error, CliError } {
+pub fn main() fails {
+    std.sys.IoError,
+    std.Malformed,
+    std.json.Bad,
+    timeline.Error,
+    image.Error,
+    svg.Error,
+    color.CubeError,
+    CliError,
+} {
     provide { std.sys.Host } {
         let args = std.os.args()
         let config_path = "video.json"
@@ -79,13 +88,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, timeline.Err
                 i = i + 1
             } else if a == "--frame" && i + 1 < args.len() {
                 mode = "frame"
-                single_frame = try {
-                    std.num.parse_u64(args[i + 1])?
-                } catch {
-                    _ => {
-                        fail CliError { msg: "--frame requires a non-negative integer" }
-                    }
-                }
+                single_frame = parse_u64_field(args[i + 1], "--frame")?
                 i = i + 2
             } else if a == "--range" && i + 1 < args.len() {
                 mode = "range"
@@ -128,12 +131,16 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, timeline.Err
             return
         }
 
+        // Preload assets & optional LUT once at startup so rendering stays pure.
+        let assets = preload_assets(cfg)?
+        let lut_opt = preload_lut(cfg)?
+
         let canvas = canvas_new(cfg.width, cfg.height)
         if mode == "frame" {
             if single_frame >= total {
                 fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
             }
-            render_frame(cfg, tb, single_frame, mut canvas)
+            render_frame(cfg, tb, assets, lut_opt, single_frame, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
             return
         }
@@ -143,7 +150,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, timeline.Err
             let end = std.num.min(spec.end, total)
             let n = spec.start
             while n < end {
-                render_frame(cfg, tb, n, mut canvas)
+                render_frame(cfg, tb, assets, lut_opt, n, mut canvas)
                 std.sys.Stdio.write_out(canvas.pixels.view_of())?
                 n = n + spec.step
             }
@@ -151,7 +158,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, timeline.Err
         }
 
         for n in 0..total {
-            render_frame(cfg, tb, n, mut canvas)
+            render_frame(cfg, tb, assets, lut_opt, n, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
         }
     }
