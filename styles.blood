@@ -1,7 +1,7 @@
 namespace engine
 
 /// Complete visual design preset controlling palette, ambient glow orbs, glass styling,
-/// default font families, vignette, and subtle procedural film/paper grain.
+/// vignette, and subtle procedural film/paper grain.
 @derive(Copy)
 pub struct StyleTheme {
     pub bg_top: Rgb
@@ -22,8 +22,61 @@ pub struct StyleTheme {
     pub is_light: bool
 }
 
-/// Resolves a named style preset (`keynote`, `glass`, `editorial`, `neon`, `sunset`,
-/// `minimal`, `bauhaus`, `festive`). Unknown names fall back to `keynote`.
+/// Named style entry stored inside `StyleRegistry` (code-defined, `style_file`, or JSON `custom_styles`).
+pub struct NamedStyle {
+    pub name: str
+    pub theme: StyleTheme
+    pub display_font: str
+    pub body_font: str
+}
+
+/// Declarative custom style definition usable in `video.json` (`custom_styles`) or standalone `style_file`.
+@derive(std.Json)
+pub struct CustomStyleDef {
+    pub name: str
+    pub base: str = "glass"
+    pub bg_top_hex: str = ""
+    pub bg_bottom_hex: str = ""
+    pub orb1_hex: str = ""
+    pub orb2_hex: str = ""
+    pub orb3_hex: str = ""
+    pub accent_hex: str = ""
+    pub secondary_hex: str = ""
+    pub text_hex: str = ""
+    pub muted_text_hex: str = ""
+    pub card_bg_hex: str = ""
+    pub card_alpha: i64 = -1
+    pub card_border_hex: str = ""
+    pub card_border_alpha: i64 = -1
+    pub font_display: str = ""
+    pub font_body: str = ""
+    pub vignette: f64 = -1.0
+    pub grain: f64 = -1.0
+    pub has_is_light: bool = false
+    pub is_light: bool = false
+}
+
+/// Registry holding user-defined code-level and JSON custom styles.
+pub struct StyleRegistry {
+    pub custom: Vec<NamedStyle>
+}
+
+pub fn empty_style_registry() -> StyleRegistry {
+    StyleRegistry { custom: [] }
+}
+
+pub fn register_style(mut reg: StyleRegistry, move style: NamedStyle) {
+    for i in 0..reg.custom.len() {
+        if reg.custom[i].name == style.name {
+            reg.custom[i] = move style
+            return
+        }
+    }
+    reg.custom.push(move style)
+}
+
+/// Resolves one of the 8 built-in style presets (`keynote`, `glass`, `editorial`, `neon`,
+/// `sunset`, `minimal`, `bauhaus`, `festive`). Unknown names fall back to `keynote`.
 pub fn resolve_style(name: str) -> StyleTheme {
     match name {
         "glass" => StyleTheme {
@@ -173,7 +226,6 @@ pub fn resolve_style(name: str) -> StyleTheme {
     }
 }
 
-/// Default display font family matching the chosen visual style.
 pub fn style_display_font(name: str) -> str {
     match name {
         "editorial" => "Bitstream Charter"
@@ -184,7 +236,6 @@ pub fn style_display_font(name: str) -> str {
     }
 }
 
-/// Default body font family matching the chosen visual style.
 pub fn style_body_font(name: str) -> str {
     match name {
         "editorial" => "Bitstream Charter"
@@ -192,4 +243,122 @@ pub fn style_body_font(name: str) -> str {
         "festive" => "Noto Sans Devanagari"
         _ => "Inter"
     }
+}
+
+// --- Code-level fluent custom style builders ---
+
+pub fn named_style_from_base(name: str, base: str) -> NamedStyle {
+    NamedStyle {
+        name: name.clone(),
+        theme: resolve_style(base),
+        display_font: style_display_font(base).clone(),
+        body_font: style_body_font(base).clone(),
+    }
+}
+
+pub fn style_with_palette(
+    mut s: NamedStyle,
+    bg_top: Rgb,
+    bg_bottom: Rgb,
+    accent: Rgb,
+    secondary: Rgb,
+    text_color: Rgb,
+    muted_text: Rgb,
+) {
+    s.theme.bg_top = bg_top
+    s.theme.bg_bottom = bg_bottom
+    s.theme.accent = accent
+    s.theme.secondary = secondary
+    s.theme.text_color = text_color
+    s.theme.muted_text = muted_text
+}
+
+pub fn style_with_orbs(mut s: NamedStyle, orb1: Rgb, orb2: Rgb, orb3: Rgb) {
+    s.theme.orb1 = orb1
+    s.theme.orb2 = orb2
+    s.theme.orb3 = orb3
+}
+
+pub fn style_with_glass(mut s: NamedStyle, card_bg: Rgb, card_alpha: u8, border: Rgb, border_alpha: u8) {
+    s.theme.card_bg = card_bg
+    s.theme.card_alpha = card_alpha
+    s.theme.card_border = border
+    s.theme.card_border_alpha = border_alpha
+}
+
+pub fn style_with_fonts(mut s: NamedStyle, display_font: str, body_font: str) {
+    s.display_font = display_font.clone()
+    s.body_font = body_font.clone()
+}
+
+pub fn style_with_fx(mut s: NamedStyle, vignette: f64, grain: f64, is_light: bool) {
+    s.theme.vignette = vignette
+    s.theme.grain = grain
+    s.theme.is_light = is_light
+}
+
+/// Converts a declarative `CustomStyleDef` (from `video.json` or `style_file`) into a `NamedStyle`.
+pub fn build_custom_style(def: CustomStyleDef) -> NamedStyle {
+    let base = named_style_from_base(def.name, def.base)
+    let t = base.theme
+    let bg_top = pick_css_color(def.bg_top_hex, t.bg_top)
+    let bg_bottom = pick_css_color(def.bg_bottom_hex, t.bg_bottom)
+    let orb1 = pick_css_color(def.orb1_hex, t.orb1)
+    let orb2 = pick_css_color(def.orb2_hex, t.orb2)
+    let orb3 = pick_css_color(def.orb3_hex, t.orb3)
+    let accent = pick_css_color(def.accent_hex, t.accent)
+    let secondary = pick_css_color(def.secondary_hex, t.secondary)
+    let text_color = pick_css_color(def.text_hex, t.text_color)
+    let muted_text = pick_css_color(def.muted_text_hex, t.muted_text)
+    let card_bg = pick_css_color(def.card_bg_hex, t.card_bg)
+    let card_border = pick_css_color(def.card_border_hex, t.card_border)
+    let card_alpha = if def.card_alpha >= 0 { std.num.clamp(def.card_alpha, 0, 255).to_u8() } else { t.card_alpha }
+    let card_border_alpha = if def.card_border_alpha >= 0 { std.num.clamp(def.card_border_alpha, 0, 255).to_u8() } else { t.card_border_alpha }
+    let vignette = if def.vignette >= 0.0 { def.vignette } else { t.vignette }
+    let grain = if def.grain >= 0.0 { def.grain } else { t.grain }
+    let is_light = if def.has_is_light { def.is_light } else { t.is_light }
+    let disp = if !def.font_display.is_empty() { def.font_display.clone() } else { base.display_font }
+    let body = if !def.font_body.is_empty() { def.font_body.clone() } else { base.body_font }
+    NamedStyle {
+        name: def.name.clone(),
+        theme: StyleTheme {
+            bg_top, bg_bottom, orb1, orb2, orb3, accent, secondary, text_color, muted_text,
+            card_bg, card_alpha, card_border, card_border_alpha, vignette, grain, is_light,
+        },
+        display_font: disp,
+        body_font: body,
+    }
+}
+
+/// Resolves a style name checking `StyleRegistry` first, then the 8 built-in presets.
+pub fn lookup_named_style(reg: StyleRegistry, name: str) -> NamedStyle {
+    for i in 0..reg.custom.len() {
+        if reg.custom[i].name == name {
+            return NamedStyle {
+                name: reg.custom[i].name.clone(),
+                theme: reg.custom[i].theme,
+                display_font: reg.custom[i].display_font.clone(),
+                body_font: reg.custom[i].body_font.clone(),
+            }
+        }
+    }
+    named_style_from_base(name, name)
+}
+
+/// Lists built-in presets and all registered custom styles.
+pub fn list_styles(reg: StyleRegistry) -> Vec<str> {
+    let out: Vec<str> = [
+        "keynote (built-in)",
+        "glass (built-in)",
+        "editorial (built-in)",
+        "neon (built-in)",
+        "sunset (built-in)",
+        "minimal (built-in)",
+        "bauhaus (built-in)",
+        "festive (built-in)",
+    ]
+    for i in 0..reg.custom.len() {
+        out.push("${reg.custom[i].name} (custom)")
+    }
+    out
 }

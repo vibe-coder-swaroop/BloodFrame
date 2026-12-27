@@ -2,7 +2,7 @@
 
 Code-to-video engine written in [Blood](https://github.com/anomalyco/blood) (`v0.0.25+`), designed as a deterministic, native alternative to Remotion — with **real multi-font/multi-script typography** (English, Hindi/Devanagari, Arabic, CJK, Color Emoji, custom `.ttf`/`.otf`) and **8 rich anti-boxy visual style presets**.
 
-See [BUILD_PLAN.md](BUILD_PLAN.md) for the full architecture and roadmap, and [CONTEXT.md](CONTEXT.md) for a concise summary.
+See [BUILD_PLAN.md](BUILD_PLAN.md) for the full architecture and roadmap, [CUSTOMIZATION.md](CUSTOMIZATION.md) to create custom fonts, styles & animations (in JSON or Blood code), and [CONTEXT.md](CONTEXT.md) for a concise summary.
 
 ## Features (`v0.6.0`)
 
@@ -46,6 +46,10 @@ bash render.sh out/glass.mp4 video.json
 # Try other style showcases:
 bash render.sh out/editorial.mp4 examples/editorial.json
 bash render.sh out/neon_hindi.mp4 examples/neon_hindi.json
+bash render.sh out/custom_studio.mp4 examples/custom_studio.json
+./engine-bin --config examples/custom_studio.json --list-styles
+./engine-bin --config examples/custom_studio.json --list-fonts
+./engine-bin --config examples/custom_studio.json --list-anims
 ```
 
 Drop any custom `.ttf` / `.otf` / `.ttc` font file into `fonts/` and reference its family name in `"font"` inside `video.json` — `tools/text_bridge` loads it automatically!

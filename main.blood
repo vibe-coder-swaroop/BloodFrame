@@ -75,6 +75,92 @@ priv fn load_captions(cfg: Config) -> Vec<Caption> needs { std.sys.Fs } fails { 
     caps
 }
 
+/// Builds the active `StyleRegistry`: code-level user styles + `style_file` + JSON `custom_styles`.
+priv fn build_style_registry(cfg: Config) -> StyleRegistry needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let reg = empty_style_registry()
+    register_user_styles(mut reg)
+    if !cfg.style_file.is_empty() {
+        let raw = std.sys.Fs.read_text(cfg.style_file)?
+        let def: CustomStyleDef = std.json.decode(raw)?
+        register_style(mut reg, build_custom_style(def))
+    }
+    for i in 0..cfg.custom_styles.len() {
+        register_style(mut reg, build_custom_style(cfg.custom_styles[i]))
+    }
+    reg
+}
+
+/// Builds the active `FontRegistry`: code-level procedural vector fonts + JSON `custom_fonts`.
+priv fn build_font_registry(cfg: Config) -> FontRegistry {
+    let reg = empty_font_registry()
+    register_user_fonts(mut reg)
+    for i in 0..cfg.custom_fonts.len() {
+        let f = cfg.custom_fonts[i]
+        register_font_file(
+            mut reg,
+            FontDef { name: f.name.clone(), src: f.src.clone(), weight: f.weight, font_style: f.font_style.clone() },
+        )
+    }
+    reg
+}
+
+/// Builds the active `AnimRegistry`: code-level functions + keyframe builders + JSON `custom_animations`.
+priv fn build_anim_registry(cfg: Config) -> AnimRegistry {
+    let reg = empty_anim_registry()
+    register_user_animations(mut reg)
+    for i in 0..cfg.custom_animations.len() {
+        let a = cfg.custom_animations[i]
+        let keys: Vec<Keyframe> = []
+        for k in 0..a.keys.len() {
+            let kk = a.keys[k]
+            keys.push(kf(kk.t, kk.dx, kk.dy, kk.scale, kk.angle_deg, kk.opacity, kk.reveal, kk.ease))
+        }
+        register_anim(mut reg, CustomAnimDef { name: a.name.clone(), duration_s: a.duration_s, repeat: a.repeat, yoyo: a.yoyo, keys })
+    }
+    reg
+}
+
+/// Pre-rasterizes any `"vector_text"` layers using code-level `VectorFont` definitions into `AssetStore`.
+priv fn append_vector_text_assets(
+    mut store: AssetStore,
+    cfg: Config,
+    styles: StyleRegistry,
+    fonts: FontRegistry,
+) fails { svg.Error } {
+    let text_col = cfg_text_color(cfg, styles)
+    let secondary = cfg_secondary(cfg, styles)
+    for i in 0..cfg.layers.len() {
+        let layer = cfg.layers[i]
+        if layer.kind != "vector_text" || layer.title.is_empty() {
+            continue
+        }
+        let font_name = if !layer.font.is_empty() { layer.font.clone() } else { "geo_brand" }
+        let fill_hex = if !layer.color_hex.is_empty() {
+            layer.color_hex.clone()
+        } else {
+            rgb_to_hex(layer_color(layer, text_col))
+        }
+        let grad_hex = if !layer.grad_end_hex.is_empty() {
+            layer.grad_end_hex.clone()
+        } else {
+            ""
+        }
+        let stroke_hex = if !layer.stroke_hex.is_empty() {
+            layer.stroke_hex.clone()
+        } else {
+            ""
+        }
+        let sz = if layer.size > 0 { layer.size } else { 64 }
+        match rasterize_vector_text(fonts, "vtext_${i}", font_name, layer.title, fill_hex, grad_hex, stroke_hex, sz)? {
+            .Some(asset) => store.items.push(asset)
+            .None => {
+                // Keep unused variable warning away if no grad fallback used.
+                let _s = secondary
+            }
+        }
+    }
+}
+
 priv fn needs_audio_envelope(cfg: Config) -> bool {
     if !cfg.audio_enabled {
         return false
@@ -89,7 +175,7 @@ priv fn needs_audio_envelope(cfg: Config) -> bool {
 
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [--config PATH] [--text-cache DIR] [--info | --text-manifest OUT | --events | --audio OUT.wav | --audio-qa | --srt OUT.srt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
+        "usage: engine-bin [--config PATH] [--text-cache DIR] [--info | --list-styles | --list-fonts | --list-anims | --text-manifest OUT | --events | --audio OUT.wav | --audio-qa | --srt OUT.srt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
     )?
 }
 
@@ -130,6 +216,15 @@ pub fn main() fails {
                 mode = "text_manifest"
                 out_path = args[i + 1].clone()
                 i = i + 2
+            } else if a == "--list-styles" {
+                mode = "list_styles"
+                i = i + 1
+            } else if a == "--list-fonts" {
+                mode = "list_fonts"
+                i = i + 1
+            } else if a == "--list-anims" {
+                mode = "list_anims"
+                i = i + 1
             } else if a == "--info" {
                 mode = "info"
                 i = i + 1
@@ -169,6 +264,35 @@ pub fn main() fails {
         if !err.is_empty() {
             fail CliError { msg: "invalid config: ${err}" }
         }
+        let styles = build_style_registry(cfg)?
+        let fonts = build_font_registry(cfg)
+        let anims = build_anim_registry(cfg)
+
+        if mode == "list_styles" {
+            let names = list_styles(styles)
+            for k in 0..names.len() {
+                std.sys.Stdio.write_out("${names[k]}\n")?
+            }
+            return
+        }
+        if mode == "list_fonts" {
+            for k in 0..fonts.vector_fonts.len() {
+                std.sys.Stdio.write_out("${fonts.vector_fonts[k].name} (vector-code)\n")?
+            }
+            for k in 0..fonts.files.len() {
+                std.sys.Stdio.write_out("${fonts.files[k].name} -> ${fonts.files[k].src} (custom-file)\n")?
+            }
+            std.sys.Stdio.write_out("hint: run ./tools/text_bridge --list-fonts fonts for all system/fonts/ TTF/OTF families\n")?
+            return
+        }
+        if mode == "list_anims" {
+            let names = list_animations(anims)
+            for k in 0..names.len() {
+                std.sys.Stdio.write_out("${names[k]}\n")?
+            }
+            return
+        }
+
         let tb = config_timebase(cfg)?
         let total = total_frames(cfg)
 
@@ -181,7 +305,7 @@ pub fn main() fails {
         let caps = load_captions(cfg)?
         if mode == "text_manifest" {
             let dir = if !text_cache.is_empty() { text_cache } else { "out/.text_cache" }
-            std.sys.write_text(out_path, build_text_manifest(cfg, caps, dir))?
+            std.sys.write_text(out_path, build_text_manifest(cfg, styles, fonts, caps, dir))?
             return
         }
 
@@ -227,8 +351,9 @@ pub fn main() fails {
             return
         }
 
-        // Preload assets, rich text sprites, optional LUT, and audio-reactive envelope once.
+        // Preload assets, vector fonts, rich text sprites, optional LUT, and audio envelope once.
         let assets = preload_assets(cfg)?
+        append_vector_text_assets(mut assets, cfg, styles, fonts)?
         let sprites = load_text_sprites(text_cache)?
         let lut_opt = preload_lut(cfg)?
         let env = if needs_audio_envelope(cfg) {
@@ -244,7 +369,7 @@ pub fn main() fails {
             if single_frame >= total {
                 fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
             }
-            render_frame(cfg, tb, assets, sprites, lut_opt, env, caps, single_frame, mut canvas)
+            render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, caps, single_frame, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
             return
         }
@@ -254,7 +379,7 @@ pub fn main() fails {
             let end = std.num.min(spec.end, total)
             let n = spec.start
             while n < end {
-                render_frame(cfg, tb, assets, sprites, lut_opt, env, caps, n, mut canvas)
+                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, caps, n, mut canvas)
                 std.sys.Stdio.write_out(canvas.pixels.view_of())?
                 n = n + spec.step
             }
@@ -262,7 +387,7 @@ pub fn main() fails {
         }
 
         for n in 0..total {
-            render_frame(cfg, tb, assets, sprites, lut_opt, env, caps, n, mut canvas)
+            render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, caps, n, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
         }
     }

@@ -1,0 +1,21 @@
+{
+  "name": "brand_emerald",
+  "base": "glass",
+  "bg_top_hex": "#071a18",
+  "bg_bottom_hex": "#0b1120",
+  "orb1_hex": "#10b981",
+  "orb2_hex": "#f59e0b",
+  "orb3_hex": "#14b8a6",
+  "accent_hex": "#fbbf24",
+  "secondary_hex": "#34d399",
+  "text_hex": "#f8fafc",
+  "muted_text_hex": "#a7c4be",
+  "card_bg_hex": "#ecfdf5",
+  "card_alpha": 24,
+  "card_border_hex": "#fbbf24",
+  "card_border_alpha": 100,
+  "font_display": "Bitstream Charter",
+  "font_body": "Inter",
+  "vignette": 0.28,
+  "grain": 0.018
+}

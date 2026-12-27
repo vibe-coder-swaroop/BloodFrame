@@ -1,0 +1,140 @@
+namespace engine
+
+/// Declarative custom TTF/OTF/TTC font file registration (`video.json` -> `custom_fonts`).
+@derive(std.Json)
+pub struct FontDef {
+    pub name: str
+    pub src: str
+    pub weight: u64 = 0
+    pub font_style: str = "normal"
+}
+
+/// One glyph inside a pure-Blood procedural vector font (defined in SVG path/shape units on `0..100`).
+pub struct VectorGlyph {
+    pub ch: u8
+    pub markup: str
+    pub width: f64
+}
+
+/// Code-level procedural vector font rasterized cleanly via `pkg/svg` at any resolution (zero FFI).
+pub struct VectorFont {
+    pub name: str
+    pub tracking: f64
+    pub stroke_width: f64
+    pub glyphs: Vec<VectorGlyph>
+}
+
+/// Unified font registry combining custom TTF/OTF font files and code-level vector fonts.
+pub struct FontRegistry {
+    pub files: Vec<FontDef>
+    pub vector_fonts: Vec<VectorFont>
+}
+
+pub fn empty_font_registry() -> FontRegistry {
+    FontRegistry { files: [], vector_fonts: [] }
+}
+
+pub fn register_font_file(mut reg: FontRegistry, move f: FontDef) {
+    reg.files.push(move f)
+}
+
+pub fn register_vector_font(mut reg: FontRegistry, move vf: VectorFont) {
+    reg.vector_fonts.push(move vf)
+}
+
+pub fn find_vector_font(reg: FontRegistry, name: str) -> Option<u64> {
+    for i in 0..reg.vector_fonts.len() {
+        if reg.vector_fonts[i].name == name {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+priv fn find_glyph_index(vf: VectorFont, c: u8) -> Option<u64> {
+    let up = if c >= 'a' && c <= 'z' { c - 32 } else { c }
+    for i in 0..vf.glyphs.len() {
+        if vf.glyphs[i].ch == up {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+/// Renders `text` using a code-level `VectorFont` into a crisp SVG 1.1 document string.
+pub fn render_vector_text_svg(
+    vf: VectorFont,
+    text: str,
+    fill_hex: str,
+    grad_end_hex: str,
+    stroke_hex: str,
+    size_px: u64,
+) -> str {
+    let safe_size = if size_px > 0 { size_px.to_f64() } else { 64.0 }
+    let pad = 12.0 + vf.stroke_width
+    let x_cursor = pad
+    let body = ""
+
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == ' ' {
+            x_cursor = x_cursor + 44.0 + vf.tracking
+            continue
+        }
+        match find_glyph_index(vf, b) {
+            .Some(gi) => {
+                let g = vf.glyphs[gi]
+                body.push("<g transform=\"translate(${x_cursor}, ${pad})\">${g.markup}</g>\n")
+                x_cursor = x_cursor + g.width + vf.tracking
+            }
+            .None => {
+                x_cursor = x_cursor + 32.0
+            }
+        }
+    }
+
+    let vb_w = std.f64.max(x_cursor + pad - vf.tracking, 40.0)
+    let vb_h = 100.0 + pad * 2.0
+    let scale = safe_size / 100.0
+    let out_w = std.num.max(8, std.f64.round(vb_w * scale).to_u64())
+    let out_h = std.num.max(8, std.f64.round(vb_h * scale).to_u64())
+
+    let paint = if !grad_end_hex.is_empty() { "url(#vg)" } else { fill_hex }
+    let defs = if !grad_end_hex.is_empty() {
+        "<defs><linearGradient id=\"vg\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\"><stop offset=\"0%\" stop-color=\"${fill_hex}\"/><stop offset=\"100%\" stop-color=\"${grad_end_hex}\"/></linearGradient></defs>"
+    } else {
+        ""
+    }
+    let stroke_attr = if !stroke_hex.is_empty() && vf.stroke_width > 0.0 {
+        "stroke=\"${stroke_hex}\" stroke-width=\"${vf.stroke_width}\""
+    } else {
+        "stroke=\"${paint}\" stroke-width=\"${vf.stroke_width}\""
+    }
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${vb_w} ${vb_h}\" width=\"${out_w}\" height=\"${out_h}\">${defs}<g fill=\"none\" ${stroke_attr} stroke-linecap=\"round\" stroke-linejoin=\"round\">${body}</g></svg>"
+}
+
+/// Rasterizes a `VectorFont` text string straight to an RGBA8 `Asset` via pure-Blood `pkg/svg`.
+pub fn rasterize_vector_text(
+    reg: FontRegistry,
+    key: str,
+    font_name: str,
+    text: str,
+    fill_hex: str,
+    grad_end_hex: str,
+    stroke_hex: str,
+    size_px: u64,
+) -> Option<Asset> fails { svg.Error } {
+    let idx = match find_vector_font(reg, font_name) {
+        .Some(i) => i
+        .None => return Option.None
+    }
+    let doc = render_vector_text_svg(reg.vector_fonts[idx], text, fill_hex, grad_end_hex, stroke_hex, size_px)
+    let raw = std.bytes.of_str(doc)
+    let surf = svg.render(raw.view_of(), 0, 0)?
+    Option.Some(Asset {
+        key: key.clone(),
+        width: surf.width,
+        height: surf.height,
+        pixels: move surf.pixels,
+    })
+}

@@ -138,6 +138,8 @@ pub fn draw_caption(
     cap: Caption,
     cap_ix: u64,
     sprites: TextSprites,
+    styles: StyleRegistry,
+    anims: AnimRegistry,
     cfg: Config,
     t_ms: u64,
 ) {
@@ -148,7 +150,7 @@ pub fn draw_caption(
     let dur = std.num.max(cap.end_ms - cap.start_ms, 1)
     let elapsed = if t_ms > cap.start_ms { std.num.min(t_ms - cap.start_ms, dur) } else { 0 }
     let frac = elapsed.to_f64() / dur.to_f64()
-    let accent = cfg_accent(cfg)
+    let accent = cfg_accent(cfg, styles)
     let key = "cap_${cap_ix}"
 
     match find_sprite(sprites, key) {
@@ -170,7 +172,7 @@ pub fn draw_caption(
             let line_w = std.f64.round((pill_w - 44).to_f64() * frac).to_i64()
             fill_rounded_rect(mut c, px + 22, py + pill_h - 6, line_w, 3, 1.5, rgba(accent, 235))
             let _ok = draw_text_sprite(
-                mut c, sprites, key, c.width.to_i64() / 2, py + pad_y, "center", "fade",
+                mut c, sprites, anims, key, c.width.to_i64() / 2, py + pad_y, "center", "fade",
                 elapsed.to_f64() / 1000.0, dur.to_f64() / 1000.0, 255, cfg.linear_blend,
             )
             return
@@ -191,7 +193,7 @@ pub fn draw_caption(
     let pill_h = (size * 7).to_i64() + pad_y * 2 + 6
     let px = (c.width.to_i64() - pill_w) / 2
     let py = c.height.to_i64() - pill_h - 24
-    let text_col = cfg_text_color(cfg)
+    let text_col = cfg_text_color(cfg, styles)
     fill_drop_shadow(mut c, px + 2, py + 4, pill_w, pill_h, 12.0, 10.0, Rgba { r: 4, g: 4, b: 12, a: 140 })
     fill_rounded_rect(mut c, px, py, pill_w, pill_h, 12.0, Rgba { r: 12, g: 14, b: 28, a: 222 })
     let line_w = std.f64.round((pill_w - 24).to_f64() * frac).to_i64()

@@ -26,7 +26,6 @@ pub struct CaptionItem {
 }
 
 /// One declarative layer on the timeline (`video.json` -> `layers`).
-/// Optional fields use defaults so each layer only specifies what it needs.
 @derive(std.Json)
 pub struct Layer {
     pub kind: str
@@ -80,6 +79,10 @@ pub struct Layer {
 @derive(std.Json)
 pub struct Config {
     pub style: str = "keynote"
+    pub style_file: str = ""
+    pub custom_styles: Vec<CustomStyleDef> = []
+    pub custom_fonts: Vec<FontDef> = []
+    pub custom_animations: Vec<CustomAnimDef> = []
     pub font_family: str = ""
     pub width: u64 = 1280
     pub height: u64 = 720
@@ -149,6 +152,21 @@ pub fn validate_config(cfg: Config) -> str {
     if cfg.lut_strength < 0.0 || cfg.lut_strength > 1.0 {
         return "lut_strength must be between 0.0 and 1.0"
     }
+    for f in 0..cfg.custom_fonts.len() {
+        if cfg.custom_fonts[f].name.is_empty() || cfg.custom_fonts[f].src.is_empty() {
+            return "every custom_fonts entry requires non-empty name and src"
+        }
+    }
+    for a in 0..cfg.custom_animations.len() {
+        if cfg.custom_animations[a].name.is_empty() || cfg.custom_animations[a].keys.len() == 0 {
+            return "every custom_animations entry requires non-empty name and at least one keyframe"
+        }
+    }
+    for s in 0..cfg.custom_styles.len() {
+        if cfg.custom_styles[s].name.is_empty() {
+            return "every custom_styles entry requires a non-empty name"
+        }
+    }
     if cfg.layers.len() == 0 {
         return "layers must not be empty"
     }
@@ -206,42 +224,46 @@ priv fn resolve_opt_rgb(hex_spec: str, opt: Option<Rgb>, preset: Rgb) -> Rgb {
     }
 }
 
-pub fn cfg_theme(cfg: Config) -> StyleTheme {
-    resolve_style(cfg.style)
+pub fn cfg_named_style(cfg: Config, styles: StyleRegistry) -> NamedStyle {
+    lookup_named_style(styles, cfg.style)
 }
 
-pub fn cfg_bg_top(cfg: Config) -> Rgb {
-    resolve_opt_rgb(cfg.bg_top_hex, cfg.bg_top, cfg_theme(cfg).bg_top)
+pub fn cfg_theme(cfg: Config, styles: StyleRegistry) -> StyleTheme {
+    cfg_named_style(cfg, styles).theme
 }
 
-pub fn cfg_bg_bottom(cfg: Config) -> Rgb {
-    resolve_opt_rgb(cfg.bg_bottom_hex, cfg.bg_bottom, cfg_theme(cfg).bg_bottom)
+pub fn cfg_bg_top(cfg: Config, styles: StyleRegistry) -> Rgb {
+    resolve_opt_rgb(cfg.bg_top_hex, cfg.bg_top, cfg_theme(cfg, styles).bg_top)
 }
 
-pub fn cfg_accent(cfg: Config) -> Rgb {
-    resolve_opt_rgb(cfg.accent_hex, cfg.accent, cfg_theme(cfg).accent)
+pub fn cfg_bg_bottom(cfg: Config, styles: StyleRegistry) -> Rgb {
+    resolve_opt_rgb(cfg.bg_bottom_hex, cfg.bg_bottom, cfg_theme(cfg, styles).bg_bottom)
 }
 
-pub fn cfg_secondary(cfg: Config) -> Rgb {
-    resolve_opt_rgb(cfg.secondary_hex, cfg.secondary, cfg_theme(cfg).secondary)
+pub fn cfg_accent(cfg: Config, styles: StyleRegistry) -> Rgb {
+    resolve_opt_rgb(cfg.accent_hex, cfg.accent, cfg_theme(cfg, styles).accent)
 }
 
-pub fn cfg_text_color(cfg: Config) -> Rgb {
-    resolve_opt_rgb(cfg.text_hex, cfg.text_color, cfg_theme(cfg).text_color)
+pub fn cfg_secondary(cfg: Config, styles: StyleRegistry) -> Rgb {
+    resolve_opt_rgb(cfg.secondary_hex, cfg.secondary, cfg_theme(cfg, styles).secondary)
 }
 
-pub fn cfg_vignette(cfg: Config) -> f64 {
-    if cfg.vignette >= 0.0 { cfg.vignette } else { cfg_theme(cfg).vignette }
+pub fn cfg_text_color(cfg: Config, styles: StyleRegistry) -> Rgb {
+    resolve_opt_rgb(cfg.text_hex, cfg.text_color, cfg_theme(cfg, styles).text_color)
 }
 
-pub fn cfg_grain(cfg: Config) -> f64 {
-    if cfg.grain >= 0.0 { cfg.grain } else { cfg_theme(cfg).grain }
+pub fn cfg_vignette(cfg: Config, styles: StyleRegistry) -> f64 {
+    if cfg.vignette >= 0.0 { cfg.vignette } else { cfg_theme(cfg, styles).vignette }
 }
 
-pub fn cfg_display_font(cfg: Config) -> str {
-    if !cfg.font_family.is_empty() { cfg.font_family } else { style_display_font(cfg.style) }
+pub fn cfg_grain(cfg: Config, styles: StyleRegistry) -> f64 {
+    if cfg.grain >= 0.0 { cfg.grain } else { cfg_theme(cfg, styles).grain }
 }
 
-pub fn cfg_body_font(cfg: Config) -> str {
-    if !cfg.font_family.is_empty() { cfg.font_family } else { style_body_font(cfg.style) }
+pub fn cfg_display_font(cfg: Config, styles: StyleRegistry) -> str {
+    if !cfg.font_family.is_empty() { cfg.font_family.clone() } else { cfg_named_style(cfg, styles).display_font }
+}
+
+pub fn cfg_body_font(cfg: Config, styles: StyleRegistry) -> str {
+    if !cfg.font_family.is_empty() { cfg.font_family.clone() } else { cfg_named_style(cfg, styles).body_font }
 }

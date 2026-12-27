@@ -1,0 +1,300 @@
+namespace engine
+
+/// Evaluated transform state returned by every animation (built-in, JSON keyframe, or code-level fn).
+@derive(Copy)
+pub struct AnimPose {
+    pub dx: f64
+    pub dy: f64
+    pub scale: f64
+    pub angle_deg: f64
+    pub opacity: f64
+    pub reveal: f64
+}
+
+pub fn identity_pose() -> AnimPose {
+    AnimPose { dx: 0.0, dy: 0.0, scale: 1.0, angle_deg: 0.0, opacity: 1.0, reveal: 1.0 }
+}
+
+/// One declarative keyframe inside a custom animation (`t` normalized in `0.0..=1.0`).
+@derive(std.Json)
+pub struct Keyframe {
+    pub t: f64 = 0.0
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    pub scale: f64 = 1.0
+    pub angle_deg: f64 = 0.0
+    pub opacity: f64 = 1.0
+    pub reveal: f64 = 1.0
+    pub ease: str = "ease_out"
+}
+
+/// Named reusable keyframe animation (definable in `video.json` or Blood code).
+@derive(std.Json)
+pub struct CustomAnimDef {
+    pub name: str
+    pub duration_s: f64 = 1.0
+    pub repeat: bool = false
+    pub yoyo: bool = false
+    pub keys: Vec<Keyframe> = []
+}
+
+/// Pure Blood code-level animation registered with a non-capturing function pointer.
+pub struct CodeAnim {
+    pub name: str
+    pub eval: fn(f64, f64) -> AnimPose
+}
+
+/// Unified registry holding both code-level function animations and keyframe animations.
+pub struct AnimRegistry {
+    pub keyframes: Vec<CustomAnimDef>
+    pub code: Vec<CodeAnim>
+}
+
+pub fn empty_anim_registry() -> AnimRegistry {
+    AnimRegistry { keyframes: [], code: [] }
+}
+
+pub fn kf(t: f64, dx: f64, dy: f64, scale: f64, angle_deg: f64, opacity: f64, reveal: f64, ease: str) -> Keyframe {
+    Keyframe { t, dx, dy, scale, angle_deg, opacity, reveal, ease: ease.clone() }
+}
+
+pub fn anim_builder(name: str, duration_s: f64) -> CustomAnimDef {
+    CustomAnimDef { name: name.clone(), duration_s, repeat: false, yoyo: false, keys: [] }
+}
+
+pub fn add_key(mut a: CustomAnimDef, move key: Keyframe) {
+    a.keys.push(move key)
+}
+
+pub fn register_anim(mut reg: AnimRegistry, move anim: CustomAnimDef) {
+    reg.keyframes.push(move anim)
+}
+
+pub fn register_code_anim(mut reg: AnimRegistry, name: str, eval: fn(f64, f64) -> AnimPose) {
+    reg.code.push(CodeAnim { name: name.clone(), eval })
+}
+
+priv fn parse_bezier_ease(spec: str) -> Option<motion.Ease> {
+    if !spec.starts_with("bezier(") || !spec.ends_with(")") {
+        return Option.None
+    }
+    let inner = spec[7..spec.len() - 1].clone()
+    let parts = inner.split(",")
+    if parts.len() != 4 {
+        return Option.None
+    }
+    let x1 = try { std.num.parse_f64(parts[0].trim())? } catch { std.Malformed { .. } => return Option.None }
+    let y1 = try { std.num.parse_f64(parts[1].trim())? } catch { std.Malformed { .. } => return Option.None }
+    let x2 = try { std.num.parse_f64(parts[2].trim())? } catch { std.Malformed { .. } => return Option.None }
+    let y2 = try { std.num.parse_f64(parts[3].trim())? } catch { std.Malformed { .. } => return Option.None }
+    Option.Some(motion.Ease.Bezier {
+        x1: std.f64.clamp(x1, 0.0, 1.0).to_f32(),
+        y1: y1.to_f32(),
+        x2: std.f64.clamp(x2, 0.0, 1.0).to_f32(),
+        y2: y2.to_f32(),
+    })
+}
+
+/// Evaluates any named easing curve or `bezier(x1,y1,x2,y2)` over `u in [0, 1]`.
+pub fn eval_named_ease(name: str, u: f64) -> f64 {
+    let t = std.f64.clamp(u, 0.0, 1.0)
+    match parse_bezier_ease(name) {
+        .Some(e) => return motion.ease_at(e, t.to_f32()).to_f64()
+        .None => {}
+    }
+    match name {
+        "linear" => t
+        "ease_in" => t * t * t
+        "ease_out" => {
+            let inv = 1.0 - t
+            1.0 - inv * inv * inv
+        }
+        "ease_in_out" => {
+            if t < 0.5 { 4.0 * t * t * t } else { 1.0 - std.f64.pow(-2.0 * t + 2.0, 3.0) * 0.5 }
+        }
+        "back_out" => {
+            let c1 = 1.70158
+            let c3 = c1 + 1.0
+            let tm = t - 1.0
+            1.0 + c3 * tm * tm * tm + c1 * tm * tm
+        }
+        "elastic" => {
+            if t <= 0.0 {
+                0.0
+            } else if t >= 1.0 {
+                1.0
+            } else {
+                let c4 = std.f64.TAU / 3.0
+                std.f64.pow(2.0, -10.0 * t) * std.f64.sin((t * 10.0 - 0.75) * c4) + 1.0
+            }
+        }
+        "bounce" => {
+            let n1 = 7.5625
+            let d1 = 2.75
+            if t < 1.0 / d1 {
+                n1 * t * t
+            } else if t < 2.0 / d1 {
+                let v = t - 1.5 / d1
+                n1 * v * v + 0.75
+            } else if t < 2.5 / d1 {
+                let v = t - 2.25 / d1
+                n1 * v * v + 0.9375
+            } else {
+                let v = t - 2.625 / d1
+                n1 * v * v + 0.984375
+            }
+        }
+        "spring" => spring_progress(t * 0.65, "pop")
+        "whip" | "glide" | "crisp" | "exit" | "snap" => ease_progress(t, name)
+        _ => ease_progress(t, "glide")
+    }
+}
+
+priv fn lerp_pose(a: Keyframe, b: Keyframe, p: f64) -> AnimPose {
+    AnimPose {
+        dx: std.f64.lerp(a.dx, b.dx, p),
+        dy: std.f64.lerp(a.dy, b.dy, p),
+        scale: std.f64.max(0.01, std.f64.lerp(a.scale, b.scale, p)),
+        angle_deg: std.f64.lerp(a.angle_deg, b.angle_deg, p),
+        opacity: std.f64.clamp(std.f64.lerp(a.opacity, b.opacity, p), 0.0, 1.0),
+        reveal: std.f64.clamp(std.f64.lerp(a.reveal, b.reveal, p), 0.0, 1.0),
+    }
+}
+
+/// Evaluates a keyframe-based `CustomAnimDef` at elapsed seconds `local_s`.
+pub fn sample_keyframe_anim(anim: CustomAnimDef, local_s: f64) -> AnimPose {
+    let count = anim.keys.len()
+    if count == 0 {
+        return identity_pose()
+    }
+    if count == 1 {
+        let k = anim.keys[0]
+        return AnimPose { dx: k.dx, dy: k.dy, scale: k.scale, angle_deg: k.angle_deg, opacity: k.opacity, reveal: k.reveal }
+    }
+    let dur = std.f64.max(anim.duration_s, 0.05)
+    let raw_u = std.f64.max(local_s, 0.0) / dur
+    let u = if anim.repeat {
+        let cycle = std.f64.floor(raw_u)
+        let frac = raw_u - cycle
+        if anim.yoyo && (cycle.to_u64() % 2 == 1) { 1.0 - frac } else { frac }
+    } else {
+        std.f64.clamp(raw_u, 0.0, 1.0)
+    }
+
+    if u <= anim.keys[0].t {
+        let k = anim.keys[0]
+        return AnimPose { dx: k.dx, dy: k.dy, scale: k.scale, angle_deg: k.angle_deg, opacity: k.opacity, reveal: k.reveal }
+    }
+    for i in 0..count - 1 {
+        let k0 = anim.keys[i]
+        let k1 = anim.keys[i + 1]
+        if u <= k1.t {
+            let span = std.f64.max(k1.t - k0.t, 0.0001)
+            let seg_u = (u - k0.t) / span
+            let eased = eval_named_ease(k1.ease, seg_u)
+            return lerp_pose(k0, k1, eased)
+        }
+    }
+    let last = anim.keys[count - 1]
+    AnimPose { dx: last.dx, dy: last.dy, scale: last.scale, angle_deg: last.angle_deg, opacity: last.opacity, reveal: last.reveal }
+}
+
+/// Evaluates an animation by name:
+///   1. Code-level function animations (`reg.code`)
+///   2. Keyframe animations (`reg.keyframes` from JSON or code)
+///   3. Built-in named animation presets
+pub fn eval_animation(reg: AnimRegistry, name: str, local_s: f64, dur_s: f64) -> AnimPose {
+    for i in 0..reg.code.len() {
+        if reg.code[i].name == name {
+            let f = reg.code[i].eval
+            return f(local_s, dur_s)
+        }
+    }
+    for j in 0..reg.keyframes.len() {
+        if reg.keyframes[j].name == name {
+            return sample_keyframe_anim(reg.keyframes[j], local_s)
+        }
+    }
+    match name {
+        "slide_up" => {
+            let p = spring_progress(local_s, "morph")
+            AnimPose { dx: 0.0, dy: (1.0 - p) * 28.0, scale: 1.0, angle_deg: 0.0, opacity: std.f64.clamp(local_s / 0.35, 0.0, 1.0), reveal: 1.0 }
+        }
+        "slide_down" => {
+            let p = spring_progress(local_s, "morph")
+            AnimPose { dx: 0.0, dy: -(1.0 - p) * 28.0, scale: 1.0, angle_deg: 0.0, opacity: std.f64.clamp(local_s / 0.35, 0.0, 1.0), reveal: 1.0 }
+        }
+        "slide_left" => {
+            let p = spring_progress(local_s, "morph")
+            AnimPose { dx: (1.0 - p) * 48.0, dy: 0.0, scale: 1.0, angle_deg: 0.0, opacity: std.f64.clamp(local_s / 0.30, 0.0, 1.0), reveal: 1.0 }
+        }
+        "slide_right" => {
+            let p = spring_progress(local_s, "morph")
+            AnimPose { dx: -(1.0 - p) * 48.0, dy: 0.0, scale: 1.0, angle_deg: 0.0, opacity: std.f64.clamp(local_s / 0.30, 0.0, 1.0), reveal: 1.0 }
+        }
+        "fade" => {
+            let fa = ease_progress(std.f64.clamp(local_s / 0.45, 0.0, 1.0), "glide")
+            AnimPose { dx: 0.0, dy: 0.0, scale: 1.0, angle_deg: 0.0, opacity: fa, reveal: 1.0 }
+        }
+        "pop" | "bounce" => {
+            let p = spring_progress(local_s, "pop")
+            let sc = std.f64.clamp(0.7 + 0.3 * p, 0.5, 1.25)
+            AnimPose { dx: 0.0, dy: 0.0, scale: sc, angle_deg: 0.0, opacity: std.f64.clamp(local_s / 0.2, 0.0, 1.0), reveal: 1.0 }
+        }
+        "zoom_in" => {
+            let u = std.f64.clamp(local_s / 0.6, 0.0, 1.0)
+            let p = eval_named_ease("back_out", u)
+            AnimPose { dx: 0.0, dy: 0.0, scale: std.f64.clamp(0.55 + 0.45 * p, 0.2, 1.35), angle_deg: 0.0, opacity: std.f64.clamp(local_s / 0.25, 0.0, 1.0), reveal: 1.0 }
+        }
+        "elastic_drop" => {
+            let u = std.f64.clamp(local_s / 0.9, 0.0, 1.0)
+            let p = eval_named_ease("elastic", u)
+            AnimPose { dx: 0.0, dy: -(1.0 - p) * 90.0, scale: std.f64.clamp(0.85 + 0.15 * p, 0.5, 1.25), angle_deg: 0.0, opacity: std.f64.clamp(local_s / 0.2, 0.0, 1.0), reveal: 1.0 }
+        }
+        "float_wave" => {
+            let fa = std.f64.clamp(local_s / 0.35, 0.0, 1.0)
+            AnimPose { dx: 0.0, dy: std.f64.sin(local_s * 2.2) * 8.0, scale: 1.0 + std.f64.sin(local_s * 1.4) * 0.025, angle_deg: std.f64.sin(local_s * 1.6) * 2.0, opacity: fa, reveal: 1.0 }
+        }
+        "cinematic_sweep" => {
+            let u = std.f64.clamp(local_s / 0.95, 0.0, 1.0)
+            let p = eval_named_ease("bezier(0.16,1,0.3,1)", u)
+            AnimPose { dx: -(1.0 - p) * 44.0, dy: 0.0, scale: 1.06 - 0.06 * p, angle_deg: 0.0, opacity: std.f64.clamp(p * 1.2, 0.0, 1.0), reveal: p }
+        }
+        "wipe_left" => {
+            let u = std.f64.clamp(local_s / std.f64.min(0.85, std.f64.max(dur_s * 0.4, 0.2)), 0.0, 1.0)
+            AnimPose { dx: 0.0, dy: 0.0, scale: 1.0, angle_deg: 0.0, opacity: 1.0, reveal: ease_progress(u, "glide") }
+        }
+        "typewriter" => {
+            let u = std.f64.clamp(local_s / std.f64.min(1.4, std.f64.max(dur_s * 0.5, 0.3)), 0.0, 1.0)
+            AnimPose { dx: 0.0, dy: 0.0, scale: 1.0, angle_deg: 0.0, opacity: 1.0, reveal: u }
+        }
+        _ => identity_pose()
+    }
+}
+
+/// Lists built-in, code-level, and JSON custom animation names.
+pub fn list_animations(reg: AnimRegistry) -> Vec<str> {
+    let out: Vec<str> = [
+        "slide_up (built-in)",
+        "slide_down (built-in)",
+        "slide_left (built-in)",
+        "slide_right (built-in)",
+        "fade (built-in)",
+        "pop (built-in)",
+        "bounce (built-in)",
+        "zoom_in (built-in)",
+        "elastic_drop (built-in)",
+        "float_wave (built-in)",
+        "cinematic_sweep (built-in)",
+        "wipe_left (built-in)",
+        "typewriter (built-in)",
+        "none (built-in)",
+    ]
+    for i in 0..reg.code.len() {
+        out.push("${reg.code[i].name} (code-fn)")
+    }
+    for j in 0..reg.keyframes.len() {
+        out.push("${reg.keyframes[j].name} (keyframes)")
+    }
+    out
+}

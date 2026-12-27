@@ -1,0 +1,95 @@
+namespace engine
+
+// ============================================================================
+// USER CUSTOMIZATIONS (Code-Level Fonts, Styles & Animations)
+// Edit this file to register your own reusable Blood styles, procedural vector
+// fonts, and custom animation functions — immediately usable in `video.json`!
+// ============================================================================
+
+/// 1. Custom code-level style example: "aurora_gold"
+///    Built fluently on top of the "glass" preset.
+pub fn register_user_styles(mut reg: StyleRegistry) {
+    let s = named_style_from_base("aurora_gold", "glass")
+    style_with_palette(
+        mut s,
+        Rgb { r: 8, g: 18, b: 22 },
+        Rgb { r: 16, g: 12, b: 24 },
+        Rgb { r: 245, g: 196, b: 81 },
+        Rgb { r: 52, g: 211, b: 153 },
+        Rgb { r: 254, g: 249, b: 235 },
+        Rgb { r: 196, g: 210, b: 204 },
+    )
+    style_with_orbs(
+        mut s,
+        Rgb { r: 16, g: 185, b: 129 },
+        Rgb { r: 217, g: 119, b: 6 },
+        Rgb { r: 245, g: 158, b: 11 },
+    )
+    style_with_glass(mut s, Rgb { r: 255, g: 248, b: 225 }, 22, Rgb { r: 245, g: 196, b: 81 }, 96)
+    style_with_fonts(mut s, "Bitstream Charter", "Inter")
+    style_with_fx(mut s, 0.30, 0.018, false)
+    register_style(mut reg, move s)
+}
+
+/// 2. Custom code-level procedural vector font example: "geo_brand"
+///    Every glyph is defined with pure smooth SVG/Bezier strokes (zero boxy pixels, zero FFI).
+pub fn register_user_fonts(mut reg: FontRegistry) {
+    let glyphs: Vec<VectorGlyph> = [
+        VectorGlyph { ch: 'A', markup: "<path d=\"M6 94 L40 8 L74 94 M19 64 L61 64\"/>", width: 80.0 },
+        VectorGlyph { ch: 'B', markup: "<path d=\"M10 94 L10 8 L46 8 C66 8 66 48 44 48 L10 48 M44 48 C70 48 70 94 46 94 L10 94\"/>", width: 76.0 },
+        VectorGlyph { ch: 'C', markup: "<path d=\"M66 22 C52 4 14 10 14 50 C14 90 52 96 66 78\"/>", width: 74.0 },
+        VectorGlyph { ch: 'D', markup: "<path d=\"M10 8 L10 94 L38 94 C72 94 72 8 38 8 Z\"/>", width: 78.0 },
+        VectorGlyph { ch: 'E', markup: "<path d=\"M62 8 L12 8 L12 94 L62 94 M12 50 L50 50\"/>", width: 70.0 },
+        VectorGlyph { ch: 'G', markup: "<path d=\"M66 24 C50 2 12 10 12 50 C12 90 52 98 68 78 L68 54 L44 54\"/>", width: 78.0 },
+        VectorGlyph { ch: 'I', markup: "<path d=\"M20 8 L20 94\"/>", width: 40.0 },
+        VectorGlyph { ch: 'L', markup: "<path d=\"M14 8 L14 94 L62 94\"/>", width: 68.0 },
+        VectorGlyph { ch: 'M', markup: "<path d=\"M10 94 L10 10 L44 58 L78 10 L78 94\"/>", width: 88.0 },
+        VectorGlyph { ch: 'N', markup: "<path d=\"M12 94 L12 10 L66 94 L66 10\"/>", width: 78.0 },
+        VectorGlyph { ch: 'O', markup: "<circle cx=\"42\" cy=\"51\" r=\"38\"/>", width: 84.0 },
+        VectorGlyph { ch: 'R', markup: "<path d=\"M12 94 L12 8 L46 8 C68 8 68 50 44 50 L12 50 M42 50 L68 94\"/>", width: 76.0 },
+        VectorGlyph { ch: 'S', markup: "<path d=\"M62 22 C54 4 14 4 14 28 C14 52 64 46 64 72 C64 96 18 98 10 78\"/>", width: 74.0 },
+        VectorGlyph { ch: 'T', markup: "<path d=\"M6 8 L74 8 M40 8 L40 94\"/>", width: 80.0 },
+        VectorGlyph { ch: 'U', markup: "<path d=\"M12 8 L12 60 C12 98 68 98 68 60 L68 8\"/>", width: 80.0 },
+        VectorGlyph { ch: 'V', markup: "<path d=\"M8 8 L42 94 L76 8\"/>", width: 84.0 },
+        VectorGlyph { ch: 'W', markup: "<path d=\"M6 8 L24 94 L46 42 L68 94 L86 8\"/>", width: 92.0 },
+        VectorGlyph { ch: '0', markup: "<rect x=\"10\" y=\"8\" width=\"54\" height=\"86\" rx=\"26\"/>", width: 74.0 },
+        VectorGlyph { ch: '1', markup: "<path d=\"M20 24 L38 8 L38 94 M20 94 L56 94\"/>", width: 66.0 },
+        VectorGlyph { ch: '6', markup: "<path d=\"M58 18 C40 0 12 20 12 60 C12 98 64 98 64 68 C64 42 18 42 12 64\"/>", width: 74.0 },
+        VectorGlyph { ch: '.', markup: "<circle cx=\"16\" cy=\"88\" r=\"4\"/>", width: 32.0 },
+    ]
+    register_vector_font(
+        mut reg,
+        VectorFont { name: "geo_brand", tracking: 12.0, stroke_width: 9.0, glyphs },
+    )
+}
+
+/// 3. Custom code-level animation function example: "orbit_bounce"
+///    Pure function mapping `(local_s, dur_s) -> AnimPose` (zero side effects, deterministic).
+priv fn orbit_bounce_eval(local_s: f64, _dur_s: f64) -> AnimPose {
+    let settle = std.f64.clamp(local_s / 0.85, 0.0, 1.0)
+    let p = eval_named_ease("back_out", settle)
+    let env = 1.0 - settle
+    let spiral_x = std.f64.cos(local_s * 6.5) * 42.0 * env
+    let spiral_y = std.f64.sin(local_s * 6.5) * 26.0 * env
+    let bob = std.f64.sin(local_s * 2.6) * 5.0 * settle
+    AnimPose {
+        dx: spiral_x,
+        dy: spiral_y + bob,
+        scale: std.f64.clamp(0.65 + 0.35 * p, 0.3, 1.3),
+        angle_deg: std.f64.sin(local_s * 1.4) * 2.5,
+        opacity: std.f64.clamp(local_s / 0.28, 0.0, 1.0),
+        reveal: 1.0,
+    }
+}
+
+/// Registers both a pure-function animation (`orbit_bounce`) and a fluent keyframe animation (`hero_slam`).
+pub fn register_user_animations(mut reg: AnimRegistry) {
+    register_code_anim(mut reg, "orbit_bounce", orbit_bounce_eval)
+
+    let slam = anim_builder("hero_slam", 1.1)
+    add_key(mut slam, kf(0.0, 0.0, -70.0, 1.45, -6.0, 0.0, 1.0, "linear"))
+    add_key(mut slam, kf(0.42, 0.0, 8.0, 0.94, 1.5, 1.0, 1.0, "ease_in"))
+    add_key(mut slam, kf(0.72, 0.0, -4.0, 1.04, -0.5, 1.0, 1.0, "back_out"))
+    add_key(mut slam, kf(1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, "ease_out"))
+    register_anim(mut reg, slam)
+}

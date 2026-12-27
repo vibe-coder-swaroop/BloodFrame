@@ -365,9 +365,33 @@ static int render_job(const TextJob *j, FILE *metrics) {
     return st == CAIRO_STATUS_SUCCESS ? 0 : 1;
 }
 
+static int list_installed_fonts(const char *fonts_dir) {
+    load_custom_fonts(fonts_dir);
+    FcPattern *pat = FcPatternCreate();
+    FcObjectSet *os = FcObjectSetBuild(FC_FAMILY, (char *)0);
+    FcFontSet *fs = FcFontList(NULL, pat, os);
+    if (fs) {
+        for (int i = 0; i < fs->nfont; i++) {
+            FcChar8 *fam = NULL;
+            if (FcPatternGetString(fs->fonts[i], FC_FAMILY, 0, &fam) == FcResultMatch && fam) {
+                printf("%s\n", (const char *)fam);
+            }
+        }
+        FcFontSetDestroy(fs);
+    }
+    FcObjectSetDestroy(os);
+    FcPatternDestroy(pat);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "--list-fonts") == 0) {
+        const char *fdir = argc >= 3 ? argv[2] : "fonts";
+        return list_installed_fonts(fdir);
+    }
     if (argc < 3) {
         fprintf(stderr, "usage: %s <manifest.txt> <cache_dir> [fonts_dir]\n", argv[0]);
+        fprintf(stderr, "       %s --list-fonts [fonts_dir]\n", argv[0]);
         return 2;
     }
     const char *manifest_path = argv[1];
@@ -419,7 +443,9 @@ int main(int argc, char **argv) {
         const char *k = line;
         const char *v = eq + 1;
 
-        if (strcmp(k, "key") == 0) snprintf(job.key, sizeof(job.key), "%s", v);
+        if (strcmp(k, "font_file") == 0 && *v) {
+            FcConfigAppFontAddFile(FcConfigGetCurrent(), (const FcChar8 *)v);
+        } else if (strcmp(k, "key") == 0) snprintf(job.key, sizeof(job.key), "%s", v);
         else if (strcmp(k, "out") == 0) snprintf(job.out, sizeof(job.out), "%s", v);
         else if (strcmp(k, "font") == 0 && *v) snprintf(job.font, sizeof(job.font), "%s", v);
         else if (strcmp(k, "weight") == 0) job.weight = atoi(v);
