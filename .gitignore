@@ -1,14 +1,3 @@
-# Build artifacts & rendered media
 engine-bin
-tools/text_bridge
-*.mp4
-*.mov
-*.mkv
-*.webm
-*.avi
-*.gif
+out.mp4
 *.rgb
-*.wav
-*.png
-out/
-.blood/
