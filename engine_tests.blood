@@ -1,0 +1,134 @@
+namespace engine
+
+priv fn minimal_config() -> Config {
+    let bars: Vec<BarItem> = []
+    bars.push(BarItem { label: "A", value: 25 })
+    bars.push(BarItem { label: "B", value: 100 })
+    let layers: Vec<Layer> = []
+    layers.push(Layer { kind: "sliding_card", from: 0, duration: 90, x: 20, y: 80, to_x: 200, to_y: 80, w: 60, h: 60, radius: 10 })
+    layers.push(Layer { kind: "lower_third", from: 5, duration: 120, title: "DEMO", subtitle: "Pure Blood", x: 20, y: 150, w: 260, h: 60, size: 2 })
+    layers.push(Layer { kind: "bar_chart", from: 90, duration: 90, x: 40, y: 180, w: 240, h: 100, size: 2, bars })
+    layers.push(Layer { kind: "typewriter", from: 0, duration: 180, title: "Hello!", x: 20, y: 20, size: 3 })
+    layers.push(Layer { kind: "circle_pulse", from: 0, duration: 60, x: 160, y: 100, radius: 80 })
+    layers.push(Layer { kind: "line_wipe", from: 150, duration: 30, w: 8 })
+    layers.push(Layer { kind: "curtain", from: 160, duration: 20 })
+    Config { width: 320, height: 220, fps_num: 30, fps_den: 1, shutter_samples: 1, shutter_deg: 180, layers }
+}
+
+test "motion spring starts at zero and settles near one" {
+    assert spring_progress(0.0, "pop") == 0.0
+    assert spring_progress(0.0, "glide") == 0.0
+    let settled = spring_progress(2.0, "pop")
+    assert std.f64.abs(settled - 1.0) < 0.01
+    let peaked = false
+    for i in 1..40 {
+        if spring_progress(i.to_f64() / 60.0, "pop") > 1.002 {
+            peaked = true
+        }
+    }
+    assert peaked
+}
+
+test "motion ease curves stay bounded at endpoints" {
+    assert ease_progress(0.0, "whip") == 0.0
+    assert std.f64.abs(ease_progress(1.0, "whip") - 1.0) < 0.001
+    assert ease_progress(0.0, "glide") == 0.0
+    assert std.f64.abs(ease_progress(1.0, "glide") - 1.0) < 0.001
+}
+
+test "prefix_chars slices safely on UTF-8 boundaries" {
+    assert prefix_chars("नमस्ते", 0) == ""
+    assert prefix_chars("नमस्ते", 2) == "नम"
+    assert prefix_chars("Hi!", 10) == "Hi!"
+}
+
+test "text_width matches glyph advance math and skips non-ASCII" {
+    assert text_width("", 4) == 0
+    assert text_width("A", 4) == 20
+    assert text_width("Aनमस्तेB", 2) == 22
+}
+
+test "canvas primitives blend alpha and clip safely" {
+    let c = canvas_new(40, 40)
+    canvas_clear(mut c, Rgb { r: 0, g: 0, b: 100 })
+    fill_rect(mut c, -10, -10, 20, 20, Rgba { r: 200, g: 0, b: 0, a: 128 })
+    let px = c.pixels.view_of()
+    // Blended pixel at (0, 0) should be near (100, 0, 50).
+    assert px[0] >= 98 && px[0] <= 102
+    assert px[2] >= 48 && px[2] <= 52
+    // Outside rect stays unchanged.
+    let far = (35 * 40 + 35) * 3
+    assert px[far] == 0
+    assert px[far + 2] == 100
+
+    fill_rounded_rect(mut c, 5, 5, 20, 20, 6.0, Rgba { r: 0, g: 255, b: 0, a: 255 })
+    let center: u64 = (15 * 40 + 15) * 3
+    assert c.pixels.view_of()[center + 1] == 255
+
+    fill_circle(mut c, 20.0, 20.0, 6.0, Rgba { r: 255, g: 255, b: 0, a: 255 })
+    let c_mid: u64 = (20 * 40 + 20) * 3
+    assert c.pixels.view_of()[c_mid] == 255
+    assert c.pixels.view_of()[c_mid + 1] == 255
+}
+
+test "canvas gradient, ellipse, line, and shadow produce visible pixels" {
+    let c = canvas_new(64, 64)
+    fill_gradient(mut c, Rgb { r: 0, g: 0, b: 0 }, Rgb { r: 200, g: 100, b: 50 }, false)
+    let bot = (63 * 64 + 10) * 3
+    assert c.pixels.view_of()[bot] >= 198
+    fill_drop_shadow(mut c, 20, 20, 20, 20, 4.0, 10.0, Rgba { r: 0, g: 0, b: 0, a: 180 })
+    stroke_line(mut c, 2.0, 2.0, 60.0, 60.0, 4.0, Rgba { r: 255, g: 255, b: 255, a: 255 })
+    let diag = (31 * 64 + 31) * 3
+    assert c.pixels.view_of()[diag] == 255
+    fill_ellipse(mut c, 15.0, 48.0, 10.0, 5.0, Rgba { r: 255, g: 0, b: 128, a: 255 })
+    let el = (48 * 64 + 15) * 3
+    assert c.pixels.view_of()[el] == 255
+}
+
+test "config validation accepts NTSC rational rates and rejects invalid specs" {
+    let cfg = minimal_config()
+    assert validate_config(cfg) == ""
+    assert total_frames(cfg) == 180
+
+    let ntsc = Config { width: 640, height: 360, fps_num: 24000, fps_den: 1001, shutter_samples: 4, shutter_deg: 180, layers: cfg.layers }
+    assert validate_config(ntsc) == ""
+    let t = config_timebase(ntsc)?
+    assert t.num() == 24000 && t.den() == 1001
+}
+
+test "render_frame works with single sample and Hann motion blur" {
+    let cfg = minimal_config()
+    let tb = timeline.Timebase.from_fps(30u32)
+    let c1 = canvas_new(cfg.width, cfg.height)
+    render_frame(cfg, tb, 20, mut c1)
+    assert c1.pixels.len() == cfg.width * cfg.height * 3
+
+    let blur_cfg = Config {
+        width: 160,
+        height: 90,
+        fps_num: 30,
+        fps_den: 1,
+        shutter_samples: 3,
+        shutter_deg: 180,
+        layers: cfg.layers,
+    }
+    let c2 = canvas_new(blur_cfg.width, blur_cfg.height)
+    render_frame(blur_cfg, tb, 20, mut c2)
+    assert c2.pixels.len() == 160 * 90 * 3
+}
+
+test "readcheck approves long holds and flags too-short text layers" {
+    let cfg = minimal_config()
+    let tb = timeline.Timebase.from_fps(30u32)
+    let checks = check_readability(cfg, tb)
+    assert checks.len() == 2
+    assert checks[0].ok
+    assert checks[1].ok
+
+    let short_layers: Vec<Layer> = []
+    short_layers.push(Layer { kind: "text", from: 0, duration: 20, title: "This sentence is way too fast to read" })
+    let bad = Config { width: 320, height: 180, layers: short_layers }
+    let bad_checks = check_readability(bad, tb)
+    assert bad_checks.len() == 1
+    assert !bad_checks[0].ok
+}

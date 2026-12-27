@@ -1,0 +1,112 @@
+namespace engine
+
+/// One bar entry for a `bar_chart` layer.
+@derive(std.Json)
+pub struct BarItem {
+    pub label: str
+    pub value: u64
+}
+
+/// One declarative layer on the timeline (`video.json` -> `layers`).
+/// Optional fields use defaults so each layer only specifies what it needs.
+@derive(std.Json)
+pub struct Layer {
+    pub kind: str
+    pub from: u64 = 0
+    pub duration: u64 = 60
+    pub spring: str = "pop"
+    pub title: str = ""
+    pub subtitle: str = ""
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub to_x: i64 = 0
+    pub to_y: i64 = 0
+    pub w: i64 = 0
+    pub h: i64 = 0
+    pub size: u64 = 4
+    pub radius: u64 = 12
+    pub alpha: u8 = 255
+    pub color: Option<Rgb> = Option.None
+    pub bars: Vec<BarItem> = []
+}
+
+/// Full declarative configuration loaded from `video.json`.
+@derive(std.Json)
+pub struct Config {
+    pub width: u64 = 960
+    pub height: u64 = 540
+    pub fps_num: u64 = 30
+    pub fps_den: u64 = 1
+    pub shutter_samples: u8 = 1
+    pub shutter_deg: u16 = 180
+    pub fade_in_ms: u64 = 400
+    pub fade_out_ms: u64 = 400
+    pub bg_top: Rgb = Rgb { r: 16, g: 18, b: 36 }
+    pub bg_bottom: Rgb = Rgb { r: 28, g: 22, b: 48 }
+    pub accent: Rgb = Rgb { r: 230, g: 57, b: 70 }
+    pub secondary: Rgb = Rgb { r: 69, g: 180, b: 160 }
+    pub text_color: Rgb = Rgb { r: 245, g: 247, b: 252 }
+    pub layers: Vec<Layer> = []
+}
+
+/// Builds and validates a canonical rational `timeline.Timebase` from `cfg`.
+pub fn config_timebase(cfg: Config) -> timeline.Timebase fails { timeline.Error } {
+    timeline.Timebase.new(cfg.fps_num, cfg.fps_den)?
+}
+
+/// Validates config bounds before rendering starts. Returns an error message or `""` when valid.
+pub fn validate_config(cfg: Config) -> str {
+    if cfg.width < 16 || cfg.width > 4096 {
+        return "width must be between 16 and 4096"
+    }
+    if cfg.height < 16 || cfg.height > 4096 {
+        return "height must be between 16 and 4096"
+    }
+    if cfg.fps_num == 0 || cfg.fps_den == 0 {
+        return "fps_num and fps_den must be > 0"
+    }
+    let tb_err = try {
+        let _tb = timeline.Timebase.new(cfg.fps_num, cfg.fps_den)?
+        ""
+    } catch {
+        timeline.Error.Timeline { detail } => detail.clone()
+    }
+    if !tb_err.is_empty() {
+        return tb_err
+    }
+    if cfg.shutter_samples < 1 || cfg.shutter_samples > 16 {
+        return "shutter_samples must be between 1 and 16"
+    }
+    if cfg.shutter_deg > 360 {
+        return "shutter_deg must be between 0 and 360"
+    }
+    if cfg.layers.len() == 0 {
+        return "layers must not be empty"
+    }
+    for i in 0..cfg.layers.len() {
+        if cfg.layers[i].duration == 0 {
+            return "every layer must have duration >= 1"
+        }
+    }
+    ""
+}
+
+/// Total video length in frames: max `(from + duration)` across all layers.
+pub fn total_frames(cfg: Config) -> u64 {
+    let total: u64 = 0
+    for i in 0..cfg.layers.len() {
+        let end = cfg.layers[i].from + cfg.layers[i].duration
+        if end > total {
+            total = end
+        }
+    }
+    total
+}
+
+/// Resolves a layer's optional color, falling back to `fallback`.
+pub fn layer_color(layer: Layer, fallback: Rgb) -> Rgb {
+    match layer.color {
+        .Some(c) => c
+        .None => fallback
+    }
+}

@@ -1,17 +1,93 @@
 {
-  "title": "Make videos with code!",
-  "label": "BLOOD ENGINE",
-  "subtitle": "Pure frame rendering v0.2",
-  "intro_frames": 75,
-  "chart_frames": 90,
-  "outro_frames": 30,
-  "accent_r": 230,
-  "accent_g": 57,
-  "accent_b": 70,
-  "bars": [
-    { "label": "V1", "value": 30 },
-    { "label": "V2", "value": 55 },
-    { "label": "V3", "value": 72 },
-    { "label": "V4", "value": 96 }
+  "width": 960,
+  "height": 540,
+  "fps_num": 30,
+  "fps_den": 1,
+  "shutter_samples": 1,
+  "shutter_deg": 180,
+  "fade_in_ms": 350,
+  "fade_out_ms": 350,
+  "bg_top": { "r": 14, "g": 18, "b": 38 },
+  "bg_bottom": { "r": 30, "g": 20, "b": 52 },
+  "accent": { "r": 230, "g": 57, "b": 70 },
+  "secondary": { "r": 69, "g": 180, "b": 160 },
+  "text_color": { "r": 245, "g": 247, "b": 252 },
+  "layers": [
+    {
+      "kind": "circle_pulse",
+      "from": 0,
+      "duration": 75,
+      "x": 740,
+      "y": 245,
+      "radius": 180,
+      "alpha": 130
+    },
+    {
+      "kind": "sliding_card",
+      "from": 0,
+      "duration": 126,
+      "spring": "pop",
+      "x": 60,
+      "y": 170,
+      "to_x": 665,
+      "to_y": 170,
+      "w": 150,
+      "h": 150,
+      "radius": 24
+    },
+    {
+      "kind": "lower_third",
+      "from": 6,
+      "duration": 120,
+      "spring": "morph",
+      "title": "BLOOD ENGINE",
+      "subtitle": "Pure Blood v0.3",
+      "x": 60,
+      "y": 360,
+      "w": 460,
+      "h": 92,
+      "size": 3,
+      "radius": 14
+    },
+    {
+      "kind": "bar_chart",
+      "from": 126,
+      "duration": 105,
+      "spring": "pop",
+      "x": 96,
+      "y": 438,
+      "w": 768,
+      "h": 255,
+      "size": 3,
+      "radius": 10,
+      "bars": [
+        { "label": "V0.1", "value": 30 },
+        { "label": "V0.2", "value": 58 },
+        { "label": "V0.3", "value": 84 },
+        { "label": "GOAL", "value": 100 }
+      ]
+    },
+    {
+      "kind": "line_wipe",
+      "from": 220,
+      "duration": 22,
+      "w": 18,
+      "alpha": 200
+    },
+    {
+      "kind": "curtain",
+      "from": 231,
+      "duration": 33,
+      "color": { "r": 69, "g": 180, "b": 160 }
+    },
+    {
+      "kind": "typewriter",
+      "from": 0,
+      "duration": 264,
+      "title": "Make videos with code!",
+      "x": 60,
+      "y": 54,
+      "size": 5
+    }
   ]
 }

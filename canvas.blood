@@ -1,0 +1,358 @@
+namespace engine
+
+@derive(Copy, std.Json)
+pub struct Rgb {
+    pub r: u8 = 0
+    pub g: u8 = 0
+    pub b: u8 = 0
+}
+
+@derive(Copy)
+pub struct Rgba {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8
+}
+
+pub fn rgba(c: Rgb, a: u8) -> Rgba {
+    Rgba { r: c.r, g: c.g, b: c.b, a }
+}
+
+pub fn rgb_opaque(c: Rgb) -> Rgba {
+    Rgba { r: c.r, g: c.g, b: c.b, a: 255 }
+}
+
+/// Tightly packed RGB24 software rasterizer canvas.
+/// All drawing functions blend straight RGBA onto RGB24 and clip safely to bounds.
+pub struct Canvas {
+    pub width: u64
+    pub height: u64
+    pub pixels: std.bytes.Bytes
+}
+
+pub fn canvas_new(width: u64, height: u64) -> Canvas {
+    let total = width * height * 3
+    let pixels = std.bytes.Bytes.with_capacity(total)
+    for _i in 0..total {
+        pixels.push_byte(0)
+    }
+    Canvas { width, height, pixels }
+}
+
+pub fn canvas_clear(mut c: Canvas, col: Rgb) {
+    let n = c.width * c.height
+    let px = c.pixels.slice_mut(0, n * 3)
+    for i in 0..n {
+        let at = i * 3
+        px[at] = col.r
+        px[at + 1] = col.g
+        px[at + 2] = col.b
+    }
+}
+
+/// Blends a single pixel `(x, y)` with straight alpha `alpha` in `[0, 255]`.
+priv fn blend_pixel(mut px: [u8], width: u64, x: u64, y: u64, r: u8, g: u8, b: u8, alpha: u64) {
+    if alpha == 0 {
+        return
+    }
+    let at = (y * width + x) * 3
+    if alpha >= 255 {
+        px[at] = r
+        px[at + 1] = g
+        px[at + 2] = b
+        return
+    }
+    let inv = 255 - alpha
+    px[at] = ((r.to_u64() * alpha + px[at].to_u64() * inv + 127) / 255).to_u8()
+    px[at + 1] = ((g.to_u64() * alpha + px[at + 1].to_u64() * inv + 127) / 255).to_u8()
+    px[at + 2] = ((b.to_u64() * alpha + px[at + 2].to_u64() * inv + 127) / 255).to_u8()
+}
+
+/// Converts signed SDF distance (negative inside, positive outside) to 0..=255 alpha coverage.
+priv fn aa_coverage(dist: f64, base_alpha: u8) -> u64 {
+    let cov = std.f64.clamp(0.5 - dist, 0.0, 1.0)
+    std.f64.round(cov * base_alpha.to_f64()).to_u64()
+}
+
+/// Fills the canvas with a vertical or horizontal linear gradient.
+pub fn fill_gradient(mut c: Canvas, start: Rgb, end: Rgb, horizontal: bool) {
+    if start.r == end.r && start.g == end.g && start.b == end.b {
+        canvas_clear(mut c, start)
+        return
+    }
+    let w = c.width
+    let h = c.height
+    let px = c.pixels.slice_mut(0, w * h * 3)
+    if horizontal {
+        let denom = if w > 1 { (w - 1).to_f64() } else { 1.0 }
+        for x in 0..w {
+            let t = x.to_f64() / denom
+            let r = std.f64.round(std.f64.lerp(start.r.to_f64(), end.r.to_f64(), t)).to_u8()
+            let g = std.f64.round(std.f64.lerp(start.g.to_f64(), end.g.to_f64(), t)).to_u8()
+            let b = std.f64.round(std.f64.lerp(start.b.to_f64(), end.b.to_f64(), t)).to_u8()
+            for y in 0..h {
+                let at = (y * w + x) * 3
+                px[at] = r
+                px[at + 1] = g
+                px[at + 2] = b
+            }
+        }
+    } else {
+        let denom = if h > 1 { (h - 1).to_f64() } else { 1.0 }
+        for y in 0..h {
+            let t = y.to_f64() / denom
+            let r = std.f64.round(std.f64.lerp(start.r.to_f64(), end.r.to_f64(), t)).to_u8()
+            let g = std.f64.round(std.f64.lerp(start.g.to_f64(), end.g.to_f64(), t)).to_u8()
+            let b = std.f64.round(std.f64.lerp(start.b.to_f64(), end.b.to_f64(), t)).to_u8()
+            for x in 0..w {
+                let at = (y * w + x) * 3
+                px[at] = r
+                px[at + 1] = g
+                px[at + 2] = b
+            }
+        }
+    }
+}
+
+/// Alpha-blended, bounds-clipped solid rectangle.
+pub fn fill_rect(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, col: Rgba) {
+    if w <= 0 || h <= 0 || col.a == 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let x0 = std.num.max(x, 0).to_u64()
+    let y0 = std.num.max(y, 0).to_u64()
+    let x1 = std.num.min(std.num.max(x + w, 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(y + h, 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let a = col.a.to_u64()
+    for py in y0..y1 {
+        for pxx in x0..x1 {
+            blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+        }
+    }
+}
+
+/// Signed distance to a rounded box centered at `(cx, cy)` with half-extents `(hw, hh)`.
+priv fn rounded_box_sdf(px: f64, py: f64, cx: f64, cy: f64, hw: f64, hh: f64, radius: f64) -> f64 {
+    let qx = std.f64.abs(px - cx) - (hw - radius)
+    let qy = std.f64.abs(py - cy) - (hh - radius)
+    let ox = std.f64.max(qx, 0.0)
+    let oy = std.f64.max(qy, 0.0)
+    let outside = std.f64.sqrt(ox * ox + oy * oy)
+    let inside = std.f64.min(std.f64.max(qx, qy), 0.0)
+    outside + inside - radius
+}
+
+/// Anti-aliased SDF rounded rectangle with straight alpha blending.
+pub fn fill_rounded_rect(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, radius: f64, col: Rgba) {
+    if w <= 0 || h <= 0 || col.a == 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let hw = w.to_f64() * 0.5
+    let hh = h.to_f64() * 0.5
+    let r = std.f64.clamp(radius, 0.0, std.f64.min(hw, hh))
+    let cx = x.to_f64() + hw
+    let cy = y.to_f64() + hh
+
+    let x0 = std.num.max(x - 1, 0).to_u64()
+    let y0 = std.num.max(y - 1, 0).to_u64()
+    let x1 = std.num.min(std.num.max(x + w + 2, 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(y + h + 2, 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in y0..y1 {
+        let fy = py.to_f64() + 0.5
+        for pxx in x0..x1 {
+            let fx = pxx.to_f64() + 0.5
+            let d = rounded_box_sdf(fx, fy, cx, cy, hw, hh, r)
+            let a = aa_coverage(d, col.a)
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Soft SDF drop shadow behind a rounded box.
+pub fn fill_drop_shadow(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, radius: f64, spread: f64, col: Rgba) {
+    if w <= 0 || h <= 0 || col.a == 0 || spread <= 0.0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let hw = w.to_f64() * 0.5
+    let hh = h.to_f64() * 0.5
+    let r = std.f64.clamp(radius, 0.0, std.f64.min(hw, hh))
+    let cx = x.to_f64() + hw
+    let cy = y.to_f64() + hh
+    let pad = std.f64.round(spread + 1.0).to_i64()
+
+    let x0 = std.num.max(x - pad, 0).to_u64()
+    let y0 = std.num.max(y - pad, 0).to_u64()
+    let x1 = std.num.min(std.num.max(x + w + pad + 1, 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(y + h + pad + 1, 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in y0..y1 {
+        let fy = py.to_f64() + 0.5
+        for pxx in x0..x1 {
+            let fx = pxx.to_f64() + 0.5
+            let d = rounded_box_sdf(fx, fy, cx, cy, hw, hh, r)
+            let t = std.f64.clamp(1.0 - d / spread, 0.0, 1.0)
+            let falloff = t * t
+            let a = std.f64.round(falloff * col.a.to_f64()).to_u64()
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Anti-aliased SDF circle with straight alpha blending.
+pub fn fill_circle(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
+    if radius <= 0.0 || col.a == 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let x0 = std.num.max(std.f64.floor(cx - radius - 1.5).to_i64(), 0).to_u64()
+    let y0 = std.num.max(std.f64.floor(cy - radius - 1.5).to_i64(), 0).to_u64()
+    let x1 = std.num.min(std.num.max(std.f64.round(cx + radius + 2.0).to_i64(), 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(std.f64.round(cy + radius + 2.0).to_i64(), 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in y0..y1 {
+        let dy = py.to_f64() + 0.5 - cy
+        for pxx in x0..x1 {
+            let dx = pxx.to_f64() + 0.5 - cx
+            let d = std.f64.sqrt(dx * dx + dy * dy) - radius
+            let a = aa_coverage(d, col.a)
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Anti-aliased ellipse ring/fill centered at `(cx, cy)` with semi-axes `(rx, ry)`.
+pub fn fill_ellipse(mut c: Canvas, cx: f64, cy: f64, rx: f64, ry: f64, col: Rgba) {
+    if rx <= 0.0 || ry <= 0.0 || col.a == 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let x0 = std.num.max(std.f64.floor(cx - rx - 1.5).to_i64(), 0).to_u64()
+    let y0 = std.num.max(std.f64.floor(cy - ry - 1.5).to_i64(), 0).to_u64()
+    let x1 = std.num.min(std.num.max(std.f64.round(cx + rx + 2.0).to_i64(), 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(std.f64.round(cy + ry + 2.0).to_i64(), 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let min_r = std.f64.min(rx, ry)
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in y0..y1 {
+        let ny = (py.to_f64() + 0.5 - cy) / ry
+        for pxx in x0..x1 {
+            let nx = (pxx.to_f64() + 0.5 - cx) / rx
+            let d = (std.f64.sqrt(nx * nx + ny * ny) - 1.0) * min_r
+            let a = aa_coverage(d, col.a)
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Anti-aliased SDF capsule line segment from `(x0, y0)` to `(x1, y1)`.
+pub fn stroke_line(mut c: Canvas, x0: f64, y0: f64, x1: f64, y1: f64, thickness: f64, col: Rgba) {
+    if thickness <= 0.0 || col.a == 0 {
+        return
+    }
+    let half = thickness * 0.5
+    let pad = half + 1.5
+    let cw = c.width
+    let ch = c.height
+    let bx0 = std.num.max(std.f64.floor(std.f64.min(x0, x1) - pad).to_i64(), 0).to_u64()
+    let by0 = std.num.max(std.f64.floor(std.f64.min(y0, y1) - pad).to_i64(), 0).to_u64()
+    let bx1 = std.num.min(std.num.max(std.f64.round(std.f64.max(x0, x1) + pad + 1.0).to_i64(), 0).to_u64(), cw)
+    let by1 = std.num.min(std.num.max(std.f64.round(std.f64.max(y0, y1) + pad + 1.0).to_i64(), 0).to_u64(), ch)
+    if bx1 <= bx0 || by1 <= by0 {
+        return
+    }
+    let vx = x1 - x0
+    let vy = y1 - y0
+    let len_sq = vx * vx + vy * vy
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in by0..by1 {
+        let fy = py.to_f64() + 0.5
+        for pxx in bx0..bx1 {
+            let fx = pxx.to_f64() + 0.5
+            let t = if len_sq > 0.00001 {
+                std.f64.clamp(((fx - x0) * vx + (fy - y0) * vy) / len_sq, 0.0, 1.0)
+            } else {
+                0.0
+            }
+            let cx = x0 + t * vx
+            let cy = y0 + t * vy
+            let dx = fx - cx
+            let dy = fy - cy
+            let d = std.f64.sqrt(dx * dx + dy * dy) - half
+            let a = aa_coverage(d, col.a)
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Draws uppercase ASCII bitmap text using straight alpha blending; skips non-ASCII safely.
+pub fn draw_text(mut c: Canvas, s: str, x: i64, y: i64, size: u64, col: Rgba) {
+    if size == 0 || col.a == 0 {
+        return
+    }
+    let sz = size.to_i64()
+    let col_idx: i64 = 0
+    for code in s.chars() {
+        if code >= 128 {
+            continue
+        }
+        let raw = code.to_u8()
+        let ch = if raw >= 'a' && raw <= 'z' { raw - 32 } else { raw }
+        let bits = glyph(ch)
+        for row in 0..7 {
+            for bit_col in 0..5 {
+                if (bits >> ((6 - row) * 8 + 4 - bit_col)) & 1 == 1 {
+                    let px = x + (col_idx * 6 + bit_col.to_i64()) * sz
+                    let py = y + row.to_i64() * sz
+                    fill_rect(mut c, px, py, sz, sz, col)
+                }
+            }
+        }
+        col_idx = col_idx + 1
+    }
+}
+
+/// Scales every RGB channel toward black (`255` leaves canvas unchanged).
+pub fn canvas_fade(mut c: Canvas, level: u64) {
+    if level >= 255 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, c.width * c.height * 3)
+    for i in 0..px.len() {
+        px[i] = (px[i].to_u64() * level / 255).to_u8()
+    }
+}

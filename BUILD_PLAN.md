@@ -34,35 +34,35 @@ A deterministic, code-to-video engine written in [Blood](https://github.com/anom
 
 ---
 
-## 2. Current Status (`v0.2.0`)
+## 2. Current Status (`v0.3.0`)
 
-Completed milestones from prototype through `v0.2.0`:
+Completed milestones from prototype through `v0.3.0`:
 
 - [x] **Prototype v0.0.1:** Moving rectangle rendered in Blood 0.0.25, eased, piped to FFmpeg (`out.mp4`).
 - [x] **Streaming & Timeline:** Frame-by-frame streaming (`O(1)` memory) and `Sequence` timeline supporting overlapping clips.
 - [x] **Built-in Bitmap Font:** 5×7 uppercase ASCII + digits + basic punctuation (`glyph`, `text`, `text_color`).
-- [x] **JSON Template Engine:** `@derive(std.Json)` config (`video.json`) for zero-recompile video variants, typewriter title, fade-in/fade-out, and `tween()` (inspired by Remotion's `interpolate`).
+- [x] **JSON Template Engine:** `@derive(std.Json)` config (`video.json`) for zero-recompile video variants, typewriter title, fade-in/fade-out, and `tween()`.
 - [x] **Zero Temp File Streaming:** Blood writes raw RGB24 to stdout; `render.sh` pipes straight into FFmpeg.
-- [x] **v0.2.0 — Spring & Data-Driven Scenes:**
-  - Closed-form damped harmonic oscillator (`Spring`, `spring_unit`, `spring_value`) supporting underdamped, critically damped, and overdamped regimes with zero inter-frame state.
-  - Bounds-safe signed clipping helper (`push_rect`) for spring overshoot past frame edges.
-  - `Clip.LowerThird` overlapping the intro with spring enter, hold, and eased exit driven by `label` and `subtitle` in `video.json`.
-  - `Clip.BarChart` with staggered spring growth, auto-scaling, accent peak highlight, guide rules, labels, and value readouts driven by `bars` in `video.json`.
-  - UTF-8-safe typewriter slicing (`prefix_chars`) and non-ASCII skipping in `text_color` (prevents crashes on Hindi/emoji inputs).
-  - Zero-duration and edge-case guards in `ease`, `tween`, `clip_rects`, and `timeline`.
-  - Expanded Blood unit tests (10 tests covering springs, easing, UTF-8 safety, clipping, fade, and scene composition).
+- [x] **v0.2.0 — Spring & Data-Driven Scenes:** Closed-form springs, bounds-safe clipping, `LowerThird`, `BarChart`, UTF-8-safe `prefix_chars`.
+- [x] **v0.3.0 — Phase 1 Complete (Declarative Layers, SDF Canvas, `pkg/motion` & `pkg/timeline`):**
+  - Modularized into `font.blood`, `canvas.blood`, `schema.blood`, `scene.blood`, `readcheck.blood`, `main.blood`, and `engine_tests.blood` (100% pure zero-FFI).
+  - Adopted `anomalyco/blood` packages `motion` (`0.1.0`) and `timeline` (`0.1.0`) locked in `package.lock`.
+  - Configurable `width`, `height`, rational `fps_num`/`fps_den` (validated via `timeline.Timebase`), `shutter_samples` (`1..=16` Hann motion blur), `shutter_deg`, fades, and theme palette in `video.json`.
+  - Full declarative `layers` array in JSON (`sliding_card`, `circle_pulse`, `lower_third`, `bar_chart`, `line_wipe`, `curtain`, `typewriter`, `text`, `rect`).
+  - Software RGB24/RGBA straight alpha-blended canvas with linear gradients, SDF anti-aliased rounded rectangles, soft drop shadows, circles, ellipses, and anti-aliased capsule lines.
+  - CLI modes: `--config`, `--info` (consumed dynamically by `render.sh`), `--frame N`, `--range A:B[:STEP]` for fast contact sheets, and `--readcheck` (Lemo-Opuscar `letters / 15 + 1.5s` hold-duration verification).
 
 ---
 
 ## 3. Phased Roadmap
 
-### Phase 1 — Core Engine Polish (`v0.3.0`)
-- [ ] Configurable `width`, `height`, `fps`, and background/theme palette in `video.json` (passed cleanly to `render.sh` via header or CLI flags).
-- [ ] Full declarative scene list in JSON (array of typed layers/sequences so users can author arbitrary timelines without editing `.blood` files).
-- [ ] Richer primitives: rounded rectangles, circles/ellipses, anti-aliased lines, linear gradients, alpha blending (`Rgba`), and drop shadows.
-- [ ] Adopt `pkg/motion` and `pkg/timeline` for rational frame rates (23.976 / 24 / 29.97 / 30 / 60 fps), motion-blur sub-frame shutter taps, and designer spring tokens.
-- [ ] Single-frame CLI mode (`--frame N` / `--range a:b:step`) for fast contact-sheet inspection (from Lemo-Opuscar's review loop).
-- [ ] Readability check (`readcheck`): verify every on-screen text stays visible long enough to read (inspired by Lemo-Opuscar: `letters / 15 + 1.5s` for English).
+### Phase 1 — Core Engine Polish (`v0.3.0`) ✅
+- [x] Configurable `width`, `height`, `fps`, and background/theme palette in `video.json` (passed cleanly to `render.sh` via `--info`).
+- [x] Full declarative scene list in JSON (array of typed layers so users can author arbitrary timelines without editing `.blood` files).
+- [x] Richer primitives: rounded rectangles, circles/ellipses, anti-aliased lines, linear gradients, alpha blending (`Rgba`), and drop shadows.
+- [x] Adopt `pkg/motion` and `pkg/timeline` for rational frame rates (23.976 / 24 / 29.97 / 30 / 60 fps), motion-blur sub-frame shutter taps, and designer spring tokens.
+- [x] Single-frame CLI mode (`--frame N` / `--range a:b:step`) for fast contact-sheet inspection (from Lemo-Opuscar's review loop).
+- [x] Readability check (`--readcheck`): verify every on-screen text stays visible long enough to read (inspired by Lemo-Opuscar: `letters / 15 + 1.5s` for English).
 
 ### Phase 2 — Assets, Color, Typography & Multilingual Text (`v0.4.0`)
 - [ ] Integrate `pkg/image` for PNG/JPEG/WebP image layers, cover/contain fitting, and Lanczos resizing.

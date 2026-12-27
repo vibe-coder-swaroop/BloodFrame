@@ -3,35 +3,37 @@
 > Concise repository context designed for Context7 indexing and AI coding agents.
 
 - **Repository:** `vibe-coder-swaroop/blood-video-engine`
-- **Language / Compiler:** Blood (`anomalyco/blood` `v0.0.25+`), requires Clang 16+ and FFmpeg (temporary external encoder).
+- **Language / Compiler:** Blood (`anomalyco/blood` `v0.0.25+`), zero-FFI pure Blood, requires Clang 16+ and FFmpeg (temporary external encoder).
+- **Dependencies:** `motion` (`0.1.0`) and `timeline` (`0.1.0`) from `anomalyco/blood` (locked in `package.lock`, `caps: []`).
 - **Goal:** A deterministic, Remotion-alternative code-to-video engine written in pure Blood with capability-enforced frame functions and an incremental path to a native FFmpeg-free exporter.
 
-## Entrypoints & Files
-- `package.blood` — Blood package manifest (`engine` `0.2.0`, entry `engine.main`).
-- `main.blood` — Complete engine (`Config`, `BarItem`, `Spring`, `spring_unit`, `spring_value`, `tween`, `ease`, `push_rect`, `Clip`, `Sequence`, `clip_rects`, `glyph`, `text_color`, `text`, `prefix_chars`, `timeline`, `scene`, `fade`, `draw`, `render_frames`, `main`) and 10 unit tests.
-- `video.json` — Declarative JSON video template driving title, lower-third label/subtitle, intro/chart/outro frame durations, accent RGB color, and bar chart data.
-- `render.sh` — Single FFmpeg boundary: compiles `engine-bin` and pipes raw RGB24 (`640x360`, `30 fps`) from stdout directly into `ffmpeg` to produce `yuv420p` MP4 with zero temporary `.rgb` file.
-- `BUILD_PLAN.md` — Full phased architecture & roadmap (including native Blood `pkg/*` adoption and FFmpeg replacement stages).
+## Module Layout (`v0.3.0`)
+- `package.blood` / `package.lock` — Manifest (`engine` `0.3.0`, entry `engine.main`).
+- `font.blood` — 5x7 ASCII bitmap font, UTF-8-safe `prefix_chars`, `ascii_char_count`, `text_width`, `u64_to_str`.
+- `canvas.blood` — `Rgb`, `Rgba`, `Canvas` (RGB24 buffer with straight alpha blending), `fill_gradient`, `fill_rect`, `fill_rounded_rect`, `fill_drop_shadow`, `fill_circle`, `fill_ellipse`, `stroke_line`, `draw_text`, `canvas_fade`.
+- `schema.blood` — `@derive(std.Json)` structs (`Config`, `Layer`, `BarItem`) with field defaults, `config_timebase`, `validate_config`, `total_frames`.
+- `scene.blood` — Pure `render_scene_at_ns`, `draw_layer` (`sliding_card`, `circle_pulse`, `lower_third`, `bar_chart`, `line_wipe`, `curtain`, `typewriter`, `text`, `rect`), `spring_progress` (`pkg/motion`), `ease_progress` (`pkg/motion`), `apply_fade`, `rational_subsample_ns`, `render_frame` (optional Hann motion blur via `timeline.shutter_weight`).
+- `readcheck.blood` — `check_readability` enforcing `letters / 15 + 1.5s` hold duration on text layers.
+- `main.blood` — Thin zero-FFI CLI (`--config`, `--info`, `--frame N`, `--range A:B[:STEP]`, `--readcheck`, `--help`) using typed `CliError` + `fail`.
+- `engine_tests.blood` — 9 unit tests.
+- `video.json` — Default `960x540` `30/1` fps declarative layer demo config.
+- `render.sh` — Single FFmpeg boundary querying `./engine-bin --config "$CFG" --info`.
+- `BUILD_PLAN.md` — Phased roadmap (Phase 1 complete; Phases 2–6 cover `pkg/image`, `pkg/svg`, `pkg/color`, Hindi/TrueType text, `pkg/audio`, parallelism/caching, and native exporters).
 
-## Key Design Contracts
-- `scene(config, frame) -> Vec<Rect>` declares no `needs {}` and no `fails {}` — pure and deterministic.
-- `clip_rects` evaluates clips at local frame `n` (`0..total`), allowing clips to be moved or overlapped on `timeline(config)`.
-- `spring_unit(frame, fps, Spring)` uses closed-form damped harmonic oscillator equations (underdamped, critically damped, overdamped) so no state is carried across frames.
-- `prefix_chars` and `text_color` decode Unicode scalars cleanly so multi-byte UTF-8 strings (e.g., Hindi, emoji) never trap on byte boundaries.
-- `render_frames` keeps RAM usage constant (`O(1)` frames in memory) and streams directly to stdout.
+## Key Contracts
+- `render_scene_at_ns` and `draw_layer` declare no `needs {}` and no `fails {}`.
+- `shutter_samples: 1` renders crisp motion graphics; `shutter_samples: 2..=16` accumulates Hann-weighted sub-frame timestamps across `shutter_deg`.
+- `render.sh` never hardcodes resolution or frame rate.
+- `main.blood` uses typed `CliError` instead of `std.os.Libc` / `std.os.exit` to remain 100% zero-FFI.
 
 ## Standard Commands
 ```sh
 blood check
 blood test
 blood lint
-bash render.sh [output.mp4]
+bash render.sh [output.mp4] [config.json]
+./engine-bin --info
+./engine-bin --readcheck
+./engine-bin --frame 180 > frame.rgb
+./engine-bin --range 15:260:48 > strip.rgb
 ```
-
-## Relevant Blood Standard Packages (`anomalyco/blood/pkg/`)
-`motion`, `timeline`, `image` (PNG/JPEG 4:2:0/GIF/WebP/diff), `svg`, `color`, `audio`, `ffv1`, `shader`, `ui`.
-
-## Current Constraints
-- Fixed resolution `640x360` at `30 fps` (configurable dimensions planned in `BUILD_PLAN.md` Phase 1).
-- Built-in 5x7 bitmap font supports uppercase ASCII (`A-Z`, `0-9`, basic punctuation); non-ASCII characters are safely skipped until TrueType/shaping lands in Phase 2.
-- Silent MP4 only; audio mixing and native exporters (GIF -> MJPEG AVI -> FFV1 -> H.264 MP4) are planned in Phases 3 and 5.
