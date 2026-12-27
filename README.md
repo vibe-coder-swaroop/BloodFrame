@@ -10,7 +10,7 @@ A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics en
 - **24 original style presets + style packs** (`styles/<slug>/style.json`, `--init-style`), all-font/multi-script typography (Pango/HarfBuzz/Cairo), vector fonts (`vector_text`), and audio mastering (`-14 LUFS`, ducking, silence windows, J/L-cut `lead_ms`, BPM `--cuecheck`).
 - **Full CLI (`render.sh` & `engine-bin`)**: `render|still|list`, `--schema`, `--code-comp`, `--env-file`, `--props`, `--csv`, `--multi-aspect`, `--hashes`, `--preview`, `--frames`, `--no-overwrite`, `--codec h264|hevc|vp9|prores|gif|png_seq|wav|mp3|aac`, `--still`, `--poster`, `--sheet`, `--strip`.
 
-See [`BUILD_PLAN.md`](BUILD_PLAN.md), [`docs/COMPARISON.md`](docs/COMPARISON.md), [`docs/GUIDE.md`](docs/GUIDE.md), [`CUSTOMIZATION.md`](CUSTOMIZATION.md), and [`CONTEXT.md`](CONTEXT.md).
+See [`BUILD_PLAN.md`](BUILD_PLAN.md), [`STYLES_PLAN.md`](STYLES_PLAN.md), [`docs/COMPARISON.md`](docs/COMPARISON.md), [`docs/GUIDE.md`](docs/GUIDE.md), [`CUSTOMIZATION.md`](CUSTOMIZATION.md), and [`CONTEXT.md`](CONTEXT.md).
 
 ## Features (`v0.6.0`)
 
