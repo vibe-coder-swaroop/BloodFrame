@@ -1,0 +1,101 @@
+namespace engine
+
+/// One sound/timing event derived directly from the visual timeline (`window.EV` equivalent).
+@derive(std.Json)
+pub struct Cue {
+    pub t_ns: u64
+    pub kind: str
+    pub label: str
+    pub pan: f32
+    pub step: u64
+}
+
+/// Collects deterministic audio/foley cues aligned at 0 ms offset with visual layers.
+pub fn collect_cues(cfg: Config, tb: timeline.Timebase) -> Vec<Cue> {
+    let cues: Vec<Cue> = []
+    for i in 0..cfg.layers.len() {
+        let layer = cfg.layers[i]
+        let start_ns = tb.frame_to_ns(layer.from)
+        let end_ns = tb.frame_to_ns(layer.from + layer.duration)
+        let dur_ns = end_ns - start_ns
+
+        match layer.kind {
+            "iris" => {
+                cues.push(Cue { t_ns: start_ns, kind: "whoosh_soft", label: "iris", pan: 0.0, step: i })
+            }
+            "sliding_card" => {
+                cues.push(Cue { t_ns: start_ns, kind: "whoosh", label: "sliding_card", pan: -0.5, step: i })
+            }
+            "svg" => {
+                let dock_ns = start_ns + std.num.min(timeline.ms(320), dur_ns / 2)
+                cues.push(Cue { t_ns: dock_ns, kind: "chime", label: "svg_dock", pan: 0.35, step: i })
+            }
+            "lower_third" => {
+                cues.push(Cue { t_ns: start_ns, kind: "whoosh_soft", label: "lower_third_in", pan: -0.45, step: i })
+                if dur_ns > timeline.ms(600) {
+                    let exit_ns = end_ns - timeline.ms(380)
+                    cues.push(Cue { t_ns: exit_ns, kind: "whoosh_soft", label: "lower_third_out", pan: -0.6, step: i })
+                }
+            }
+            "flash" => {
+                if start_ns >= timeline.ms(650) {
+                    cues.push(Cue { t_ns: start_ns - timeline.ms(650), kind: "riser", label: "flash_riser", pan: 0.0, step: i })
+                }
+                cues.push(Cue { t_ns: start_ns, kind: "impact", label: "flash_hit", pan: 0.0, step: i })
+            }
+            "bar_chart" => {
+                let n = layer.bars.len()
+                for b in 0..n {
+                    let bt_ns = start_ns + timeline.ms(b * 160)
+                    if bt_ns < end_ns {
+                        let pan = if n > 1 {
+                            ((b.to_f64() / (n - 1).to_f64()) * 1.1 - 0.55).to_f32()
+                        } else {
+                            0.0
+                        }
+                        cues.push(Cue { t_ns: bt_ns, kind: "tick", label: layer.bars[b].label.clone(), pan, step: b })
+                    }
+                }
+                if n > 0 {
+                    let peak_ns = start_ns + timeline.ms((n - 1) * 160 + 180)
+                    if peak_ns < end_ns {
+                        cues.push(Cue { t_ns: peak_ns, kind: "chime", label: "bar_peak", pan: 0.4, step: n })
+                    }
+                }
+            }
+            "line_wipe" => {
+                cues.push(Cue { t_ns: start_ns, kind: "whoosh", label: "line_wipe", pan: -0.7, step: i })
+            }
+            "curtain" => {
+                cues.push(Cue { t_ns: start_ns, kind: "whoosh_wide", label: "curtain", pan: -0.6, step: i })
+                let stamp_ns = start_ns + std.num.min(dur_ns / 2, timeline.ms(450))
+                cues.push(Cue { t_ns: stamp_ns, kind: "stamp", label: "curtain_land", pan: 0.0, step: i })
+            }
+            "typewriter" => {
+                let chars = ascii_char_count(layer.title)
+                let max_clicks = std.num.min(chars, 24)
+                for k in 0..max_clicks {
+                    // Matches 18 chars/sec reveal cadence in `scene.blood`.
+                    let dt_ns = std.f64.round((k.to_f64() / 18.0) * timeline.NS_PER_S.to_f64()).to_u64()
+                    let kt = start_ns + dt_ns
+                    if kt < end_ns {
+                        let pan = -0.35 + (k % 5).to_f32() * 0.08
+                        cues.push(Cue { t_ns: kt, kind: "key", label: "type", pan, step: k })
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    cues
+}
+
+/// Serializes timeline cues as pretty JSON for `--events` inspection or external mixers.
+pub fn cues_to_json(cues: Vec<Cue>) -> str {
+    let raw = std.json.encode(cues)
+    try {
+        std.json.format_pretty(raw)?
+    } catch {
+        std.json.Bad { .. } => raw
+    }
+}

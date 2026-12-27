@@ -3,29 +3,25 @@
 > Concise repository context designed for Context7 indexing and AI coding agents.
 
 - **Repository:** `vibe-coder-swaroop/blood-video-engine`
-- **Language / Compiler:** Blood (`anomalyco/blood` `v0.0.25+`), zero-FFI pure Blood, requires Clang 16+ and FFmpeg (temporary external encoder).
-- **Dependencies (`package.lock`, all `caps: []`):** `motion` (`0.1.0`), `timeline` (`0.1.0`), `color` (`0.1.0`), `image` (`0.1.0`), `svg` (`0.1.0`, transitive `xml`).
-- **Goal:** Deterministic, Remotion-alternative code-to-video engine in pure Blood with capability-enforced frame functions and an incremental path to a native FFmpeg-free exporter.
+- **Language / Compiler:** Blood (`anomalyco/blood` `v0.0.25+`), zero C FFI, requires Clang 16+ and FFmpeg (temporary external encoder/muxer).
+- **Dependencies (`package.lock`):** `motion`, `timeline`, `color`, `image`, `svg` (transitive `xml`), `audio`, `audio.sfx` (all pure Blood, zero C FFI).
+- **Goal:** Deterministic, Remotion-alternative code-to-video engine in pure Blood with capability-enforced frame functions, unified audio/video timelines, and an incremental path to a native FFmpeg-free exporter.
 
-## Module Layout (`v0.4.0`)
-- `package.blood` / `package.lock` — Manifest (`engine` `0.4.0`, entry `engine.main`).
-- `font.blood` — 5x7 ASCII bitmap font, UTF-8-safe `prefix_chars`, `ascii_char_count`, `text_width`, `u64_to_str`.
-- `color_util.blood` — `parse_css_color`, `pick_css_color` (`#hex`, `oklch(...)`, `rgb(...)`, named), `apply_cube_lut` (tetrahedral `.cube` grading).
-- `camera.blood` — Unified `Camera` (`cx`, `cy`, `zoom`), `world_to_screen_x`, `world_to_screen_y`, `world_to_screen_len`.
-- `assets.blood` — Startup preloader (`Asset`, `AssetStore`, `load_image_asset`, `load_svg_asset`, `preload_assets`, `preload_lut`) keeping frame rendering free of `std.sys.Fs`.
-- `canvas.blood` — `Rgb`, `Rgba`, `Canvas` (RGB24 with straight/linear-light alpha blending), `fill_gradient`, `fill_rect`, `fill_rounded_rect`, `fill_drop_shadow`, `fill_circle`, `fill_ellipse`, `stroke_line`, `draw_text`, `canvas_fade`, `blit_rgba`, `fill_iris_mask`, `canvas_tint`.
-- `schema.blood` — `@derive(std.Json)` structs (`Config`, `Layer`, `BarItem`) with field defaults, CSS color overrides, `config_timebase`, `validate_config`, `total_frames`.
-- `scene.blood` — Pure `sample_camera`, `render_scene_at_ns`, `draw_layer` (`camera`, `sliding_card`, `image`, `svg`, `circle_pulse`, `lower_third`, `bar_chart`, `iris`, `dissolve`, `flash`, `line_wipe`, `curtain`, `typewriter`, `text`, `rect`), `apply_fade`, `render_frame`.
-- `readcheck.blood` — `check_readability` enforcing `letters / 15 + 1.5s` hold duration on text layers.
-- `main.blood` — Zero-FFI CLI (`--config`, `--info`, `--frame N`, `--range A:B[:STEP]`, `--readcheck`, `--help`) using typed `CliError` + `fail`.
-- `engine_tests.blood` — 12 unit tests including bit-exact `image.diff` determinism check.
-- `assets/logo.svg`, `assets/look.cube` — Original vector emblem and 2x2x2 `.cube` LUT demo assets.
-- `video.json` — Default `960x540` `30/1` fps declarative demo config showcasing SVG, camera zoom/pan, LUT grade, iris opening, and flash cut.
-- `render.sh` — Single FFmpeg boundary querying `./engine-bin --config "$CFG" --info`.
-- `BUILD_PLAN.md` — Phases 1–2 complete; Phases 3–6 cover `pkg/audio` & `.srt`, parallelism & caching, native FFmpeg-free exporters, and live preview.
+## Module Layout (`v0.5.0`)
+- `package.blood` / `package.lock` — Manifest (`engine` `0.5.0`, entry `engine.main`).
+- `font.blood`, `color_util.blood`, `camera.blood`, `assets.blood`, `canvas.blood` — Font, CSS/OKLCH/LUT color science, `world -> screen` camera, preloaded `image`/`svg`/LUT assets, SDF & linear-light canvas.
+- `cues.blood` — `collect_cues`, `cues_to_json` emitting 0 ms synced timeline sound events (`whoosh`, `whoosh_soft`, `whoosh_wide`, `chime`, `tick`, `key`, `stamp`, `riser`, `impact`).
+- `captions.blood` — `parse_srt`, `format_srt`, `active_caption`, `draw_caption` (bottom-centered pill with word-level highlight).
+- `audio_mix.blood` — `build_mix` (`audio.sfx.Track`, `master_clean(-14.0, -1.0)`, `analyze_qa`), `preload_wavs`, `trim_buffer`, `compute_envelope` (per-frame RMS), `encode_mix_wav`.
+- `schema.blood` — `@derive(std.Json)` structs (`Config`, `Layer`, `BarItem`, `AudioTrack`, `CaptionItem`).
+- `scene.blood` — Pure `render_scene_at_ns`, `draw_layer` (`camera`, `sliding_card`, `image`, `svg`, `circle_pulse`, `audio_meter`, `lower_third`, `bar_chart`, `iris`, `dissolve`, `flash`, `line_wipe`, `curtain`, `typewriter`, `text`, `rect`), `render_frame`.
+- `readcheck.blood` — Validates text layers (`letters / 15 + 1.5s`) and captions (`max(1.8s, letters / 15 + 0.6s)`).
+- `main.blood` — Zero-FFI CLI (`--config`, `--info`, `--events`, `--audio OUT.wav`, `--audio-qa`, `--srt OUT.srt`, `--frame N`, `--range A:B[:STEP]`, `--readcheck`, `--help`).
+- `engine_tests.blood` — 13 unit tests.
+- `render.sh` — Single FFmpeg boundary streaming raw RGB24 video and muxing Blood-synthesized WAV audio (`-c:a aac -b:a 192k`).
+- `BUILD_PLAN.md` — Phases 1–3 complete; Phases 4–6 cover structured parallelism & frame caching, native FFmpeg-free exporters (GIF → MJPEG AVI → FFV1 → MP4), and live preview.
 
 ## Key Contracts
 - `render_scene_at_ns` and `draw_layer` declare no `needs {}` and no `fails {}`.
-- `image` and `svg` assets are preloaded once in `main` before rendering; world-space layers project through `Camera` unless `screen_space: true`.
-- `shutter_samples: 1` renders crisp UI/text graphics; `2..=16` enables Hann-weighted temporal motion blur.
-- `main.blood` remains 100% zero-FFI (`CliError` + `fail`, no `std.os.Libc`).
+- `audio_mix.blood` masters audio directly in Blood to `-14.0 LUFS` / `-1.0 dBTP` (independently verified via `ffmpeg -af ebur128`).
+- `AudioEnvelope` is precomputed once before rendering frames so audio-reactive layers remain pure and deterministic.

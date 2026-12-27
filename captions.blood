@@ -1,0 +1,181 @@
+namespace engine
+
+/// One subtitle cue with millisecond timestamps.
+pub struct Caption {
+    pub index: u64
+    pub start_ms: u64
+    pub end_ms: u64
+    pub text: str
+}
+
+priv fn pad_2(n: u64) -> str {
+    if n < 10 { "0${n}" } else { "${n}" }
+}
+
+priv fn pad_3(n: u64) -> str {
+    if n < 10 {
+        "00${n}"
+    } else if n < 100 {
+        "0${n}"
+    } else {
+        "${n}"
+    }
+}
+
+/// Formats millisecond timestamp as standard SRT `HH:MM:SS,mmm`.
+pub fn format_srt_time(ms: u64) -> str {
+    let rem_ms = ms % 1000
+    let total_s = ms / 1000
+    let s = total_s % 60
+    let total_m = total_s / 60
+    let m = total_m % 60
+    let h = total_m / 60
+    "${pad_2(h)}:${pad_2(m)}:${pad_2(s)},${pad_3(rem_ms)}"
+}
+
+priv fn parse_srt_time(text: str) -> Option<u64> {
+    let clean = text.trim().replace(".", ",")
+    let comma_parts = clean.split(",")
+    if comma_parts.len() != 2 {
+        return Option.None
+    }
+    let hms = comma_parts[0].split(":")
+    if hms.len() != 3 {
+        return Option.None
+    }
+    let h = try { std.num.parse_u64(hms[0].trim())? } catch { std.Malformed { .. } | std.Overflow { .. } => return Option.None }
+    let m = try { std.num.parse_u64(hms[1].trim())? } catch { std.Malformed { .. } | std.Overflow { .. } => return Option.None }
+    let s = try { std.num.parse_u64(hms[2].trim())? } catch { std.Malformed { .. } | std.Overflow { .. } => return Option.None }
+    let ms = try { std.num.parse_u64(comma_parts[1].trim())? } catch { std.Malformed { .. } | std.Overflow { .. } => return Option.None }
+    Option.Some(((h * 60 + m) * 60 + s) * 1000 + ms)
+}
+
+/// Parses an `.srt` subtitle file (CRLF or LF) into `Vec<Caption>`.
+pub fn parse_srt(source: str) -> Vec<Caption> {
+    let normalized = source.replace("\r\n", "\n").replace("\r", "\n")
+    let lines = normalized.lines()
+    let caps: Vec<Caption> = []
+    let i: u64 = 0
+    let next_idx: u64 = 1
+
+    while i < lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() {
+            i = i + 1
+            continue
+        }
+        // Optional numeric index line before timestamp line.
+        let time_line = if line.contains("-->") {
+            line
+        } else if i + 1 < lines.len() && lines[i + 1].contains("-->") {
+            i = i + 1
+            lines[i].trim()
+        } else {
+            i = i + 1
+            continue
+        }
+        let span = time_line.split("-->")
+        if span.len() != 2 {
+            i = i + 1
+            continue
+        }
+        let start_opt = parse_srt_time(span[0])
+        let end_opt = parse_srt_time(span[1])
+        let start_ms = match start_opt {
+            .Some(v) => v
+            .None => {
+                i = i + 1
+                continue
+            }
+        }
+        let end_ms = match end_opt {
+            .Some(v) => v
+            .None => {
+                i = i + 1
+                continue
+            }
+        }
+        i = i + 1
+        let text_lines: Vec<str> = []
+        while i < lines.len() && !lines[i].trim().is_empty() {
+            text_lines.push(lines[i].trim().clone())
+            i = i + 1
+        }
+        let body = std.text.join(text_lines, " ")
+        if !body.is_empty() && end_ms > start_ms {
+            caps.push(Caption { index: next_idx, start_ms, end_ms, text: body })
+            next_idx = next_idx + 1
+        }
+    }
+    caps
+}
+
+/// Serializes captions into valid standard `.srt` text.
+pub fn format_srt(caps: Vec<Caption>) -> str {
+    let out = ""
+    for i in 0..caps.len() {
+        let c = caps[i]
+        let idx = if c.index > 0 { c.index } else { i + 1 }
+        out.push("${idx}\n${format_srt_time(c.start_ms)} --> ${format_srt_time(c.end_ms)}\n${c.text}\n\n")
+    }
+    out
+}
+
+/// Finds the active caption index at timestamp `t_ms`.
+pub fn active_caption(caps: Vec<Caption>, t_ms: u64) -> Option<u64> {
+    for i in 0..caps.len() {
+        if t_ms >= caps[i].start_ms && t_ms < caps[i].end_ms {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+/// Draws a styled bottom-centered caption pill with word-level accent highlight.
+pub fn draw_caption(
+    mut c: Canvas,
+    cap: Caption,
+    cfg: Config,
+    t_ms: u64,
+) {
+    let txt = cap.text.trim()
+    if txt.is_empty() {
+        return
+    }
+    let words = txt.split(" ")
+    if words.len() == 0 {
+        return
+    }
+    let size: u64 = if c.width >= 900 { 3 } else { 2 }
+    let total_w = text_width(txt, size).to_i64()
+    let pad_x: i64 = 24
+    let pad_y: i64 = 12
+    let pill_w = total_w + pad_x * 2
+    let pill_h = (size * 7).to_i64() + pad_y * 2 + 6
+    let px = (c.width.to_i64() - pill_w) / 2
+    let py = c.height.to_i64() - pill_h - 24
+
+    let accent = cfg_accent(cfg)
+    let text_col = cfg_text_color(cfg)
+    fill_drop_shadow(mut c, px + 2, py + 4, pill_w, pill_h, 12.0, 10.0, Rgba { r: 4, g: 4, b: 12, a: 140 })
+    fill_rounded_rect(mut c, px, py, pill_w, pill_h, 12.0, Rgba { r: 12, g: 14, b: 28, a: 222 })
+
+    // Progress accent underline across the caption pill.
+    let dur = std.num.max(cap.end_ms - cap.start_ms, 1)
+    let elapsed = if t_ms > cap.start_ms { std.num.min(t_ms - cap.start_ms, dur) } else { 0 }
+    let frac = elapsed.to_f64() / dur.to_f64()
+    let line_w = std.f64.round((pill_w - 24).to_f64() * frac).to_i64()
+    fill_rounded_rect(mut c, px + 12, py + pill_h - 7, line_w, 3, 2.0, rgba(accent, 235))
+
+    // Word-by-word highlight matching progress through the cue.
+    let active_word = std.num.min(std.f64.floor(frac * words.len().to_f64()).to_u64(), words.len() - 1)
+    let cur_x = px + pad_x
+    let text_y = py + pad_y
+    let space_w = (6 * size).to_i64()
+    for i in 0..words.len() {
+        let w = words[i]
+        let col = if i == active_word { accent } else { text_col }
+        draw_text(mut c, w, cur_x, text_y, size, rgb_opaque(col))
+        cur_x = cur_x + text_width(w, size).to_i64() + space_w
+    }
+}

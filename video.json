@@ -10,6 +10,15 @@
   "linear_blend": true,
   "lut_path": "assets/look.cube",
   "lut_strength": 0.35,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -22.0,
+  "audio_target_lufs": -14.0,
+  "captions_burn_in": true,
+  "captions": [
+    { "start_ms": 400, "end_ms": 3800, "text": "Pure Blood frames and audio" },
+    { "start_ms": 4400, "end_ms": 7400, "text": "Synced cues hit zero drift" }
+  ],
   "bg_top_hex": "#0e1226",
   "bg_bottom_hex": "#1e1434",
   "accent_hex": "#e63946",
@@ -47,7 +56,8 @@
       "x": 740,
       "y": 245,
       "radius": 185,
-      "alpha": 130
+      "alpha": 130,
+      "reactive": true
     },
     {
       "kind": "sliding_card",
@@ -55,9 +65,9 @@
       "duration": 126,
       "spring": "pop",
       "x": 60,
-      "y": 170,
+      "y": 162,
       "to_x": 665,
-      "to_y": 170,
+      "to_y": 162,
       "w": 150,
       "h": 150,
       "radius": 24
@@ -69,9 +79,9 @@
       "spring": "morph",
       "src": "assets/logo.svg",
       "x": 60,
-      "y": 176,
+      "y": 168,
       "to_x": 688,
-      "to_y": 193,
+      "to_y": 185,
       "w": 104,
       "h": 104
     },
@@ -81,11 +91,11 @@
       "duration": 120,
       "spring": "morph",
       "title": "BLOOD ENGINE",
-      "subtitle": "SVG + Color v0.4",
+      "subtitle": "Audio + SRT v0.5",
       "x": 60,
-      "y": 360,
-      "w": 470,
-      "h": 92,
+      "y": 336,
+      "w": 460,
+      "h": 88,
       "size": 3,
       "radius": 14,
       "screen_space": true
@@ -112,16 +122,16 @@
       "duration": 105,
       "spring": "pop",
       "x": 96,
-      "y": 438,
+      "y": 404,
       "w": 768,
-      "h": 255,
+      "h": 225,
       "size": 3,
       "radius": 10,
       "bars": [
-        { "label": "V0.1", "value": 30 },
-        { "label": "V0.2", "value": 58 },
-        { "label": "V0.3", "value": 84 },
-        { "label": "V0.4", "value": 100 }
+        { "label": "V0.2", "value": 32 },
+        { "label": "V0.3", "value": 58 },
+        { "label": "V0.4", "value": 82 },
+        { "label": "V0.5", "value": 100 }
       ]
     },
     {
@@ -136,6 +146,18 @@
       "from": 231,
       "duration": 33,
       "color_hex": "#45b4a0"
+    },
+    {
+      "kind": "audio_meter",
+      "from": 0,
+      "duration": 264,
+      "x": 790,
+      "y": 90,
+      "w": 7,
+      "h": 38,
+      "size": 9,
+      "alpha": 235,
+      "screen_space": true
     },
     {
       "kind": "typewriter",

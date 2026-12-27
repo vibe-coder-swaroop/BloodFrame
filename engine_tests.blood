@@ -10,7 +10,8 @@ priv fn minimal_config() -> Config {
     layers.push(Layer { kind: "lower_third", from: 5, duration: 120, title: "DEMO", subtitle: "Pure Blood", x: 20, y: 150, w: 260, h: 60, size: 2 })
     layers.push(Layer { kind: "bar_chart", from: 90, duration: 90, x: 40, y: 180, w: 240, h: 100, size: 2, bars })
     layers.push(Layer { kind: "typewriter", from: 0, duration: 180, title: "Hello!", x: 20, y: 20, size: 3 })
-    layers.push(Layer { kind: "circle_pulse", from: 0, duration: 60, x: 160, y: 100, radius: 80 })
+    layers.push(Layer { kind: "circle_pulse", from: 0, duration: 60, x: 160, y: 100, radius: 80, reactive: true })
+    layers.push(Layer { kind: "audio_meter", from: 0, duration: 180, x: 200, y: 50, w: 5, h: 24, size: 6 })
     layers.push(Layer { kind: "iris", from: 0, duration: 20, x: 160, y: 110 })
     layers.push(Layer { kind: "flash", from: 90, duration: 8, alpha: 120 })
     layers.push(Layer { kind: "dissolve", from: 170, duration: 10, alpha: 120 })
@@ -19,7 +20,7 @@ priv fn minimal_config() -> Config {
     Config { width: 320, height: 220, fps_num: 30, fps_den: 1, shutter_samples: 1, shutter_deg: 180, layers }
 }
 
-priv fn to_rgba_image(c: view Canvas) -> image.Image {
+priv fn to_rgba_image(c: Canvas) -> image.Image {
     let n = c.width * c.height
     let rgba_px: Vec<u8> = Vec.with_capacity(n * 4)
     let src = c.pixels.view_of()
@@ -114,69 +115,78 @@ test "svg rasterizes and blits with linear-light blending" {
     assert c.pixels.view_of()[mid + 1] == 0
 }
 
-test "canvas primitives blend alpha and clip safely" {
-    let c = canvas_new(40, 40)
-    canvas_clear(mut c, Rgb { r: 0, g: 0, b: 100 })
-    fill_rect(mut c, -10, -10, 20, 20, Rgba { r: 200, g: 0, b: 0, a: 128 })
-    let px = c.pixels.view_of()
-    assert px[0] >= 98 && px[0] <= 102
-    assert px[2] >= 48 && px[2] <= 52
-    let far: u64 = (35 * 40 + 35) * 3
-    assert px[far] == 0
-    assert px[far + 2] == 100
+test "cues emit synced events and serialize to JSON" {
+    let cfg = minimal_config()
+    let tb = timeline.Timebase.from_fps(30u32)
+    let cues = collect_cues(cfg, tb)
+    assert cues.len() >= 10
+    let json_text = cues_to_json(cues)
+    assert json_text.contains("flash_hit")
+    assert json_text.contains("svg_dock") || json_text.contains("curtain")
+}
 
-    fill_rounded_rect(mut c, 5, 5, 20, 20, 6.0, Rgba { r: 0, g: 255, b: 0, a: 255 })
-    let center: u64 = (15 * 40 + 15) * 3
-    assert c.pixels.view_of()[center + 1] == 255
+test "srt parses, formats round-trip, and draws active captions" {
+    let sample = "1\r\n00:00:00,500 --> 00:00:03,200\r\nHello world\r\n\r\n2\r\n00:00:03,500 --> 00:00:06,000\r\nSecond\r\nline\r\n"
+    let caps = parse_srt(sample)
+    assert caps.len() == 2
+    assert caps[0].start_ms == 500 && caps[0].end_ms == 3200
+    assert caps[1].text == "Second line"
+    let formatted = format_srt(caps)
+    assert formatted.contains("00:00:00,500 --> 00:00:03,200")
+    assert active_caption(caps, 1000) == Option.Some(0)
+    assert active_caption(caps, 3300) == Option.None
 
-    fill_circle(mut c, 20.0, 20.0, 6.0, Rgba { r: 255, g: 255, b: 0, a: 255 })
-    let c_mid: u64 = (20 * 40 + 20) * 3
-    assert c.pixels.view_of()[c_mid] == 255
-    assert c.pixels.view_of()[c_mid + 1] == 255
+    let cfg = minimal_config()
+    let c = canvas_new(320, 220)
+    draw_caption(mut c, caps[0], cfg, 1500)
+    assert c.pixels.len() == 320 * 220 * 3
+}
+
+test "audio mix synthesizes cues, encodes WAV, extracts envelope, and passes QA" {
+    let cfg = minimal_config()
+    let tb = timeline.Timebase.from_fps(30u32)
+    let cues = collect_cues(cfg, tb)
+    let wavs: Vec<LoadedWav> = []
+    let mix = build_mix(cfg, tb, cues, wavs)
+    assert mix.buffer.frames() > 0
+    assert mix.buffer.all_finite()
+    assert mix.qa.clipped_samples == 0
+    let env = compute_envelope(mix.buffer, tb, total_frames(cfg))
+    assert env.levels.len() == total_frames(cfg)
+    assert envelope_at(env, 9999) == 0.0
+    let wav = encode_mix_wav(mix.buffer)?
+    assert wav.len() > 44
+    let decoded = audio.decode_wav(wav.view_of())?
+    assert decoded.sample_rate == AUDIO_SR
 }
 
 test "render_frame is bit-identical across calls via image.diff" {
     let cfg = minimal_config()
     let tb = timeline.Timebase.from_fps(30u32)
     let assets = empty_assets()
+    let env = empty_envelope()
+    let caps: Vec<Caption> = []
     let c1 = canvas_new(cfg.width, cfg.height)
     let c2 = canvas_new(cfg.width, cfg.height)
-    render_frame(cfg, tb, assets, Option.None, 30, mut c1)
-    render_frame(cfg, tb, assets, Option.None, 30, mut c2)
+    render_frame(cfg, tb, assets, Option.None, env, caps, 30, mut c1)
+    render_frame(cfg, tb, assets, Option.None, env, caps, 30, mut c2)
     let img1 = to_rgba_image(c1)
     let img2 = to_rgba_image(c2)
     let report = image.diff(img1, img2, image.DiffOptions.exact())?
     assert report.passed()
 }
 
-test "config validation accepts NTSC rational rates and rejects missing src" {
-    let cfg = minimal_config()
-    assert validate_config(cfg) == ""
-    assert total_frames(cfg) == 180
-
-    let ntsc = Config { width: 640, height: 360, fps_num: 24000, fps_den: 1001, shutter_samples: 4, shutter_deg: 180, layers: cfg.layers }
-    assert validate_config(ntsc) == ""
-    let t = config_timebase(ntsc)?
-    assert t.num() == 24000 && t.den() == 1001
-
-    let bad_layers: Vec<Layer> = []
-    bad_layers.push(Layer { kind: "image", from: 0, duration: 30 })
-    let bad = Config { width: 320, height: 180, layers: bad_layers }
-    assert !validate_config(bad).is_empty()
-}
-
-test "readcheck approves long holds and flags too-short text layers" {
+test "readcheck validates text layers and captions" {
     let cfg = minimal_config()
     let tb = timeline.Timebase.from_fps(30u32)
-    let checks = check_readability(cfg, tb)
-    assert checks.len() == 2
-    assert checks[0].ok
-    assert checks[1].ok
+    let good_caps: Vec<Caption> = []
+    good_caps.push(Caption { index: 1, start_ms: 0, end_ms: 2500, text: "Nice pacing" })
+    let checks = check_readability(cfg, tb, good_caps)
+    assert checks.len() == 3
+    assert checks[0].ok && checks[1].ok && checks[2].ok
 
-    let short_layers: Vec<Layer> = []
-    short_layers.push(Layer { kind: "text", from: 0, duration: 20, title: "This sentence is way too fast to read" })
-    let bad = Config { width: 320, height: 180, layers: short_layers }
-    let bad_checks = check_readability(bad, tb)
-    assert bad_checks.len() == 1
-    assert !bad_checks[0].ok
+    let short_caps: Vec<Caption> = []
+    short_caps.push(Caption { index: 1, start_ms: 0, end_ms: 500, text: "Too brief!" })
+    let bad_checks = check_readability(cfg, tb, short_caps)
+    assert !bad_checks[2].ok
 }

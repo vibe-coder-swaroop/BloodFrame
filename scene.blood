@@ -100,6 +100,7 @@ pub fn draw_layer(
     layer: Layer,
     cam: Camera,
     assets: view AssetStore,
+    env_level: f64,
     local_ns: u64,
     dur_ns: u64,
     mut c: Canvas,
@@ -140,10 +141,10 @@ pub fn draw_layer(
                 8.0,
                 Rgba { r: 4, g: 6, b: 14, a: 90 },
             )
-            // Screen-locked progress bar along the bottom margin.
+            // Screen-locked progress bar along the bottom margin (clears caption pill when burned in).
             let track_x: i64 = 60
             let track_w = std.num.max(cw.to_i64() - 120, 40)
-            let track_y = ch.to_i64() - 42
+            let track_y = if cfg.captions_burn_in { ch.to_i64() - 96 } else { ch.to_i64() - 42 }
             fill_rounded_rect(mut c, track_x, track_y, track_w, 8, 4.0, Rgba { r: 255, g: 255, b: 255, a: 36 })
             let fill_w = std.f64.round(track_w.to_f64() * ease_progress(u, "glide")).to_i64()
             fill_rounded_rect(mut c, track_x, track_y, fill_w, 8, 4.0, rgba(primary, 240))
@@ -179,7 +180,8 @@ pub fn draw_layer(
         "circle_pulse" => {
             let max_r = if layer.radius > 0 { layer.radius.to_f64() } else { 140.0 }
             let p = ease_progress(u, "glide")
-            let outer_r = proj_len(cam, ss, 12.0 + max_r * p)
+            let pulse_boost = if layer.reactive { 1.0 + env_level * 0.25 } else { 1.0 }
+            let outer_r = proj_len(cam, ss, (12.0 + max_r * p) * pulse_boost)
             let cx = proj_x(cam, ss, cw, layer.x.to_f64())
             let cy = proj_y(cam, ss, ch, layer.y.to_f64())
             let fade_a = std.f64.round((1.0 - u) * layer.alpha.to_f64()).to_u8()
@@ -187,6 +189,25 @@ pub fn draw_layer(
             if outer_r > 24.0 {
                 let inner_a = std.f64.round((1.0 - u) * (layer.alpha.to_f64() * 0.45)).to_u8()
                 fill_circle(mut c, cx, cy, outer_r * 0.58, rgba(secondary, inner_a))
+            }
+        }
+        "audio_meter" => {
+            let bars: u64 = if layer.size > 0 { layer.size } else { 10 }
+            let bw: i64 = if layer.w > 0 { layer.w } else { 8 }
+            let gap: i64 = 5
+            let max_h: f64 = if layer.h > 0 { layer.h.to_f64() } else { 42.0 }
+            let base_x = layer.x
+            let base_y = layer.y
+            for b in 0..bars {
+                // Deterministic pseudo-harmonic profile scaled by live per-frame RMS level.
+                let phase = local_s * 7.5 + b.to_f64() * 0.85
+                let shape = 0.42 + 0.58 * std.f64.abs(std.f64.sin(phase))
+                let level = std.f64.clamp(0.14 + env_level * shape * 0.95, 0.14, 1.0)
+                let bh = std.num.max(6, std.f64.round(max_h * level).to_i64())
+                let bx = base_x + b.to_i64() * (bw + gap)
+                let by = base_y - bh
+                let col = if b % 2 == 0 { primary } else { secondary }
+                fill_rounded_rect(mut c, bx, by, bw, bh, bw.to_f64() * 0.45, rgba(col, layer.alpha))
             }
         }
         "lower_third" => {
@@ -361,17 +382,28 @@ pub fn apply_fade(cfg: Config, t_ns: u64, total_ns: u64, mut c: Canvas) {
 pub fn render_scene_at_ns(
     cfg: Config,
     tb: timeline.Timebase,
-    assets: view AssetStore,
+    assets: AssetStore,
+    env: AudioEnvelope,
+    caps: Vec<Caption>,
     t_ns: u64,
     mut c: Canvas,
 ) {
     fill_gradient(mut c, cfg_bg_top(cfg), cfg_bg_bottom(cfg), false)
     let cam = sample_camera(cfg, tb, t_ns)
+    let frame_ix = tb.ns_to_frame(t_ns)
+    let env_level = envelope_at(env, frame_ix)
     for i in 0..cfg.layers.len() {
         let start_ns = tb.frame_to_ns(cfg.layers[i].from)
         let end_ns = tb.frame_to_ns(cfg.layers[i].from + cfg.layers[i].duration)
         if t_ns >= start_ns && t_ns < end_ns {
-            draw_layer(cfg, cfg.layers[i], cam, assets, t_ns - start_ns, end_ns - start_ns, mut c)
+            draw_layer(cfg, cfg.layers[i], cam, assets, env_level, t_ns - start_ns, end_ns - start_ns, mut c)
+        }
+    }
+    if cfg.captions_burn_in && caps.len() > 0 {
+        let t_ms = t_ns / timeline.NS_PER_MS
+        match active_caption(caps, t_ms) {
+            .Some(ci) => draw_caption(mut c, caps[ci], cfg, t_ms)
+            .None => {}
         }
     }
 }
@@ -402,13 +434,15 @@ pub fn render_frame(
     tb: timeline.Timebase,
     assets: AssetStore,
     lut: Option<color.CubeLut>,
+    env: AudioEnvelope,
+    caps: Vec<Caption>,
     frame: u64,
     mut out_canvas: Canvas,
 ) {
     let total_ns = tb.frame_to_ns(total_frames(cfg))
     let center_ns = tb.frame_to_ns(frame)
     if cfg.shutter_samples <= 1 || cfg.shutter_deg == 0 {
-        render_scene_at_ns(cfg, tb, assets, center_ns, mut out_canvas)
+        render_scene_at_ns(cfg, tb, assets, env, caps, center_ns, mut out_canvas)
     } else {
         let n = cfg.shutter_samples
         let samples_refined = timeline.SubSamples(n)
@@ -421,7 +455,7 @@ pub fn render_frame(
         for k in 0..n {
             let w = timeline.shutter_weight(timeline.ShutterKernel.Hann, k, samples_refined).to_f64()
             let sub_ns = rational_subsample_ns(tb, frame, k, n, cfg.shutter_deg)
-            render_scene_at_ns(cfg, tb, assets, sub_ns, mut scratch)
+            render_scene_at_ns(cfg, tb, assets, env, caps, sub_ns, mut scratch)
             let spx = scratch.pixels.view_of()
             for i in 0..byte_count {
                 acc_view[i] = acc_view[i] + spx[i].to_f64() * w

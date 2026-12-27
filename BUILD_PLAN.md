@@ -72,12 +72,12 @@ Completed milestones from prototype through `v0.3.0`:
 - [x] Camera rig (`camera.blood` `world -> screen` transform): pan, push, pull, zoom, keeping tracked effects like `iris` locked to world coordinates.
 - [x] Transitions grammar: `curtain`, `line_wipe`, `iris` (open/close), `dissolve`, and `flash`.
 
-### Phase 3 — Audio, Captions & Beat Sync (`v0.5.0`)
-- [ ] Unified cue/event export (`EV` list emitted from the timeline for every transition, hit, pop, and text reveal).
-- [ ] Integrate `pkg/audio` to decode/trim/volume-adjust/mix WAV tracks and synthesize procedural SFX (clicks, whooshes, thumps) placed at exact frame offsets.
-- [ ] Subtitle engine: import/export `.srt`, styled burned-in captions, word-level highlight synced to timestamps.
-- [ ] Audio-reactive animation: extract RMS / FFT bands via `pkg/audio` into pure per-frame envelope tables so scenes remain deterministic and capability-free.
-- [ ] Automated loudness QA using `pkg/audio/verify` (target −14 LUFS, true-peak ceiling) and blank-frame detection.
+### Phase 3 — Audio, Captions & Beat Sync (`v0.5.0`) ✅
+- [x] Unified cue/event export (`cues.blood`, `--events` JSON array aligned at 0 ms with every visual transition, hit, bar pop, SVG dock, and typewriter keypress).
+- [x] Integrate `pkg/audio` and `pkg/audio.sfx` (`audio_mix.blood`) to decode/trim/gain-adjust/mix WAV tracks, synthesize procedural studio bed + foley SFX, master to `-14.0 LUFS` / `-1.0 dBTP`, and export 48 kHz 16-bit PCM WAV (`--audio OUT.wav`).
+- [x] Subtitle engine (`captions.blood`): `.srt` import/export (`--srt OUT.srt`), styled burned-in caption pills with word-by-word accent highlight, and subtitle hold-time checks in `--readcheck`.
+- [x] Audio-reactive animation: deterministic per-frame RMS `AudioEnvelope` computed once from the mastered buffer so `audio_meter` bars and `reactive: true` `circle_pulse` layers remain capability-free.
+- [x] Automated loudness QA (`--audio-qa` via `audio.analyze_qa`, verified against `ffmpeg -af ebur128` at `-14.0 LUFS` / `0` clipped / `0` clicks) and `blackdetect`.
 
 ### Phase 4 — Speed: Parallelism & Incremental Caching (`v0.6.0`)
 - [ ] Because `scene(config, frame)` declares no services, fan out frame chunks across CPU cores using Blood's structured concurrency (`PoolTasks`) and reorder packets for streaming output.

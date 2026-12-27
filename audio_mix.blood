@@ -1,0 +1,184 @@
+namespace engine
+
+pub const AUDIO_SR: u32 = 48_000
+
+/// Pre-decoded external WAV clip loaded once in `main` so synthesis stays pure.
+pub struct LoadedWav {
+    pub start_ms: u64
+    pub gain_db: f32
+    pub trim_start_ms: u64
+    pub trim_end_ms: u64
+    pub buffer: audio.Buffer
+}
+
+/// Deterministic per-frame normalized RMS envelope (`0.0..=1.0`) for audio-reactive animation.
+pub struct AudioEnvelope {
+    pub levels: Vec<f64>
+}
+
+pub fn empty_envelope() -> AudioEnvelope {
+    AudioEnvelope { levels: [] }
+}
+
+pub fn envelope_at(env: AudioEnvelope, frame: u64) -> f64 {
+    if frame < env.levels.len() {
+        env.levels[frame]
+    } else {
+        0.0
+    }
+}
+
+/// Complete mixed/mastered stereo soundtrack plus BS.1770-4 loudness QA report.
+pub struct MixOutput {
+    pub buffer: audio.Buffer
+    pub qa: audio.QaReport
+}
+
+/// Trims an interleaved stereo `audio.Buffer` by `[trim_start_ms, trim_end_ms]`.
+priv fn trim_buffer(src: audio.Buffer, trim_start_ms: u64, trim_end_ms: u64) -> audio.Buffer {
+    if trim_start_ms == 0 && trim_end_ms == 0 {
+        return audio.Buffer { sample_rate: src.sample_rate, samples: src.samples.clone() }
+    }
+    let total_frames = src.frames()
+    let sr = src.sample_rate
+    let start_f = std.num.min(audio.ns_to_frame(timeline.ms(trim_start_ms), sr), total_frames)
+    let end_f = if trim_end_ms > trim_start_ms {
+        std.num.min(audio.ns_to_frame(timeline.ms(trim_end_ms), sr), total_frames)
+    } else {
+        total_frames
+    }
+    if end_f <= start_f {
+        return audio.Buffer.silent(sr, 0)
+    }
+    let out_samples: Vec<f32> = Vec.with_capacity((end_f - start_f) * 2)
+    for f in start_f..end_f {
+        let idx = f * 2
+        out_samples.push(src.samples[idx])
+        out_samples.push(src.samples[idx + 1])
+    }
+    audio.Buffer { sample_rate: sr, samples: move out_samples }
+}
+
+/// Synthesizes procedural foley cues, mixes WAV tracks, masters to target LUFS, and runs QA.
+pub fn build_mix(
+    cfg: Config,
+    tb: timeline.Timebase,
+    cues: Vec<Cue>,
+    wavs: Vec<LoadedWav>,
+) -> MixOutput {
+    let total_ns = tb.frame_to_ns(total_frames(cfg))
+    let safe_ns = std.num.max(total_ns, timeline.ms(100))
+    let tr = audio.sfx.Track.new(safe_ns, AUDIO_SR)
+
+    if cfg.audio_bed {
+        let dur_s = ns_to_s(safe_ns)
+        tr.add_studio_bed(dur_s, 110.0, cfg.audio_bed_db)
+    }
+
+    for i in 0..cues.len() {
+        let cue = cues[i]
+        match cue.kind {
+            "whoosh" => {
+                tr.whoosh(cue.t_ns, 260.0, 260.0, 1400.0, cue.pan, -cue.pan, audio.sfx.FoleyLevel.Accent)
+            }
+            "whoosh_soft" => {
+                tr.whoosh(cue.t_ns, 210.0, 200.0, 900.0, cue.pan, 0.15, audio.sfx.FoleyLevel.Tactile)
+            }
+            "whoosh_wide" => {
+                tr.whoosh(cue.t_ns, 420.0, 180.0, 1600.0, cue.pan, 0.7, audio.sfx.FoleyLevel.Hero)
+            }
+            "chime" => {
+                tr.verify_chime(cue.t_ns, audio.sfx.FoleyLevel.Shimmer)
+            }
+            "tick" => {
+                tr.cascade_tick(cue.t_ns, cue.step, cue.pan, audio.sfx.FoleyLevel.Tactile)
+            }
+            "key" => {
+                tr.key_press(cue.t_ns, cue.pan, audio.sfx.FoleyLevel.Tactile)
+            }
+            "stamp" => {
+                tr.proof_stamp(cue.t_ns, audio.sfx.FoleyLevel.Accent)
+            }
+            "riser" => {
+                tr.add_anticipation_riser(ns_to_s(cue.t_ns) + 0.65, 0.65, -16.0)
+            }
+            "impact" => {
+                tr.add_cinema_impact(ns_to_s(cue.t_ns), 58.0, -8.0)
+            }
+            _ => {}
+        }
+    }
+
+    for w in 0..wavs.len() {
+        let clip = trim_buffer(wavs[w].buffer, wavs[w].trim_start_ms, wavs[w].trim_end_ms)
+        tr.mix_buffer(clip, timeline.ms(wavs[w].start_ms), wavs[w].gain_db)
+    }
+
+    let target = cfg.audio_target_lufs
+    let mastered = tr.master_clean(target, -1.0)
+    let qa = audio.analyze_qa(mastered, target, 2.0, -0.5)
+    MixOutput { buffer: move mastered, qa }
+}
+
+/// Computes normalized per-frame RMS levels from the mixed stereo buffer for pure audio-reactive scenes.
+pub fn compute_envelope(buf: audio.Buffer, tb: timeline.Timebase, frame_count: u64) -> AudioEnvelope {
+    let levels: Vec<f64> = Vec.with_capacity(frame_count)
+    let total_f = buf.frames()
+    if total_f == 0 || frame_count == 0 {
+        for _i in 0..frame_count {
+            levels.push(0.0)
+        }
+        return AudioEnvelope { levels }
+    }
+    let peak: f64 = 0.0001
+    let raw: Vec<f64> = Vec.with_capacity(frame_count)
+    for n in 0..frame_count {
+        let s0 = std.num.min(audio.ns_to_frame(tb.frame_to_ns(n), buf.sample_rate), total_f)
+        let s1 = std.num.min(audio.ns_to_frame(tb.frame_to_ns(n + 1), buf.sample_rate), total_f)
+        let sum_sq: f64 = 0.0
+        let count: u64 = 0
+        for f in s0..s1 {
+            let idx = f * 2
+            let l = buf.samples[idx].to_f64()
+            let r = buf.samples[idx + 1].to_f64()
+            let mono = (l + r) * 0.5
+            sum_sq = sum_sq + mono * mono
+            count = count + 1
+        }
+        let rms = if count > 0 { std.f64.sqrt(sum_sq / count.to_f64()) } else { 0.0 }
+        if rms > peak {
+            peak = rms
+        }
+        raw.push(rms)
+    }
+    for n in 0..frame_count {
+        levels.push(std.f64.clamp(raw[n] / peak, 0.0, 1.0))
+    }
+    AudioEnvelope { levels }
+}
+
+/// Loads all external WAV tracks referenced by `cfg.audio_tracks`.
+pub fn preload_wavs(cfg: Config) -> Vec<LoadedWav> needs { std.sys.Fs } fails { std.sys.IoError, audio.Error } {
+    let out: Vec<LoadedWav> = []
+    for i in 0..cfg.audio_tracks.len() {
+        let t = cfg.audio_tracks[i]
+        if t.src.is_empty() {
+            continue
+        }
+        let bytes = std.sys.Fs.read(t.src)?
+        let buf = audio.decode_wav(bytes.view_of())?
+        out.push(LoadedWav {
+            start_ms: t.start_ms,
+            gain_db: t.gain_db,
+            trim_start_ms: t.trim_start_ms,
+            trim_end_ms: t.trim_end_ms,
+            buffer: move buf,
+        })
+    }
+    out
+}
+
+/// Encodes a mixed stereo buffer as 16-bit PCM WAV bytes.
+pub fn encode_mix_wav(buf: audio.Buffer) -> Vec<u8> fails { audio.Error } {
+    audio.encode_wav_i16(buf)?
+}

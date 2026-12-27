@@ -7,6 +7,24 @@ pub struct BarItem {
     pub value: u64
 }
 
+/// Optional external WAV track mixed onto the master soundtrack.
+@derive(std.Json)
+pub struct AudioTrack {
+    pub src: str
+    pub start_ms: u64 = 0
+    pub gain_db: f32 = 0.0
+    pub trim_start_ms: u64 = 0
+    pub trim_end_ms: u64 = 0
+}
+
+/// Inline subtitle entry in `video.json` (in addition to or instead of `srt_path`).
+@derive(std.Json)
+pub struct CaptionItem {
+    pub start_ms: u64 = 0
+    pub end_ms: u64 = 2000
+    pub text: str = ""
+}
+
 /// One declarative layer on the timeline (`video.json` -> `layers`).
 /// Optional fields use defaults so each layer only specifies what it needs.
 @derive(std.Json)
@@ -32,6 +50,7 @@ pub struct Layer {
     pub to_zoom: f64 = 1.0
     pub screen_space: bool = false
     pub invert: bool = false
+    pub reactive: bool = false
     pub color: Option<Rgb> = Option.None
     pub color_hex: str = ""
     pub bars: Vec<BarItem> = []
@@ -51,6 +70,14 @@ pub struct Config {
     pub linear_blend: bool = true
     pub lut_path: str = ""
     pub lut_strength: f64 = 1.0
+    pub audio_enabled: bool = true
+    pub audio_bed: bool = true
+    pub audio_bed_db: f32 = -24.0
+    pub audio_target_lufs: f32 = -14.0
+    pub audio_tracks: Vec<AudioTrack> = []
+    pub srt_path: str = ""
+    pub captions: Vec<CaptionItem> = []
+    pub captions_burn_in: bool = true
     pub bg_top: Rgb = Rgb { r: 16, g: 18, b: 36 }
     pub bg_bottom: Rgb = Rgb { r: 28, g: 22, b: 48 }
     pub accent: Rgb = Rgb { r: 230, g: 57, b: 70 }

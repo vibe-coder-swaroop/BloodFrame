@@ -47,13 +47,53 @@ priv fn format_tenths(v: f64) -> str {
     "${whole}.${frac}"
 }
 
+priv fn load_captions(cfg: Config) -> Vec<Caption> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let caps: Vec<Caption> = []
+    if !cfg.srt_path.is_empty() {
+        let srt_text = std.sys.Fs.read_text(cfg.srt_path)?
+        let parsed = parse_srt(srt_text)
+        for i in 0..parsed.len() {
+            caps.push(Caption {
+                index: parsed[i].index,
+                start_ms: parsed[i].start_ms,
+                end_ms: parsed[i].end_ms,
+                text: parsed[i].text.clone(),
+            })
+        }
+    }
+    for j in 0..cfg.captions.len() {
+        let item = cfg.captions[j]
+        if !item.text.is_empty() && item.end_ms > item.start_ms {
+            caps.push(Caption {
+                index: caps.len() + 1,
+                start_ms: item.start_ms,
+                end_ms: item.end_ms,
+                text: item.text.clone(),
+            })
+        }
+    }
+    caps
+}
+
+priv fn needs_audio_envelope(cfg: Config) -> bool {
+    if !cfg.audio_enabled {
+        return false
+    }
+    for i in 0..cfg.layers.len() {
+        if cfg.layers[i].kind == "audio_meter" || cfg.layers[i].reactive {
+            return true
+        }
+    }
+    false
+}
+
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [--config PATH] [--info | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
+        "usage: engine-bin [--config PATH] [--info | --events | --audio OUT.wav | --audio-qa | --srt OUT.srt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
     )?
 }
 
-/// Streams raw RGB24 frames to stdout; `render.sh` pipes them into ffmpeg.
+/// Streams raw RGB24 frames to stdout; `render.sh` muxes video + Blood-generated WAV audio.
 pub fn main() fails {
     std.sys.IoError,
     std.Malformed,
@@ -62,12 +102,14 @@ pub fn main() fails {
     image.Error,
     svg.Error,
     color.CubeError,
+    audio.Error,
     CliError,
 } {
     provide { std.sys.Host } {
         let args = std.os.args()
         let config_path = "video.json"
         let mode = "all"
+        let out_path = ""
         let single_frame: u64 = 0
         let range_spec = ""
 
@@ -83,6 +125,20 @@ pub fn main() fails {
             } else if a == "--info" {
                 mode = "info"
                 i = i + 1
+            } else if a == "--events" {
+                mode = "events"
+                i = i + 1
+            } else if a == "--audio-qa" {
+                mode = "audio_qa"
+                i = i + 1
+            } else if a == "--audio" && i + 1 < args.len() {
+                mode = "audio"
+                out_path = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--srt" && i + 1 < args.len() {
+                mode = "srt"
+                out_path = args[i + 1].clone()
+                i = i + 2
             } else if a == "--readcheck" {
                 mode = "readcheck"
                 i = i + 1
@@ -109,12 +165,25 @@ pub fn main() fails {
         let total = total_frames(cfg)
 
         if mode == "info" {
-            std.sys.Stdio.write_out("${cfg.width} ${cfg.height} ${tb.num()} ${tb.den()} ${total}\n")?
+            let audio_flag: u64 = if cfg.audio_enabled { 1 } else { 0 }
+            std.sys.Stdio.write_out("${cfg.width} ${cfg.height} ${tb.num()} ${tb.den()} ${total} ${audio_flag}\n")?
+            return
+        }
+
+        let cues = collect_cues(cfg, tb)
+        if mode == "events" {
+            std.sys.Stdio.write_out("${cues_to_json(cues)}\n")?
+            return
+        }
+
+        let caps = load_captions(cfg)?
+        if mode == "srt" {
+            std.sys.write_text(out_path, format_srt(caps))?
             return
         }
 
         if mode == "readcheck" {
-            let checks = check_readability(cfg, tb)
+            let checks = check_readability(cfg, tb, caps)
             let failed: u64 = 0
             for k in 0..checks.len() {
                 let c = checks[k]
@@ -122,25 +191,45 @@ pub fn main() fails {
                 if !c.ok {
                     failed = failed + 1
                 }
-                let line = "[${tag}] layer ${c.layer_index} (${c.kind}): hold ${format_tenths(c.hold_s)}s >= ${format_tenths(c.required_s)}s | \"${c.text}\"\n"
+                let line = "[${tag}] ${c.kind} ${c.layer_index}: hold ${format_tenths(c.hold_s)}s >= ${format_tenths(c.required_s)}s | \"${c.text}\"\n"
                 std.sys.Stdio.write_out(line)?
             }
             if failed > 0 {
-                fail CliError { msg: "readcheck: ${failed} text layer(s) below recommended hold time" }
+                fail CliError { msg: "readcheck: ${failed} text/caption item(s) below recommended hold time" }
             }
             return
         }
 
-        // Preload assets & optional LUT once at startup so rendering stays pure.
+        if mode == "audio" || mode == "audio_qa" {
+            let wavs = preload_wavs(cfg)?
+            let mix = build_mix(cfg, tb, cues, wavs)
+            if mode == "audio" {
+                let wav_bytes = encode_mix_wav(mix.buffer)?
+                std.sys.Fs.write(out_path, wav_bytes)?
+                std.sys.Stdio.eprintln(mix.qa.to_table())
+            } else {
+                std.sys.Stdio.write_out("${mix.qa.to_json()}\n")?
+            }
+            return
+        }
+
+        // Preload assets, optional LUT, and optional per-frame audio-reactive envelope once.
         let assets = preload_assets(cfg)?
         let lut_opt = preload_lut(cfg)?
+        let env = if needs_audio_envelope(cfg) {
+            let wavs = preload_wavs(cfg)?
+            let mix = build_mix(cfg, tb, cues, wavs)
+            compute_envelope(mix.buffer, tb, total)
+        } else {
+            empty_envelope()
+        }
 
         let canvas = canvas_new(cfg.width, cfg.height)
         if mode == "frame" {
             if single_frame >= total {
                 fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
             }
-            render_frame(cfg, tb, assets, lut_opt, single_frame, mut canvas)
+            render_frame(cfg, tb, assets, lut_opt, env, caps, single_frame, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
             return
         }
@@ -150,7 +239,7 @@ pub fn main() fails {
             let end = std.num.min(spec.end, total)
             let n = spec.start
             while n < end {
-                render_frame(cfg, tb, assets, lut_opt, n, mut canvas)
+                render_frame(cfg, tb, assets, lut_opt, env, caps, n, mut canvas)
                 std.sys.Stdio.write_out(canvas.pixels.view_of())?
                 n = n + spec.step
             }
@@ -158,7 +247,7 @@ pub fn main() fails {
         }
 
         for n in 0..total {
-            render_frame(cfg, tb, assets, lut_opt, n, mut canvas)
+            render_frame(cfg, tb, assets, lut_opt, env, caps, n, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
         }
     }
