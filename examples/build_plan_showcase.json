@@ -1,0 +1,40 @@
+{
+  "style": "glass",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -22.0,
+  "captions_burn_in": true,
+  "caption_style": {
+    "font": "Inter",
+    "size": 21,
+    "color_hex": "#f8fafc",
+    "accent_hex": "#f5c451",
+    "bg_hex": "#0b1120",
+    "bg_alpha": 220,
+    "position": "bottom",
+    "radius": 18.0,
+    "show_progress": true,
+    "word_highlight": false,
+    "lang": "en-hi"
+  },
+  "captions": [
+    { "start_ms": 200, "end_ms": 2700, "text": "3D Mesh, Lottie & Spectral Audio in Blood", "text_alt": "ब्लड में 3D मेश, लॉटी और स्पेक्ट्रल ऑडियो" },
+    { "start_ms": 2800, "end_ms": 5800, "text": "Bilingual Hindi-English captions & batch CSV", "text_alt": "द्विभाषी हिंदी-अंग्रेज़ी कैप्शन और बैच CSV" }
+  ],
+  "layers": [
+    { "kind": "noise_bg", "from": 0, "duration": 180, "z_index": -10, "color_hex": "#090f1d", "color_to_hex": "#1e1b4b", "w": 170, "alpha": 255 },
+    { "kind": "wave_ribbon", "from": 0, "duration": 180, "y": 605, "h": 22, "count": 3, "alpha": 115, "z_index": -5 },
+    { "kind": "badge", "from": 0, "duration": 180, "x": 640, "y": 54, "align": "center", "title": "BUILD PLAN V0.9  •  PHASES 3–7" },
+    { "kind": "rich_text", "from": 0, "duration": 180, "x": 640, "y": 114, "align": "center", "title": "Next Level Video", "subtitle": "Word Stagger • 3D Renderer • Lottie • DFT Spectrum • Bilingual", "size": 52, "weight": 800, "stagger_mode": "word", "stagger_ms": 110, "anim": "pop", "color_hex": "#f8fafc", "grad_end_hex": "#38bdf8" },
+    { "kind": "glass_card", "from": 10, "duration": 170, "x": 76, "y": 248, "w": 348, "h": 270, "radius": 24, "title": "Software 3D", "subtitle": "Lambertian shading + wireframe" },
+    { "kind": "mesh_3d", "shape": "cube", "from": 10, "duration": 170, "x": 250, "y": 434, "size": 62, "rx_deg": 24.0, "ry_deg": 35.0, "color_hex": "#38bdf8", "edge_hex": "#e0f2fe", "wireframe": true, "z_index": 5 },
+    { "kind": "glass_card", "from": 14, "duration": 166, "x": 466, "y": 248, "w": 348, "h": 270, "radius": 24, "title": "Lottie Subset", "subtitle": "Vector keyframes from JSON" },
+    { "kind": "lottie", "src": "assets/sample_lottie.json", "from": 14, "duration": 166, "x": 640, "y": 420, "w": 172, "h": 172, "z_index": 5 },
+    { "kind": "glass_card", "from": 18, "duration": 162, "x": 856, "y": 248, "w": 348, "h": 270, "radius": 24, "title": "DFT Spectrum", "subtitle": "Live frequency bands" },
+    { "kind": "audio_meter", "from": 18, "duration": 162, "x": 924, "y": 426, "w": 16, "h": 116, "size": 10, "spectrum": true, "color_hex": "#f5c451", "z_index": 5 }
+  ]
+}

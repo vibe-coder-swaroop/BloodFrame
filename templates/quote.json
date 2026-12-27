@@ -1,0 +1,18 @@
+{
+  "style": "editorial",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": false,
+  "captions_burn_in": false,
+  "props": [
+    { "key": "quote", "value": "Simplicity is prerequisite for reliability." },
+    { "key": "author", "value": "— Edsger W. Dijkstra" }
+  ],
+  "layers": [
+    { "kind": "aurora_bg", "from": 0, "duration": 120, "alpha": 140 },
+    { "kind": "badge", "from": 0, "duration": 120, "x": 640, "y": 140, "align": "center", "title": "DAILY QUOTE" },
+    { "kind": "rich_text", "from": 4, "duration": 116, "x": 640, "y": 270, "align": "center", "max_width": 920, "title": "{{quote}}", "subtitle": "{{author}}", "size": 52, "weight": 700, "font_style": "italic", "stagger_mode": "word", "stagger_ms": 95, "anim": "fade" }
+  ]
+}

@@ -124,3 +124,66 @@ pub fn preload_lut(cfg: Config) -> Option<color.CubeLut> needs { std.sys.Fs } fa
     let text = std.sys.Fs.read_text(cfg.lut_path)?
     Option.Some(color.CubeLut.parse(text)?)
 }
+
+/// Collection of preloaded Lottie subset JSON animations.
+pub struct LottieStore {
+    pub items: Vec<LoadedLottie>
+}
+
+pub fn empty_lotties() -> LottieStore {
+    LottieStore { items: [] }
+}
+
+pub fn find_lottie(store: view LottieStore, key: str) -> Option<u64> {
+    for i in 0..store.items.len() {
+        if store.items[i].key == key {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+/// Loads all unique `lottie` layer JSON files referenced by `cfg`.
+pub fn preload_lotties(cfg: Config) -> LottieStore needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let store = empty_lotties()
+    for i in 0..cfg.layers.len() {
+        let layer = cfg.layers[i]
+        if layer.kind != "lottie" || layer.src.is_empty() || layer.hidden {
+            continue
+        }
+        let exists = for k in 0..store.items.len() {
+            if store.items[k].key == layer.src { break true }
+        } else { false }
+        if exists { continue }
+        let raw = std.sys.Fs.read_text(layer.src)?
+        let doc: LottieDoc = std.json.decode(raw)?
+        store.items.push(LoadedLottie { key: layer.src.clone(), doc })
+    }
+    store
+}
+
+/// Preloads pre-decoded video clip PNG frames (`<video_cache>/l<i>/frame_%05d.png`) into `AssetStore`.
+pub fn append_video_frames(mut store: AssetStore, cfg: Config, cache_dir: str) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    if cache_dir.is_empty() {
+        return
+    }
+    for i in 0..cfg.layers.len() {
+        let layer = cfg.layers[i]
+        if layer.kind != "video" || layer.hidden || layer.src.is_empty() {
+            continue
+        }
+        let max_f = if layer.video_frames > 0 { layer.video_frames } else { layer.duration }
+        let tw = if layer.w > 0 { layer.w.to_u32() } else { 0u32 }
+        let th = if layer.h > 0 { layer.h.to_u32() } else { 0u32 }
+        for f in 0..max_f {
+            let n = f + 1
+            let pad = if n < 10 { "0000${n}" } else if n < 100 { "000${n}" } else if n < 1000 { "00${n}" } else if n < 10000 { "0${n}" } else { "${n}" }
+            let path = "${cache_dir}/v${i}/frame_${pad}.png"
+            if !std.sys.Fs.exists(path)? {
+                break
+            }
+            let key = "vid_${i}_${f}"
+            store.items.push(load_image_asset(key, path, tw, th, layer.fit)?)
+        }
+    }
+}

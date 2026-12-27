@@ -1,0 +1,23 @@
+{
+  "style": "swiss_motion",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": false,
+  "captions_burn_in": false,
+  "props": [
+    { "key": "title", "value": "Quarterly Growth" },
+    { "key": "l1", "value": "Q1" }, { "key": "l2", "value": "Q2" },
+    { "key": "l3", "value": "Q3" }, { "key": "l4", "value": "Q4" }
+  ],
+  "layers": [
+    { "kind": "rich_text", "from": 0, "duration": 120, "x": 86, "y": 86, "title": "{{title}}", "size": 46, "weight": 800, "anim": "fade" },
+    { "kind": "bar_chart", "from": 8, "duration": 112, "x": 86, "y": 580, "w": 1108, "h": 320, "bars": [
+      { "label": "{{l1}}", "value": 42 },
+      { "label": "{{l2}}", "value": 64 },
+      { "label": "{{l3}}", "value": 81 },
+      { "label": "{{l4}}", "value": 100 }
+    ] }
+  ]
+}

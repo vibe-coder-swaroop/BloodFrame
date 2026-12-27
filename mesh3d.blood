@@ -1,0 +1,235 @@
+namespace engine
+
+// Pure-Blood software 3D triangle renderer (Phase 6 of BUILD_PLAN.md).
+// Supports perspective projection, XYZ Euler rotation, back-face culling,
+// Lambertian directional shading, painter's depth sort, and optional wireframe edges.
+
+@derive(Copy)
+priv struct Vec3 {
+    x: f64
+    y: f64
+    z: f64
+}
+
+@derive(Copy)
+priv struct Tri3 {
+    a: Vec3
+    b: Vec3
+    c: Vec3
+}
+
+@derive(Copy)
+priv struct ScreenTri {
+    ax: f64
+    ay: f64
+    bx: f64
+    by: f64
+    cx: f64
+    cy: f64
+    depth: f64
+    shade: f64
+}
+
+priv fn rotate_xyz(p: Vec3, rx: f64, ry: f64, rz: f64) -> Vec3 {
+    let cx = std.f64.cos(rx)
+    let sx = std.f64.sin(rx)
+    let cy = std.f64.cos(ry)
+    let sy = std.f64.sin(ry)
+    let cz = std.f64.cos(rz)
+    let sz = std.f64.sin(rz)
+
+    let y1 = p.y * cx - p.z * sx
+    let z1 = p.y * sx + p.z * cx
+    let x2 = p.x * cy + z1 * sy
+    let z2 = -p.x * sy + z1 * cy
+    let x3 = x2 * cz - y1 * sz
+    let y3 = x2 * sz + y1 * cz
+    Vec3 { x: x3, y: y3, z: z2 }
+}
+
+priv fn v3_sub(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+priv fn v3_cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+
+priv fn v3_dot(a: Vec3, b: Vec3) -> f64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+priv fn v3_norm(a: Vec3) -> Vec3 {
+    let l = std.f64.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+    if l < 0.000001 { Vec3 { x: 0.0, y: 0.0, z: 1.0 } } else { Vec3 { x: a.x / l, y: a.y / l, z: a.z / l } }
+}
+
+priv fn build_cube_tris() -> Vec<Tri3> {
+    let v0 = Vec3 { x: -1.0, y: -1.0, z: -1.0 }
+    let v1 = Vec3 { x: 1.0, y: -1.0, z: -1.0 }
+    let v2 = Vec3 { x: 1.0, y: 1.0, z: -1.0 }
+    let v3 = Vec3 { x: -1.0, y: 1.0, z: -1.0 }
+    let v4 = Vec3 { x: -1.0, y: -1.0, z: 1.0 }
+    let v5 = Vec3 { x: 1.0, y: -1.0, z: 1.0 }
+    let v6 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    let v7 = Vec3 { x: -1.0, y: 1.0, z: 1.0 }
+    [
+        Tri3 { a: v4, b: v5, c: v6 }, Tri3 { a: v4, b: v6, c: v7 }, // front
+        Tri3 { a: v1, b: v0, c: v3 }, Tri3 { a: v1, b: v3, c: v2 }, // back
+        Tri3 { a: v0, b: v4, c: v7 }, Tri3 { a: v0, b: v7, c: v3 }, // left
+        Tri3 { a: v5, b: v1, c: v2 }, Tri3 { a: v5, b: v2, c: v6 }, // right
+        Tri3 { a: v3, b: v7, c: v6 }, Tri3 { a: v3, b: v6, c: v2 }, // top
+        Tri3 { a: v0, b: v1, c: v5 }, Tri3 { a: v0, b: v5, c: v4 }, // bottom
+    ]
+}
+
+priv fn build_pyramid_tris() -> Vec<Tri3> {
+    let top = Vec3 { x: 0.0, y: -1.15, z: 0.0 }
+    let b0 = Vec3 { x: -1.0, y: 0.85, z: -1.0 }
+    let b1 = Vec3 { x: 1.0, y: 0.85, z: -1.0 }
+    let b2 = Vec3 { x: 1.0, y: 0.85, z: 1.0 }
+    let b3 = Vec3 { x: -1.0, y: 0.85, z: 1.0 }
+    [
+        Tri3 { a: top, b: b3, c: b2 },
+        Tri3 { a: top, b: b2, c: b1 },
+        Tri3 { a: top, b: b1, c: b0 },
+        Tri3 { a: top, b: b0, c: b3 },
+        Tri3 { a: b0, b: b1, c: b2 },
+        Tri3 { a: b0, b: b2, c: b3 },
+    ]
+}
+
+priv fn build_octahedron_tris() -> Vec<Tri3> {
+    let t = Vec3 { x: 0.0, y: -1.25, z: 0.0 }
+    let b = Vec3 { x: 0.0, y: 1.25, z: 0.0 }
+    let f = Vec3 { x: 0.0, y: 0.0, z: 1.1 }
+    let k = Vec3 { x: 0.0, y: 0.0, z: -1.1 }
+    let l = Vec3 { x: -1.1, y: 0.0, z: 0.0 }
+    let r = Vec3 { x: 1.1, y: 0.0, z: 0.0 }
+    [
+        Tri3 { a: t, b: l, c: f }, Tri3 { a: t, b: f, c: r },
+        Tri3 { a: t, b: r, c: k }, Tri3 { a: t, b: k, c: l },
+        Tri3 { a: b, b: f, c: l }, Tri3 { a: b, b: r, c: f },
+        Tri3 { a: b, b: k, c: r }, Tri3 { a: b, b: l, c: k },
+    ]
+}
+
+priv fn edge_fn(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
+    (px - ax) * (by - ay) - (py - ay) * (bx - ax)
+}
+
+priv fn raster_triangle(mut c: Canvas, t: ScreenTri, col: Rgb, alpha: u8) {
+    let cw = c.width
+    let ch = c.height
+    let min_x = std.num.max(std.f64.floor(std.f64.min(t.ax, std.f64.min(t.bx, t.cx))).to_i64(), 0).to_u64()
+    let max_x = std.num.min(std.num.max(std.f64.ceil(std.f64.max(t.ax, std.f64.max(t.bx, t.cx))).to_i64(), 0).to_u64(), cw)
+    let min_y = std.num.max(std.f64.floor(std.f64.min(t.ay, std.f64.min(t.by, t.cy))).to_i64(), 0).to_u64()
+    let max_y = std.num.min(std.num.max(std.f64.ceil(std.f64.max(t.ay, std.f64.max(t.by, t.cy))).to_i64(), 0).to_u64(), ch)
+    if max_x <= min_x || max_y <= min_y {
+        return
+    }
+    let area = edge_fn(t.ax, t.ay, t.bx, t.by, t.cx, t.cy)
+    if std.f64.abs(area) < 0.001 {
+        return
+    }
+    let inv = if area > 0.0 { 1.0 } else { -1.0 }
+    let r = std.f64.round(std.f64.clamp(col.r.to_f64() * t.shade, 0.0, 255.0)).to_u8()
+    let g = std.f64.round(std.f64.clamp(col.g.to_f64() * t.shade, 0.0, 255.0)).to_u8()
+    let b = std.f64.round(std.f64.clamp(col.b.to_f64() * t.shade, 0.0, 255.0)).to_u8()
+    let a = alpha.to_u64()
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in min_y..max_y {
+        let fy = py.to_f64() + 0.5
+        for pxx in min_x..max_x {
+            let fx = pxx.to_f64() + 0.5
+            let e0 = edge_fn(t.ax, t.ay, t.bx, t.by, fx, fy) * inv
+            let e1 = edge_fn(t.bx, t.by, t.cx, t.cy, fx, fy) * inv
+            let e2 = edge_fn(t.cx, t.cy, t.ax, t.ay, fx, fy) * inv
+            if e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0 {
+                blend_pixel(mut px, cw, pxx, py, r, g, b, a)
+            }
+        }
+    }
+}
+
+/// Renders a shaded rotating 3D solid (`"cube"`, `"pyramid"`, `"octahedron"`) with optional edge wireframe.
+pub fn draw_mesh_3d(
+    mut c: Canvas,
+    shape: str,
+    cx: f64,
+    cy: f64,
+    size: f64,
+    rx_deg: f64,
+    ry_deg: f64,
+    rz_deg: f64,
+    base_col: Rgb,
+    edge_col: Rgb,
+    alpha: u8,
+    wireframe: bool,
+) {
+    let tris = match shape {
+        "pyramid" => build_pyramid_tris()
+        "octahedron" => build_octahedron_tris()
+        _ => build_cube_tris()
+    }
+    let rx = rx_deg * std.f64.PI / 180.0
+    let ry = ry_deg * std.f64.PI / 180.0
+    let rz = rz_deg * std.f64.PI / 180.0
+    let light = v3_norm(Vec3 { x: -0.45, y: -0.65, z: 0.72 })
+    let cam_dist = 4.2
+    let fov = size * 2.1
+
+    let projected: Vec<ScreenTri> = []
+    for i in 0..tris.len() {
+        let ta = rotate_xyz(tris[i].a, rx, ry, rz)
+        let tb = rotate_xyz(tris[i].b, rx, ry, rz)
+        let tc = rotate_xyz(tris[i].c, rx, ry, rz)
+        let norm = v3_norm(v3_cross(v3_sub(tb, ta), v3_sub(tc, ta)))
+        // Simple back-face culling against camera looking down -Z (faces with z > 0 face viewer).
+        if norm.z <= 0.0 {
+            continue
+        }
+        let za = std.f64.max(0.5, cam_dist - ta.z)
+        let zb = std.f64.max(0.5, cam_dist - tb.z)
+        let zc = std.f64.max(0.5, cam_dist - tc.z)
+        let shade = 0.28 + 0.78 * std.f64.max(0.0, v3_dot(norm, light))
+        projected.push(ScreenTri {
+            ax: cx + (ta.x / za) * fov,
+            ay: cy + (ta.y / za) * fov,
+            bx: cx + (tb.x / zb) * fov,
+            by: cy + (tb.y / zb) * fov,
+            cx: cx + (tc.x / zc) * fov,
+            cy: cy + (tc.y / zc) * fov,
+            depth: (ta.z + tb.z + tc.z) / 3.0,
+            shade,
+        })
+    }
+
+    // Painter's depth sort (far -> near).
+    let i: u64 = 1
+    while i < projected.len() {
+        let key = projected[i]
+        let j = i
+        while j > 0 && projected[j - 1].depth > key.depth {
+            projected[j] = projected[j - 1]
+            j = j - 1
+        }
+        projected[j] = key
+        i = i + 1
+    }
+
+    for k in 0..projected.len() {
+        let t = projected[k]
+        raster_triangle(mut c, t, base_col, alpha)
+        if wireframe {
+            let ec = rgba(edge_col, std.num.min(alpha, 220))
+            stroke_line(mut c, t.ax, t.ay, t.bx, t.by, 1.8, ec)
+            stroke_line(mut c, t.bx, t.by, t.cx, t.cy, 1.8, ec)
+            stroke_line(mut c, t.cx, t.cy, t.ax, t.ay, 1.8, ec)
+        }
+    }
+}

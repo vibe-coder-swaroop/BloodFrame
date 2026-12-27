@@ -1,0 +1,143 @@
+namespace engine
+
+// Documented Lottie JSON subset renderer (Phase 6 of BUILD_PLAN.md).
+// Supports: width/height/fr/ip/op, solid/ellipse/rect vector layers (`shapes`),
+// and animated `position` / `scale` / `rotation` / `opacity` keyframes.
+
+@derive(std.Json)
+pub struct LottieVec2 {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct LottieKeyframe {
+    pub t: f64 = 0.0
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub v: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct LottieShape {
+    pub ty: str = "el"
+    pub w: f64 = 100.0
+    pub h: f64 = 100.0
+    pub r: f64 = 12.0
+    pub fill_hex: str = "#38bdf8"
+    pub stroke_hex: str = ""
+    pub stroke_w: f64 = 0.0
+    pub p_keys: Vec<LottieKeyframe> = []
+    pub s_keys: Vec<LottieKeyframe> = []
+    pub r_keys: Vec<LottieKeyframe> = []
+    pub o_keys: Vec<LottieKeyframe> = []
+    pub pos: LottieVec2 = LottieVec2 { x: 0.0, y: 0.0 }
+}
+
+/// Clean documented Lottie-compatible vector animation document (`kind: "lottie"`).
+@derive(std.Json)
+pub struct LottieDoc {
+    pub v: str = "5.7.0"
+    pub w: u64 = 400
+    pub h: u64 = 400
+    pub fr: f64 = 30.0
+    pub ip: f64 = 0.0
+    pub op: f64 = 90.0
+    pub shapes: Vec<LottieShape> = []
+}
+
+/// Loaded Lottie asset preloaded once in `main` so scene rendering stays pure.
+pub struct LoadedLottie {
+    pub key: str
+    pub doc: LottieDoc
+}
+
+priv fn sample_kf_scalar(keys: [LottieKeyframe], frame: f64, fallback: f64) -> f64 {
+    if keys.len() == 0 {
+        return fallback
+    }
+    if keys.len() == 1 || frame <= keys[0].t {
+        return keys[0].v
+    }
+    let last = keys.len() - 1
+    if frame >= keys[last].t {
+        return keys[last].v
+    }
+    for i in 0..last {
+        if frame <= keys[i + 1].t {
+            let span = std.f64.max(keys[i + 1].t - keys[i].t, 0.0001)
+            let u = std.f64.clamp((frame - keys[i].t) / span, 0.0, 1.0)
+            return std.f64.lerp(keys[i].v, keys[i + 1].v, u)
+        }
+    }
+    keys[last].v
+}
+
+priv fn sample_kf_xy(keys: [LottieKeyframe], frame: f64, fx: f64, fy: f64) -> (f64, f64) {
+    if keys.len() == 0 {
+        return (fx, fy)
+    }
+    if keys.len() == 1 || frame <= keys[0].t {
+        return (keys[0].x, keys[0].y)
+    }
+    let last = keys.len() - 1
+    if frame >= keys[last].t {
+        return (keys[last].x, keys[last].y)
+    }
+    for i in 0..last {
+        if frame <= keys[i + 1].t {
+            let span = std.f64.max(keys[i + 1].t - keys[i].t, 0.0001)
+            let u = std.f64.clamp((frame - keys[i].t) / span, 0.0, 1.0)
+            return (std.f64.lerp(keys[i].x, keys[i + 1].x, u), std.f64.lerp(keys[i].y, keys[i + 1].y, u))
+        }
+    }
+    (keys[last].x, keys[last].y)
+}
+
+/// Renders one frame of a parsed `LottieDoc` centered at `(cx, cy)` scaled to `(dw, dh)`.
+pub fn draw_lottie_doc(
+    mut c: Canvas,
+    doc: LottieDoc,
+    cx: f64,
+    cy: f64,
+    dw: f64,
+    dh: f64,
+    local_s: f64,
+    alpha_scale: u8,
+) {
+    let dur_f = std.f64.max(doc.op - doc.ip, 1.0)
+    let fr = std.f64.max(doc.fr, 1.0)
+    let lf = doc.ip + std.f64.rem_euclid(local_s * fr, dur_f)
+    let sx_doc = dw / std.f64.max(doc.w.to_f64(), 1.0)
+    let sy_doc = dh / std.f64.max(doc.h.to_f64(), 1.0)
+    let ox = cx - dw * 0.5
+    let oy = cy - dh * 0.5
+
+    for i in 0..doc.shapes.len() {
+        let sh = doc.shapes[i]
+        let (px, py) = sample_kf_xy(sh.p_keys.view_of(), lf, sh.pos.x, sh.pos.y)
+        let (scx, scy) = sample_kf_xy(sh.s_keys.view_of(), lf, 100.0, 100.0)
+        let rot = sample_kf_scalar(sh.r_keys.view_of(), lf, 0.0)
+        let op = std.f64.clamp(sample_kf_scalar(sh.o_keys.view_of(), lf, 100.0) / 100.0, 0.0, 1.0)
+        let eff_a = std.f64.round(op * alpha_scale.to_f64()).to_u8()
+        if eff_a == 0 {
+            continue
+        }
+        let col = pick_css_color(sh.fill_hex, Rgb { r: 56, g: 189, b: 248 })
+        let wx = ox + px * sx_doc
+        let wy = oy + py * sy_doc
+        let sw = sh.w * (scx / 100.0) * sx_doc
+        let sh_h = sh.h * (scy / 100.0) * sy_doc
+        if sh.ty == "rc" {
+            fill_rotated_rect(mut c, wx, wy, sw, sh_h, sh.r * sx_doc, rot, rgba(col, eff_a))
+        } else {
+            let rad = std.f64.min(sw, sh_h) * 0.5
+            if sh.stroke_w > 0.0 && !sh.stroke_hex.is_empty() {
+                let sc = pick_css_color(sh.stroke_hex, col)
+                stroke_arc(mut c, wx, wy, rad, sh.stroke_w * sx_doc, 0.0, 360.0, rgba(sc, eff_a))
+            } else {
+                fill_circle(mut c, wx, wy, rad, rgba(col, eff_a))
+            }
+        }
+    }
+}

@@ -37,6 +37,7 @@ pub struct CaptionItem {
     pub start_ms: u64 = 0
     pub end_ms: u64 = 2000
     pub text: str = ""
+    pub text_alt: str = ""
 }
 
 /// Burned-in caption styling customization (`position`: `"bottom" | "top" | "middle"`).
@@ -195,6 +196,15 @@ pub struct Layer {
     pub prefix: str = ""
     pub suffix: str = ""
     pub decimals: u64 = 0
+    pub rx_deg: f64 = 0.0
+    pub ry_deg: f64 = 0.0
+    pub rz_deg: f64 = 0.0
+    pub wireframe: bool = true
+    pub edge_hex: str = ""
+    pub stagger_mode: str = ""
+    pub stagger_ms: u64 = 90
+    pub spectrum: bool = false
+    pub video_frames: u64 = 0
     pub tracks: Vec<PropertyTrack> = []
     pub color_tracks: Vec<ColorTrack> = []
     pub children: Vec<Layer> = []

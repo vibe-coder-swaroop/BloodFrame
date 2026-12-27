@@ -133,7 +133,7 @@ pub fn build_text_manifest(
         let l_col = resolve_hex(layer.color_hex, layer_color(layer, text_col))
         let l_grad = if !layer.grad_end_hex.is_empty() { resolve_hex(layer.grad_end_hex, secondary) } else { "" }
         let l_stroke = if !layer.stroke_hex.is_empty() { resolve_hex(layer.stroke_hex, Rgb { r: 0, g: 0, b: 0 }) } else { "" }
-        let l_shadow = if !layer.shadow_hex.is_empty() { layer.shadow_hex.clone() } else { def_shadow.clone() }
+        let l_shadow = if !layer.shadow_hex.is_empty() { layer.shadow_hex } else { def_shadow }
 
         match layer.kind {
             "rich_text" | "typewriter" | "text" => {
@@ -147,15 +147,33 @@ pub fn build_text_manifest(
                 append_job(
                     mut out, cache_dir,
                     TextJobSpec {
-                        key: "l${i}_title", text: layer.title.clone(), font: l_font, weight: wt,
+                        key: "l${i}_title", text: layer.title.clone(), font: l_font.clone(), weight: wt,
                         font_style: layer.font_style.clone(), size_px: sz, letter_spacing: layer.letter_spacing,
                         line_height: layer.line_height, max_width: layer.max_width, align: layer.align.clone(),
-                        color_hex: l_col, grad_end_hex: l_grad, grad_angle: layer.grad_angle,
-                        stroke_hex: l_stroke, stroke_width: layer.stroke_width,
-                        shadow_hex: l_shadow, shadow_blur: blur, shadow_x: layer.shadow_x,
+                        color_hex: l_col.clone(), grad_end_hex: l_grad.clone(), grad_angle: layer.grad_angle,
+                        stroke_hex: l_stroke.clone(), stroke_width: layer.stroke_width,
+                        shadow_hex: l_shadow.clone(), shadow_blur: blur, shadow_x: layer.shadow_x,
                         shadow_y: if layer.shadow_y != 0 { layer.shadow_y } else { 4 },
                     },
                 )
+                if layer.stagger_mode == "word" {
+                    let sws = layer.title.trim().split(" ")
+                    for w in 0..sws.len() {
+                        if sws[w].trim().is_empty() { continue }
+                        append_job(
+                            mut out, cache_dir,
+                            TextJobSpec {
+                                key: "l${i}_sw${w}", text: sws[w].clone(), font: l_font.clone(), weight: wt,
+                                font_style: layer.font_style.clone(), size_px: sz, letter_spacing: layer.letter_spacing,
+                                line_height: 1.0, max_width: 0, align: "left",
+                                color_hex: l_col.clone(), grad_end_hex: l_grad.clone(), grad_angle: layer.grad_angle,
+                                stroke_hex: l_stroke.clone(), stroke_width: layer.stroke_width,
+                                shadow_hex: l_shadow.clone(), shadow_blur: blur, shadow_x: layer.shadow_x,
+                                shadow_y: if layer.shadow_y != 0 { layer.shadow_y } else { 4 },
+                            },
+                        )
+                    }
+                }
                 if !layer.subtitle.is_empty() {
                     let sub_sz = std.num.max(sz / 2, 18)
                     append_job(
@@ -350,6 +368,18 @@ pub fn build_text_manifest(
                     stroke_hex: "", stroke_width: 0.0, shadow_hex: "#00000088", shadow_blur: 4, shadow_x: 0, shadow_y: 2,
                 },
             )
+            if !caps[c].text_alt.is_empty() {
+                append_job(
+                    mut out, cache_dir,
+                    TextJobSpec {
+                        key: "cap_${c}_alt", text: caps[c].text_alt.clone(), font: "Noto Sans Devanagari", weight: 600,
+                        font_style: "normal", size_px: std.num.max((cap_size * 86) / 100, 16), letter_spacing: 0.1,
+                        line_height: 1.15, max_width: (cfg.width * 75) / 100, align: "center",
+                        color_hex: act_color.clone(), grad_end_hex: "", grad_angle: 0.0,
+                        stroke_hex: "", stroke_width: 0.0, shadow_hex: "#00000088", shadow_blur: 3, shadow_x: 0, shadow_y: 1,
+                    },
+                )
+            }
             if cs.word_highlight {
                 let words = caps[c].text.trim().split(" ")
                 for w in 0..words.len() {

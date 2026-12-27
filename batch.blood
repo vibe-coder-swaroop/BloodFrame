@@ -1,0 +1,105 @@
+namespace engine
+
+// CSV batch rendering helper + deterministic FNV-1a frame reproducibility hashing (Phase 7).
+
+/// Parses a CSV document (first line = headers) into per-row `Vec<PropEntry>` substitution lists.
+pub fn parse_csv_rows(raw: str) -> Vec<Vec<PropEntry>> {
+    let normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    let lines = normalized.lines()
+    if lines.len() < 2 {
+        return []
+    }
+    let headers = lines[0].split(",")
+    let rows: Vec<Vec<PropEntry>> = []
+    for r in 1..lines.len() {
+        let line = lines[r].trim()
+        if line.is_empty() {
+            continue
+        }
+        let cols = line.split(",")
+        let row: Vec<PropEntry> = []
+        let limit = std.num.min(headers.len(), cols.len())
+        for c in 0..limit {
+            let key = headers[c].trim().clone()
+            let val = cols[c].trim().clone()
+            if val.len() >= 2 && val.starts_with("\"") && val.ends_with("\"") {
+                val = val[1..val.len() - 1].clone()
+            }
+            if !key.is_empty() {
+                row.push(PropEntry { key, value: val })
+            }
+        }
+        if row.len() > 0 {
+            rows.push(move row)
+        }
+    }
+    rows
+}
+
+/// Encodes one CSV row as a flat JSON object (`{"col":"val",...}`) for `--props`.
+pub fn prop_row_to_json(row: [PropEntry]) -> str {
+    let out = "{"
+    for i in 0..row.len() {
+        if i > 0 { out.push(",") }
+        let k = row[i].key.replace("\"", "\\\"")
+        let v = row[i].value.replace("\\", "\\\\").replace("\"", "\\\"")
+        out.push("\"${k}\":\"${v}\"")
+    }
+    out.push("}")
+    out
+}
+
+/// Deterministic 64-bit FNV-1a content hash of a rendered RGB24 canvas.
+pub fn canvas_fnv1a_hash(c: Canvas) -> u64 {
+    let h: u64 = 14695981039346656037
+    let v = c.pixels.view_of()
+    for i in 0..v.len() {
+        h = (h ^ v[i].to_u64()).wrapping_mul(1099511628211)
+    }
+    h
+}
+
+/// Formats a `u64` hash as fixed 16-char lowercase hexadecimal.
+pub fn hash_hex16(val: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let shift: u64 = 60
+    let k: u64 = 0
+    while k < 16 {
+        let nib = (val >> shift) & 0x0f
+        out.push(digits[nib..nib + 1])
+        if shift >= 4 { shift = shift - 4 }
+        k = k + 1
+    }
+    out
+}
+
+/// Computes an FFT-free 8-band DFT spectral magnitude snapshot (`0.0..=1.0`) for one audio frame.
+pub fn compute_spectrum_bands(samples: [f32], start_f: u64, window_len: u64, sr: u32, band_count: u64) -> Vec<f64> {
+    let bands = std.num.max(band_count, 4)
+    let out: Vec<f64> = []
+    let n = std.num.min(window_len, 256)
+    if n < 16 || sr == 0 {
+        for _b in 0..bands { out.push(0.0) }
+        return out
+    }
+    let freqs: Vec<f64> = [60.0, 120.0, 240.0, 480.0, 960.0, 1800.0, 3400.0, 6200.0, 9000.0, 12000.0]
+    let total_f = samples.len() / 2
+    for b in 0..bands {
+        let f_hz = freqs[b % freqs.len()]
+        let omega = std.f64.TAU * f_hz / sr.to_f64()
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for i in 0..n {
+            let fi = start_f + i
+            if fi >= total_f { break }
+            let mono = (samples[fi * 2].to_f64() + samples[fi * 2 + 1].to_f64()) * 0.5
+            let ang = omega * i.to_f64()
+            re = re + mono * std.f64.cos(ang)
+            im = im - mono * std.f64.sin(ang)
+        }
+        let mag = std.f64.sqrt(re * re + im * im) / n.to_f64()
+        out.push(std.f64.clamp(mag * 4.5, 0.0, 1.0))
+    }
+    out
+}

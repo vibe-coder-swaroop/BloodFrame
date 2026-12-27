@@ -1,0 +1,21 @@
+{
+  "style": "{{style}}",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "captions_burn_in": false,
+  "props": [
+    { "key": "headline", "value": "Launch v1.0" },
+    { "key": "subtitle", "value": "Built with Blood Video Engine" },
+    { "key": "style", "value": "blueprint" }
+  ],
+  "layers": [
+    { "kind": "aurora_bg", "from": 0, "duration": 120, "alpha": 100 },
+    { "kind": "badge", "from": 0, "duration": 120, "x": 90, "y": 80, "title": "PRODUCT PROMO" },
+    { "kind": "rich_text", "from": 0, "duration": 120, "x": 90, "y": 160, "title": "{{headline}}", "subtitle": "{{subtitle}}", "size": 60, "weight": 800, "stagger_mode": "word", "anim": "slide_up" },
+    { "kind": "mesh_3d", "shape": "octahedron", "from": 0, "duration": 120, "x": 960, "y": 380, "size": 120, "color_hex": "#7dd3fc", "edge_hex": "#facc15", "wireframe": true }
+  ]
+}

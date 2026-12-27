@@ -17,13 +17,14 @@ pub struct LoadedWav {
     pub buffer: audio.Buffer
 }
 
-/// Deterministic per-frame normalized RMS envelope (`0.0..=1.0`) for audio-reactive animation.
+/// Deterministic per-frame normalized RMS envelope (`0.0..=1.0`) plus optional DFT spectrum bands.
 pub struct AudioEnvelope {
     pub levels: Vec<f64>
+    pub bands: Vec<Vec<f64>>
 }
 
 pub fn empty_envelope() -> AudioEnvelope {
-    AudioEnvelope { levels: [] }
+    AudioEnvelope { levels: [], bands: [] }
 }
 
 pub fn envelope_at(env: AudioEnvelope, frame: u64) -> f64 {
@@ -31,6 +32,14 @@ pub fn envelope_at(env: AudioEnvelope, frame: u64) -> f64 {
         env.levels[frame]
     } else {
         0.0
+    }
+}
+
+pub fn spectrum_at(env: AudioEnvelope, frame: u64, band_ix: u64) -> f64 {
+    if frame < env.bands.len() && env.bands[frame].len() > 0 {
+        env.bands[frame][band_ix % env.bands[frame].len()]
+    } else {
+        envelope_at(env, frame)
     }
 }
 
@@ -192,12 +201,14 @@ pub fn build_mix(
 /// Computes normalized per-frame RMS levels from the mixed stereo buffer for pure audio-reactive scenes.
 pub fn compute_envelope(buf: audio.Buffer, tb: timeline.Timebase, frame_count: u64) -> AudioEnvelope {
     let levels: Vec<f64> = Vec.with_capacity(frame_count)
+    let bands: Vec<Vec<f64>> = Vec.with_capacity(frame_count)
     let total_f = buf.frames()
     if total_f == 0 || frame_count == 0 {
         for _i in 0..frame_count {
             levels.push(0.0)
+            bands.push([])
         }
-        return AudioEnvelope { levels }
+        return AudioEnvelope { levels, bands }
     }
     let peak: f64 = 0.0001
     let raw: Vec<f64> = Vec.with_capacity(frame_count)
@@ -215,15 +226,15 @@ pub fn compute_envelope(buf: audio.Buffer, tb: timeline.Timebase, frame_count: u
             count = count + 1
         }
         let rms = if count > 0 { std.f64.sqrt(sum_sq / count.to_f64()) } else { 0.0 }
-        if rms > peak {
-            peak = rms
-        }
+        if rms > peak { peak = rms }
         raw.push(rms)
+        let win = std.num.min(if s1 > s0 { s1 - s0 } else { 0 }, 256)
+        bands.push(compute_spectrum_bands(buf.samples.view_of(), s0, win, buf.sample_rate, 10))
     }
     for n in 0..frame_count {
         levels.push(std.f64.clamp(raw[n] / peak, 0.0, 1.0))
     }
-    AudioEnvelope { levels }
+    AudioEnvelope { levels, bands }
 }
 
 /// Loads all external WAV tracks referenced by `cfg.audio_tracks`.

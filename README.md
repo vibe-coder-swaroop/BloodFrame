@@ -1,16 +1,16 @@
-# blood-video-engine (`v0.8.0`)
+# blood-video-engine (`v0.9.0`)
 
-A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **complete Remotion-level customization** and cinema post-FX:
+A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **complete Remotion-level customization**, software 3D, Lottie, bilingual captions, spectral audio reactivity, and cinema post-FX:
 
+- **3D Meshes, Lottie, Video Layers & Spectral Audio (`v0.9.0`)**: pure-Blood `mesh_3d` renderer (`cube`, `pyramid`, `octahedron`, back-face culling, Lambertian shading, wireframe), Lottie JSON subset animation (`lottie`), `ffmpeg` pre-decoded `video` clip layers, 10-band DFT spectral `audio_meter`, word-staggered text reveals (`stagger_mode: "word"`), **WebVTT** (`.vtt`) + **SRT** subtitles with stacked bilingual Hindi/English pill rendering (`text_alt`).
+- **Batch, Multi-Aspect, Hashes, Preview & Templates (`v0.9.0`)**: `render`/`still`/`list` subcommands, `--csv` batch rendering, `--multi-aspect` (`16:9` + `9:16` + `1:1`), `--hashes` FNV-1a determinism reports, `--preview` self-contained HTML5 frame-scrubber, and ready-to-use `templates/` (`quote`, `product_promo`, `lower_third`, `bar_chart`).
 - **Universal JSON `tracks` & `color_tracks`**: inline `interpolate()` / `interpolateColors()` on any layer property, custom springs, monotone splines, `z_index`, `anchor`, and nested `sequence`/`group`/`series` `children`.
 - **Blend Modes, Masks, Clips & CSS Filters**: `normal`/`multiply`/`screen`/`overlay`/`add`/`darken`/`lighten`, `rect`/`rounded`/`circle` masks, `clip_x/y/w/h`, `filter_blur`, `filter_hue_deg`, `filter_brightness`/`contrast`/`saturate`/`grayscale`/`sepia`/`invert`.
 - **Code-Level Remotion SDK & Components**: `CompositionRegistry` (`--code-comp remotion_sdk_demo`), parametric SVG `shape`s, `gradient_rect`, `noise_bg`, rolling Pango `counter`, and karaoke `word_highlight` captions.
 - **24 original style presets + style packs** (`styles/<slug>/style.json`, `--init-style`), all-font/multi-script typography (Pango/HarfBuzz/Cairo), vector fonts (`vector_text`), and audio mastering (`-14 LUFS`, ducking, silence windows, J/L-cut `lead_ms`, BPM `--cuecheck`).
-- **Full CLI (`render.sh` & `engine-bin`)**: `--schema`, `--code-comp`, `--env-file`, `--props`, `--frames`, `--no-overwrite`, `--codec h264|hevc|vp9|prores|gif|png_seq|wav|mp3|aac`, `--still`, `--poster`, `--sheet`, `--strip`.
+- **Full CLI (`render.sh` & `engine-bin`)**: `render|still|list`, `--schema`, `--code-comp`, `--env-file`, `--props`, `--csv`, `--multi-aspect`, `--hashes`, `--preview`, `--frames`, `--no-overwrite`, `--codec h264|hevc|vp9|prores|gif|png_seq|wav|mp3|aac`, `--still`, `--poster`, `--sheet`, `--strip`.
 
-See [`CUSTOMIZATION.md`](CUSTOMIZATION.md) for the complete reference.
-
-See [BUILD_PLAN.md](BUILD_PLAN.md) for the full architecture and roadmap, [CUSTOMIZATION.md](CUSTOMIZATION.md) to create custom fonts, styles & animations (in JSON or Blood code), and [CONTEXT.md](CONTEXT.md) for a concise summary.
+See [`BUILD_PLAN.md`](BUILD_PLAN.md), [`docs/COMPARISON.md`](docs/COMPARISON.md), [`docs/GUIDE.md`](docs/GUIDE.md), [`CUSTOMIZATION.md`](CUSTOMIZATION.md), and [`CONTEXT.md`](CONTEXT.md).
 
 ## Features (`v0.6.0`)
 

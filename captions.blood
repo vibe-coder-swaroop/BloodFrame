@@ -6,6 +6,7 @@ pub struct Caption {
     pub start_ms: u64
     pub end_ms: u64
     pub text: str
+    pub text_alt: str = ""
 }
 
 priv fn pad_2(n: u64) -> str {
@@ -118,6 +119,57 @@ pub fn format_srt(caps: Vec<Caption>) -> str {
         out.push("${idx}\n${format_srt_time(c.start_ms)} --> ${format_srt_time(c.end_ms)}\n${c.text}\n\n")
     }
     out
+}
+
+/// Parses a WebVTT (`.vtt`) subtitle file (`HH:MM:SS.mmm` or `MM:SS.mmm --> ...`).
+pub fn parse_vtt(source: str) -> Vec<Caption> {
+    let cleaned = source.replace("\r\n", "\n").replace("\r", "\n")
+    let lines = cleaned.lines()
+    let norm = ""
+    let i: u64 = 0
+    while i < lines.len() {
+        let t = lines[i].trim()
+        if t.starts_with("WEBVTT") || t.starts_with("NOTE") {
+            i = i + 1
+            continue
+        }
+        if t.contains("-->") {
+            let span = t.split("-->")
+            if span.len() == 2 {
+                let s_raw = span[0].trim().replace(".", ",")
+                let e_raw = span[1].trim().split(" ")[0].trim().replace(".", ",")
+                let s_fix = if s_raw.split(":").len() == 2 { "00:${s_raw}" } else { s_raw }
+                let e_fix = if e_raw.split(":").len() == 2 { "00:${e_raw}" } else { e_raw }
+                norm.push("${s_fix} --> ${e_fix}\n")
+                i = i + 1
+                continue
+            }
+        }
+        norm.push("${lines[i]}\n")
+        i = i + 1
+    }
+    parse_srt(norm)
+}
+
+/// Formats captions as standard WebVTT (`.vtt`).
+pub fn format_vtt(caps: Vec<Caption>) -> str {
+    let out = "WEBVTT\n\n"
+    for i in 0..caps.len() {
+        let c = caps[i]
+        let s = format_srt_time(c.start_ms).replace(",", ".")
+        let e = format_srt_time(c.end_ms).replace(",", ".")
+        out.push("${s} --> ${e}\n${c.text}\n\n")
+    }
+    out
+}
+
+/// Auto-detects WebVTT (`.vtt`) vs SubRip (`.srt`) from file extension or header.
+pub fn parse_subtitles(source: str, path: str) -> Vec<Caption> {
+    if path.ends_with(".vtt") || source.trim().starts_with("WEBVTT") {
+        parse_vtt(source)
+    } else {
+        parse_srt(source)
+    }
 }
 
 /// Finds the active caption index at timestamp `t_ms`.
@@ -239,10 +291,26 @@ pub fn draw_caption(
             let sp = sprites.items[si]
             let vis_w = if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }
             let vis_h = if sp.height > sp.pad * 2 { sp.height - sp.pad * 2 } else { sp.height }
+            let alt_key = "${key}_alt"
+            let has_alt = find_sprite(sprites, alt_key) != Option.None
+            let alt_h: i64 = match find_sprite(sprites, alt_key) {
+                .Some(asi) => {
+                    let asp = sprites.items[asi]
+                    (if asp.height > asp.pad * 2 { asp.height - asp.pad * 2 } else { asp.height }).to_i64() + 6
+                }
+                .None => 0
+            }
+            let alt_w: i64 = match find_sprite(sprites, alt_key) {
+                .Some(asi) => {
+                    let asp = sprites.items[asi]
+                    (if asp.width > asp.pad * 2 { asp.width - asp.pad * 2 } else { asp.width }).to_i64()
+                }
+                .None => 0
+            }
             let pad_x: i64 = 28
             let pad_y: i64 = 13
-            let pill_w = vis_w.to_i64() + pad_x * 2
-            let pill_h = vis_h.to_i64() + pad_y * 2 + (if cs.show_progress { 5 } else { 0 })
+            let pill_w = std.num.max(vis_w.to_i64(), alt_w) + pad_x * 2
+            let pill_h = vis_h.to_i64() + alt_h + pad_y * 2 + (if cs.show_progress { 5 } else { 0 })
             let px = (c.width.to_i64() - pill_w) / 2
             let py = match cs.position {
                 "top" => lb_pad + 26
@@ -262,6 +330,12 @@ pub fn draw_caption(
                 mut c, sprites, anims, key, c.width.to_i64() / 2, py + pad_y, "center", "fade",
                 elapsed.to_f64() / 1000.0, dur.to_f64() / 1000.0, 255, cfg.linear_blend,
             )
+            if has_alt {
+                let _ok2 = draw_text_sprite(
+                    mut c, sprites, anims, alt_key, c.width.to_i64() / 2, py + pad_y + vis_h.to_i64() + 6, "center", "fade",
+                    elapsed.to_f64() / 1000.0, dur.to_f64() / 1000.0, 255, cfg.linear_blend,
+                )
+            }
             return
         }
         .None => {}

@@ -176,7 +176,9 @@ priv fn draw_layer_inner(
     cam: Camera,
     assets: AssetStore,
     sprites: TextSprites,
-    env_level: f64,
+    env: AudioEnvelope,
+    frame_ix: u64,
+    lotties: LottieStore,
     local_ns: u64,
     dur_ns: u64,
     tr: LayerTrackState,
@@ -237,7 +239,7 @@ priv fn draw_layer_inner(
                 let drift_x = std.f64.sin(local_s * (0.5 + hash_unit(p + 5)) + p.to_f64()) * 22.0
                 let px = std.f64.rem_euclid(px0 + drift_x, cw_f)
                 let py = std.f64.rem_euclid(py0 - local_s * speed, ch_f)
-                let r = (2.5 + hash_unit(p * 23 + 19) * 14.0) * (1.0 + env_level * 0.25)
+                let r = (2.5 + hash_unit(p * 23 + 19) * 14.0) * (1.0 + envelope_at(env, frame_ix) * 0.25)
                 let twinkle = 0.45 + 0.55 * std.f64.abs(std.f64.sin(local_s * 1.8 + p.to_f64() * 1.3))
                 let a = std.f64.round(twinkle * layer.alpha.to_f64() * 0.45).to_u8()
                 let col = if p % 3 == 0 { primary } else if p % 3 == 1 { secondary } else { theme.orb3 }
@@ -469,7 +471,7 @@ priv fn draw_layer_inner(
         "circle_pulse" => {
             let max_r = if layer.radius > 0 { layer.radius.to_f64() } else { 140.0 }
             let p = ease_progress(u, "glide")
-            let pulse_boost = if layer.reactive { 1.0 + env_level * 0.25 } else { 1.0 }
+            let pulse_boost = if layer.reactive { 1.0 + envelope_at(env, frame_ix) * 0.25 } else { 1.0 }
             let outer_r = proj_len(cam, ss, (12.0 + max_r * p) * pulse_boost, depth)
             let cx = proj_x(cam, ss, cw, layer.x.to_f64(), depth)
             let cy = proj_y(cam, ss, ch, layer.y.to_f64(), depth)
@@ -487,7 +489,8 @@ priv fn draw_layer_inner(
             for b in 0..bars {
                 let phase = local_s * 7.5 + b.to_f64() * 0.85
                 let shape = 0.42 + 0.58 * std.f64.abs(std.f64.sin(phase))
-                let level = std.f64.clamp(0.16 + env_level * shape * 0.95, 0.16, 1.0)
+                let energy = if layer.spectrum { spectrum_at(env, frame_ix, b) } else { envelope_at(env, frame_ix) }
+                let level = std.f64.clamp(0.16 + energy * shape * 0.95, 0.16, 1.0)
                 let bh = std.num.max(6, std.f64.round(max_h * level).to_i64())
                 let bx = layer.x + b.to_i64() * (bw + gap)
                 let by = layer.y - bh / 2
@@ -667,10 +670,47 @@ priv fn draw_layer_inner(
             let anim_mode = if layer.kind == "typewriter" && layer.anim == "slide_up" { "typewriter" } else { layer.anim }
             let tx = std.f64.round(proj_x(cam, ss, cw, layer.x.to_f64(), depth)).to_i64()
             let ty = std.f64.round(proj_y(cam, ss, ch, layer.y.to_f64(), depth)).to_i64()
-            let drew = draw_text_sprite(
-                mut c, sprites, anims, key, tx, ty, layer.align, anim_mode,
-                local_s, dur_s, layer.alpha, cfg.linear_blend,
-            )
+            let drew = false
+            if layer.stagger_mode == "word" {
+                let words = layer.title.trim().split(" ")
+                if words.len() > 0 && find_sprite(sprites, "l${layer_ix}_sw0") != Option.None {
+                    let gap: i64 = std.num.max(8, (layer.size * 28) / 100).to_i64()
+                    let tot_w: i64 = 0
+                    for wi in 0..words.len() {
+                        match find_sprite(sprites, "l${layer_ix}_sw${wi}") {
+                            .Some(si) => {
+                                let sp = sprites.items[si]
+                                let vw = (if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }).to_i64()
+                                tot_w = tot_w + vw
+                                if wi + 1 < words.len() { tot_w = tot_w + gap }
+                            }
+                            .None => {}
+                        }
+                    }
+                    let wx = if layer.align == "center" { tx - tot_w / 2 } else if layer.align == "right" { tx - tot_w } else { tx }
+                    let step_s = std.f64.max(layer.stagger_ms.to_f64() / 1000.0, 0.02)
+                    for wi in 0..words.len() {
+                        let wk = "l${layer_ix}_sw${wi}"
+                        match find_sprite(sprites, wk) {
+                            .Some(si) => {
+                                let sp = sprites.items[si]
+                                let vw = (if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }).to_i64()
+                                let wt = std.f64.max(0.0, local_s - wi.to_f64() * step_s)
+                                let _ok = draw_text_sprite(mut c, sprites, anims, wk, wx, ty, "left", anim_mode, wt, dur_s, layer.alpha, cfg.linear_blend)
+                                wx = wx + vw + gap
+                            }
+                            .None => {}
+                        }
+                    }
+                    drew = true
+                }
+            }
+            if !drew {
+                drew = draw_text_sprite(
+                    mut c, sprites, anims, key, tx, ty, layer.align, anim_mode,
+                    local_s, dur_s, layer.alpha, cfg.linear_blend,
+                )
+            }
             if !layer.subtitle.is_empty() {
                 let sub_gap = match find_sprite(sprites, key) {
                     .Some(si) => {
@@ -831,6 +871,53 @@ priv fn draw_layer_inner(
                 }
             }
         }
+        "mesh_3d" => {
+            let cx = proj_x(cam, ss, cw, tr.x, depth)
+            let cy = proj_y(cam, ss, ch, tr.y, depth)
+            let sz = proj_len(cam, ss, if layer.size > 0 { layer.size.to_f64() } else { 120.0 }, depth) * tr.scale_x
+            let rx = layer.rx_deg + local_s * 34.0
+            let ry = layer.ry_deg + local_s * 52.0
+            let rz = layer.rz_deg + local_s * 14.0
+            let edge_c = if !layer.edge_hex.is_empty() { pick_css_color(layer.edge_hex, text_col) } else { text_col }
+            let eff_a = std.f64.round(tr.opacity * layer.alpha.to_f64()).to_u8()
+            let mesh_name = if !layer.shape.is_empty() { layer.shape } else { "cube" }
+            draw_mesh_3d(mut c, mesh_name, cx, cy, sz, rx, ry, rz, primary, edge_c, eff_a, layer.wireframe)
+        }
+        "lottie" => {
+            match find_lottie(lotties, layer.src) {
+                .Some(li) => {
+                    let dw = std.f64.max(16.0, proj_len(cam, ss, (if layer.w > 0 { layer.w.to_f64() } else { 240.0 }) * tr.scale_x, depth))
+                    let dh = std.f64.max(16.0, proj_len(cam, ss, (if layer.h > 0 { layer.h.to_f64() } else { dw }) * tr.scale_y, depth))
+                    let cx = proj_x(cam, ss, cw, tr.x, depth)
+                    let cy = proj_y(cam, ss, ch, tr.y, depth)
+                    let eff_a = std.f64.round(tr.opacity * layer.alpha.to_f64()).to_u8()
+                    draw_lottie_doc(mut c, lotties.items[li].doc, cx, cy, dw, dh, local_s, eff_a)
+                }
+                .None => {}
+            }
+        }
+        "video" => {
+            let max_f = if layer.video_frames > 0 { layer.video_frames } else { layer.duration }
+            let cur_f = if max_f > 0 { tb.ns_to_frame(local_ns) % max_f } else { 0 }
+            let key = "vid_${layer_ix}_${cur_f}"
+            match find_asset(assets, key) {
+                .Some(ai) => {
+                    let asset = assets.items[ai]
+                    let dw = std.f64.max(1.0, proj_len(cam, ss, asset.width.to_f64() * tr.scale_x, depth))
+                    let dh = std.f64.max(1.0, proj_len(cam, ss, asset.height.to_f64() * tr.scale_y, depth))
+                    let ax = proj_x(cam, ss, cw, tr.x, depth)
+                    let ay = proj_y(cam, ss, ch, tr.y, depth)
+                    let (ox, oy) = resolve_anchor_xy(ax, ay, dw, dh, layer.anchor)
+                    let eff_a = std.f64.round(tr.opacity * layer.alpha.to_f64()).to_u8()
+                    blit_rgba_transform(
+                        mut c, asset.width, asset.height, asset.pixels.view_of(),
+                        ox.to_f64() + dw * 0.5, oy.to_f64() + dh * 0.5, dw, dh,
+                        tr.angle_deg, layer.flip_x, layer.flip_y, eff_a, cfg.linear_blend,
+                    )
+                }
+                .None => {}
+            }
+        }
         "sequence" | "group" | "series" => {
             for ci in 0..layer.children.len() {
                 let child = layer.children[ci]
@@ -842,7 +929,7 @@ priv fn draw_layer_inner(
                 if local_ns >= cs_ns && local_ns < ce_ns {
                     let c_dur = ce_ns - cs_ns
                     let c_local = remap_layer_time_ns(cfg, styles, child, tb, local_ns - cs_ns, c_dur)
-                    draw_layer(cfg, styles, anims, tb, child, layer_ix * 100 + ci + 1, cam, assets, sprites, env_level, c_local, c_dur, mut c)
+                    draw_layer(cfg, styles, anims, tb, child, layer_ix * 100 + ci + 1, cam, assets, sprites, env, frame_ix, lotties, c_local, c_dur, mut c)
                 }
             }
         }
@@ -862,7 +949,9 @@ pub fn draw_layer(
     cam: Camera,
     assets: AssetStore,
     sprites: TextSprites,
-    env_level: f64,
+    env: AudioEnvelope,
+    frame_ix: u64,
+    lotties: LottieStore,
     local_ns: u64,
     dur_ns: u64,
     mut c: Canvas,
@@ -874,11 +963,11 @@ pub fn draw_layer(
     }
     if layer_needs_offscreen(layer, tr) {
         let scratch = canvas_new(c.width, c.height)
-        draw_layer_inner(cfg, styles, anims, tb, layer, layer_ix, cam, assets, sprites, env_level, local_ns, dur_ns, tr, mut scratch)
+        draw_layer_inner(cfg, styles, anims, tb, layer, layer_ix, cam, assets, sprites, env, frame_ix, lotties, local_ns, dur_ns, tr, mut scratch)
         apply_layer_filters(mut scratch, layer, tr)
         composite_offscreen(mut c, scratch, layer, tr)
     } else {
-        draw_layer_inner(cfg, styles, anims, tb, layer, layer_ix, cam, assets, sprites, env_level, local_ns, dur_ns, tr, mut c)
+        draw_layer_inner(cfg, styles, anims, tb, layer, layer_ix, cam, assets, sprites, env, frame_ix, lotties, local_ns, dur_ns, tr, mut c)
     }
 }
 
@@ -911,6 +1000,7 @@ pub fn render_scene_at_ns(
     assets: AssetStore,
     sprites: TextSprites,
     env: AudioEnvelope,
+    lotties: LottieStore,
     caps: Vec<Caption>,
     t_ns: u64,
     mut c: Canvas,
@@ -923,7 +1013,6 @@ pub fn render_scene_at_ns(
     }
     let cam = sample_camera(cfg, tb, t_ns)
     let frame_ix = tb.ns_to_frame(t_ns)
-    let env_level = envelope_at(env, frame_ix)
     let order: Vec<u64> = []
     for k in 0..cfg.layers.len() { order.push(k) }
     // Stable insertion sort by z_index so equal z_index keeps JSON layer order.
@@ -950,7 +1039,7 @@ pub fn render_scene_at_ns(
         if t_ns >= start_ns && t_ns < end_ns {
             let raw_dur = end_ns - start_ns
             let eff_local = remap_layer_time_ns(cfg, styles, layer, tb, t_ns - start_ns, raw_dur)
-            draw_layer(cfg, styles, anims, tb, layer, i, cam, assets, sprites, env_level, eff_local, raw_dur, mut c)
+            draw_layer(cfg, styles, anims, tb, layer, i, cam, assets, sprites, env, frame_ix, lotties, eff_local, raw_dur, mut c)
         }
     }
     if cfg.captions_burn_in && caps.len() > 0 {
@@ -992,6 +1081,7 @@ pub fn render_frame(
     sprites: TextSprites,
     lut: Option<color.CubeLut>,
     env: AudioEnvelope,
+    lotties: LottieStore,
     caps: Vec<Caption>,
     frame: u64,
     mut out_canvas: Canvas,
@@ -999,7 +1089,7 @@ pub fn render_frame(
     let total_ns = tb.frame_to_ns(total_frames(cfg))
     let center_ns = tb.frame_to_ns(frame)
     if cfg.shutter_samples <= 1 || cfg.shutter_deg == 0 {
-        render_scene_at_ns(cfg, styles, anims, tb, assets, sprites, env, caps, center_ns, mut out_canvas)
+        render_scene_at_ns(cfg, styles, anims, tb, assets, sprites, env, lotties, caps, center_ns, mut out_canvas)
     } else {
         let n = cfg.shutter_samples
         let samples_refined = timeline.SubSamples(n)
@@ -1012,7 +1102,7 @@ pub fn render_frame(
         for k in 0..n {
             let w = timeline.shutter_weight(timeline.ShutterKernel.Hann, k, samples_refined).to_f64()
             let sub_ns = rational_subsample_ns(tb, frame, k, n, cfg.shutter_deg)
-            render_scene_at_ns(cfg, styles, anims, tb, assets, sprites, env, caps, sub_ns, mut scratch)
+            render_scene_at_ns(cfg, styles, anims, tb, assets, sprites, env, lotties, caps, sub_ns, mut scratch)
             let spx = scratch.pixels.view_of()
             for i in 0..byte_count {
                 acc_view[i] = acc_view[i] + spx[i].to_f64() * w

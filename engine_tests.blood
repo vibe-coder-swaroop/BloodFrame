@@ -222,8 +222,8 @@ test "render_frame is bit-identical across calls via image.diff" {
     let caps: Vec<Caption> = []
     let c1 = canvas_new(cfg.width, cfg.height)
     let c2 = canvas_new(cfg.width, cfg.height)
-    render_frame(cfg, styles, anims, tb, assets, sprites, Option.None, env, caps, 30, mut c1)
-    render_frame(cfg, styles, anims, tb, assets, sprites, Option.None, env, caps, 30, mut c2)
+    render_frame(cfg, styles, anims, tb, assets, sprites, Option.None, env, empty_lotties(), caps, 30, mut c1)
+    render_frame(cfg, styles, anims, tb, assets, sprites, Option.None, env, empty_lotties(), caps, 30, mut c2)
     let report = image.diff(to_rgba_image(c1), to_rgba_image(c2), image.DiffOptions.exact())?
     assert report.passed()
 }
@@ -386,7 +386,40 @@ test "v0.8 tracks, color_tracks, anchor, counter, noise, env, shapes, and filter
     let lp = sdk_loop(Layer { kind: "rect", duration: 60 }, 20)
     let fr = sdk_freeze(Layer { kind: "rect", duration: 60 }, 10)
     assert lp.looped && lp.loop_frames == 20 && fr.freeze_frame == 10
-    assert engine_schema_json().contains("\"version\": \"0.8.0\"")
+    assert engine_schema_json().contains("\"version\": \"0.9.0\"")
 }
+
+test "v0.9 mesh_3d, lottie, WebVTT, CSV batch, FNV-1a hash, and DFT spectrum" {
+    let c = canvas_new(160, 120)
+    canvas_clear(mut c, Rgb { r: 10, g: 12, b: 24 })
+    draw_mesh_3d(mut c, "cube", 80.0, 60.0, 48.0, 28.0, 42.0, 0.0, Rgb { r: 56, g: 189, b: 248 }, Rgb { r: 248, g: 250, b: 252 }, 255, true)
+    let h1 = hash_hex16(canvas_fnv1a_hash(c))
+    let h2 = hash_hex16(canvas_fnv1a_hash(c))
+    assert h1 == h2 && h1.len() == 16
+
+    let ldoc = LottieDoc {
+        w: 200, h: 200, fr: 30.0, ip: 0.0, op: 60.0,
+        shapes: [LottieShape {
+            ty: "el", w: 80.0, h: 80.0, fill_hex: "#f5c451",
+            pos: LottieVec2 { x: 100.0, y: 100.0 },
+            s_keys: [LottieKeyframe { t: 0.0, x: 50.0, y: 50.0 }, LottieKeyframe { t: 30.0, x: 120.0, y: 120.0 }],
+        }],
+    }
+    draw_lottie_doc(mut c, ldoc, 80.0, 60.0, 100.0, 100.0, 0.5, 220)
+
+    let vtt = "WEBVTT\n\n00:00.500 --> 00:02.500\nHello VTT\n\nNOTE ignore\n\n00:03.000 --> 00:05.000\nSecond cue\n"
+    let parsed = parse_subtitles(vtt, "sample.vtt")
+    assert parsed.len() == 2 && parsed[0].start_ms == 500 && parsed[1].text == "Second cue"
+    assert format_vtt(parsed).starts_with("WEBVTT")
+
+    let rows = parse_csv_rows("headline,style\nLaunch,blueprint\nRecap,art_deco\n")
+    assert rows.len() == 2 && rows[0][0].value == "Launch"
+    assert prop_row_to_json(rows[1].view_of()).contains("\"style\":\"art_deco\"")
+
+    let svec: Vec<f32> = Vec.filled(512, 0.25)
+    let bands = compute_spectrum_bands(svec.view_of(), 0, 128, 48000, 8)
+    assert bands.len() == 8
+}
+
 
 

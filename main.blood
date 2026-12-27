@@ -58,14 +58,15 @@ priv fn format_tenths(v: f64) -> str {
 priv fn load_captions(cfg: Config) -> Vec<Caption> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let caps: Vec<Caption> = []
     if !cfg.srt_path.is_empty() {
-        let srt_text = std.sys.Fs.read_text(cfg.srt_path)?
-        let parsed = parse_srt(srt_text)
+        let sub_text = std.sys.Fs.read_text(cfg.srt_path)?
+        let parsed = parse_subtitles(sub_text, cfg.srt_path)
         for i in 0..parsed.len() {
             caps.push(Caption {
                 index: parsed[i].index,
                 start_ms: parsed[i].start_ms,
                 end_ms: parsed[i].end_ms,
                 text: parsed[i].text.clone(),
+                text_alt: parsed[i].text_alt.clone(),
             })
         }
     }
@@ -77,6 +78,7 @@ priv fn load_captions(cfg: Config) -> Vec<Caption> needs { std.sys.Fs } fails { 
                 start_ms: item.start_ms,
                 end_ms: item.end_ms,
                 text: item.text.clone(),
+                text_alt: item.text_alt.clone(),
             })
         }
     }
@@ -225,11 +227,11 @@ priv fn load_active_config(
 
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --credits | --init-style SLUG | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
+        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
     )?
 }
 
-/// Streams raw RGB24 frames to stdout; `render.sh` runs text_bridge and muxes audio.
+/// Streams raw RGB24 frames to stdout; `render.sh` runs text_bridge, video decode, and FFmpeg mux.
 pub fn main() fails {
     std.sys.IoError,
     std.Malformed,
@@ -246,12 +248,14 @@ pub fn main() fails {
         let config_path = "video.json"
         let code_comp_id = ""
         let text_cache = ""
+        let video_cache = ""
         let mode = "all"
         let out_path = ""
         let style_override = ""
         let comp_override = ""
         let props_path = ""
         let env_path = ""
+        let csv_path = ""
         let scale_override: f64 = 0.0
         let every_nth_override: u64 = 0
         let force_muted = false
@@ -260,6 +264,19 @@ pub fn main() fails {
         let range_spec = ""
 
         let i: u64 = 0
+        // Optional BUILD_PLAN Phase 0 friendly subcommands: render, still, list.
+        if i < args.len() {
+            if args[i] == "render" {
+                mode = "all"
+                i = i + 1
+            } else if args[i] == "list" {
+                mode = "list_compositions"
+                i = i + 1
+            } else if args[i] == "still" {
+                mode = "frame"
+                i = i + 1
+            }
+        }
         while i < args.len() {
             let a = args[i]
             if a == "--help" || a == "-h" {
@@ -285,6 +302,17 @@ pub fn main() fails {
                 i = i + 2
             } else if a == "--env-file" && i + 1 < args.len() {
                 env_path = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--csv-rows" && i + 1 < args.len() {
+                mode = "csv_rows"
+                csv_path = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--video-cache" && i + 1 < args.len() {
+                video_cache = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--hashes" && i + 1 < args.len() {
+                mode = "hashes"
+                out_path = args[i + 1].clone()
                 i = i + 2
             } else if a == "--scale" && i + 1 < args.len() {
                 scale_override = parse_f64_field(args[i + 1], "--scale")?
@@ -318,6 +346,9 @@ pub fn main() fails {
             } else if a == "--list-compositions" {
                 mode = "list_compositions"
                 i = i + 1
+            } else if a == "--list-videos" {
+                mode = "list_videos"
+                i = i + 1
             } else if a == "--credits" {
                 mode = "credits"
                 i = i + 1
@@ -341,6 +372,10 @@ pub fn main() fails {
                 mode = "srt"
                 out_path = args[i + 1].clone()
                 i = i + 2
+            } else if a == "--vtt" && i + 1 < args.len() {
+                mode = "vtt"
+                out_path = args[i + 1].clone()
+                i = i + 2
             } else if a == "--readcheck" {
                 mode = "readcheck"
                 i = i + 1
@@ -360,6 +395,14 @@ pub fn main() fails {
 
         if mode == "schema" {
             std.sys.Stdio.write_out(engine_schema_json())?
+            return
+        }
+
+        if mode == "csv_rows" {
+            let rows = parse_csv_rows(std.sys.Fs.read_text(csv_path)?)
+            for r in 0..rows.len() {
+                std.sys.Stdio.write_out("${prop_row_to_json(rows[r].view_of())}\n")?
+            }
             return
         }
 
@@ -475,6 +518,16 @@ pub fn main() fails {
             }
             return
         }
+        if mode == "list_videos" {
+            for k in 0..cfg.layers.len() {
+                let l = cfg.layers[k]
+                if l.kind == "video" && !l.hidden && !l.src.is_empty() {
+                    let nf = if l.video_frames > 0 { l.video_frames } else { l.duration }
+                    std.sys.Stdio.write_out("${k} ${l.src} ${nf}\n")?
+                }
+            }
+            return
+        }
         if mode == "credits" {
             std.sys.Stdio.write_out("Title: ${cfg.meta.title}\nAuthor: ${cfg.meta.author}\nLicense: ${cfg.meta.license}\nLang: ${cfg.meta.lang}\n")?
             for k in 0..cfg.meta.credits.len() {
@@ -530,6 +583,10 @@ pub fn main() fails {
             std.sys.write_text(target_srt, format_srt(caps))?
             return
         }
+        if mode == "vtt" {
+            std.sys.write_text(out_path, format_vtt(caps))?
+            return
+        }
 
         if mode == "readcheck" {
             let checks = check_readability(cfg, tb, caps)
@@ -563,6 +620,8 @@ pub fn main() fails {
         let assets = preload_assets(cfg)?
         append_vector_text_assets(mut assets, cfg, styles, fonts)?
         append_shape_assets_list(mut assets, cfg.layers.view_of(), cfg_accent(cfg, styles), 0)?
+        append_video_frames(mut assets, cfg, video_cache)?
+        let lotties = preload_lotties(cfg)?
         let sprites = load_text_sprites(text_cache)?
         let lut_opt = preload_lut(cfg)?
         let env = if needs_audio_envelope(cfg) {
@@ -574,11 +633,29 @@ pub fn main() fails {
         }
 
         let canvas = canvas_new(cfg.width, cfg.height)
+        if mode == "hashes" {
+            let report = "{\n  \"version\": \"0.9.0\",\n  \"width\": ${cfg.width},\n  \"height\": ${cfg.height},\n  \"total_frames\": ${total},\n  \"hashes\": [\n"
+            let step = std.num.max(1, total / 12)
+            let first = true
+            let n: u64 = 0
+            while n < total {
+                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                let h = hash_hex16(canvas_fnv1a_hash(canvas))
+                if !first { report.push(",\n") }
+                report.push("    {\"frame\": ${n}, \"fnv1a64\": \"${h}\"}")
+                first = false
+                n = n + step
+            }
+            report.push("\n  ]\n}\n")
+            std.sys.write_text(out_path, report)?
+            return
+        }
+
         if mode == "frame" {
             if single_frame >= total {
                 fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
             }
-            render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, caps, single_frame, mut canvas)
+            render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
             return
         }
@@ -588,7 +665,7 @@ pub fn main() fails {
             let end = std.num.min(spec.end, total)
             let n = spec.start
             while n < end {
-                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, caps, n, mut canvas)
+                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
                 std.sys.Stdio.write_out(canvas.pixels.view_of())?
                 n = n + spec.step
             }
@@ -598,7 +675,7 @@ pub fn main() fails {
         let step = std.num.max(1, cfg.output.every_nth_frame)
         let n: u64 = 0
         while n < total {
-            render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, caps, n, mut canvas)
+            render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
             n = n + step
         }
