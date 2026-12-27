@@ -1,0 +1,63 @@
+{
+  "style": "glass",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -22.0,
+  "captions_burn_in": true,
+  "caption_style": {
+    "font": "Inter",
+    "size": 22,
+    "color_hex": "#e2e8f0",
+    "accent_hex": "#38bdf8",
+    "bg_hex": "#0b1120",
+    "bg_alpha": 220,
+    "position": "bottom",
+    "radius": 18.0,
+    "show_progress": true,
+    "word_highlight": true,
+    "active_color_hex": "#f5c451",
+    "lang": "en"
+  },
+  "captions": [
+    { "start_ms": 200, "end_ms": 2700, "text": "Tracks, shapes, blend modes and filters in JSON" },
+    { "start_ms": 2800, "end_ms": 5800, "text": "Complete Remotion-level customization in pure Blood" }
+  ],
+  "layers": [
+    { "kind": "noise_bg", "from": 0, "duration": 180, "z_index": -10, "color_hex": "#0b1120", "color_to_hex": "#2e1065", "w": 180, "alpha": 255 },
+    { "kind": "sequence", "from": 0, "duration": 180, "z_index": -5, "children": [
+      { "kind": "wave_ribbon", "from": 0, "duration": 180, "y": 595, "h": 24, "count": 3, "alpha": 125 }
+    ] },
+    { "kind": "shape", "shape": "star", "points": 8, "inner_ratio": 0.55, "x": 1148, "y": 176, "w": 134, "h": 134, "anchor": "center", "from": 0, "duration": 180, "z_index": 5, "color_hex": "#f5c451", "grad_end_hex": "#ec4899", "stroke_hex": "#fef9c3", "stroke_width": 3.0, "blend_mode": "normal",
+      "tracks": [
+        { "prop": "angle_deg", "input": [0, 180], "output": [0, 180], "ease": "linear" },
+        { "prop": "scale", "input": [0, 24, 180], "output": [0.3, 1.05, 1.0], "ease": "back_out" }
+      ]
+    },
+    { "kind": "shape", "shape": "polygon", "points": 6, "x": 132, "y": 176, "w": 124, "h": 124, "anchor": "center", "from": 0, "duration": 180, "z_index": 5, "color_hex": "#38bdf8", "grad_end_hex": "#6366f1", "stroke_hex": "#e0f2fe", "stroke_width": 3.0,
+      "tracks": [
+        { "prop": "angle_deg", "input": [0, 180], "output": [0, -120], "ease": "linear" }
+      ]
+    },
+    { "kind": "badge", "from": 0, "duration": 180, "x": 640, "y": 64, "align": "center", "z_index": 10, "title": "V0.8.0  •  REMOTION PARITY" },
+    { "kind": "rich_text", "from": 4, "duration": 176, "x": 640, "y": 126, "align": "center", "z_index": 10, "title": "Complete Customization", "subtitle": "Tracks • Sequences • Shapes • Blend Modes • Karaoke", "size": 50, "weight": 800, "color_hex": "#f8fafc", "grad_end_hex": "#38bdf8", "anim": "remotion_curve" },
+    { "kind": "gradient_rect", "from": 10, "duration": 170, "x": 210, "y": 318, "w": 860, "h": 184, "radius": 28, "z_index": 8, "color_hex": "#1e293b", "color_to_hex": "#0f172a", "border_hex": "#38bdf8", "border_width": 2.0, "alpha": 225,
+      "tracks": [
+        { "prop": "y", "input": [0, 24], "output": [365, 318], "ease": "ease_out" }
+      ],
+      "color_tracks": [
+        { "prop": "border", "input": [0, 90, 180], "colors": ["#38bdf8", "#f472b6", "#f5c451"], "ease": "ease_in_out" }
+      ]
+    },
+    { "kind": "counter", "from": 14, "duration": 166, "x": 640, "y": 356, "align": "center", "z_index": 12, "from_val": 0, "to_val": 100, "prefix": "CUSTOMIZATION ", "suffix": "%", "size": 46, "weight": 800, "color_hex": "#f8fafc", "grad_end_hex": "#f5c451" },
+    { "kind": "rich_text", "from": 20, "duration": 160, "x": 640, "y": 438, "align": "center", "z_index": 12, "title": "z_index • anchor • clip • mask • filter_blur • --frames • --schema", "size": 20, "weight": 600, "color_hex": "#94a3b8", "anim": "fade" },
+    { "kind": "shape", "shape": "arrow", "x": 115, "y": 410, "w": 72, "h": 54, "anchor": "center", "from": 24, "duration": 156, "z_index": 11, "color_hex": "#34d399",
+      "tracks": [
+        { "prop": "x", "input": [0, 40, 80, 120], "output": [108, 128, 108, 128], "ease": "ease_in_out" }
+      ]
+    }
+  ]
+}

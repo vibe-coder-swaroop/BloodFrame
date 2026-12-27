@@ -962,3 +962,78 @@ pub fn blit_rgba_flip(
         }
     }
 }
+
+/// Composites a straight-RGBA8 bitmap centered at `(cx, cy)` with target size `(dst_w, dst_h)`,
+/// clockwise rotation `angle_deg`, optional `flip_x`/`flip_y`, and bilinear-free crisp sampling.
+pub fn blit_rgba_transform(
+    mut c: Canvas,
+    src_w: u64,
+    src_h: u64,
+    src_px: [u8],
+    cx: f64,
+    cy: f64,
+    dst_w: f64,
+    dst_h: f64,
+    angle_deg: f64,
+    flip_x: bool,
+    flip_y: bool,
+    alpha_scale: u8,
+    linear_light: bool,
+) {
+    if dst_w < 1.0 || dst_h < 1.0 || alpha_scale == 0 {
+        return
+    }
+    if std.f64.abs(angle_deg) < 0.05 {
+        let dx = std.f64.round(cx - dst_w * 0.5).to_i64()
+        let dy = std.f64.round(cy - dst_h * 0.5).to_i64()
+        blit_rgba_flip(mut c, src_w, src_h, src_px, dx, dy, std.f64.round(dst_w).to_i64(), std.f64.round(dst_h).to_i64(), flip_x, flip_y, alpha_scale, linear_light)
+        return
+    }
+    let rad = -angle_deg * std.f64.PI / 180.0
+    let cos_a = std.f64.cos(rad)
+    let sin_a = std.f64.sin(rad)
+    let hw = dst_w * 0.5
+    let hh = dst_h * 0.5
+    let bound = std.f64.hypot(hw, hh) + 2.0
+    let cw = c.width
+    let ch = c.height
+    let x0 = std.num.max(std.f64.floor(cx - bound).to_i64(), 0).to_u64()
+    let y0 = std.num.max(std.f64.floor(cy - bound).to_i64(), 0).to_u64()
+    let x1 = std.num.min(std.num.max(std.f64.ceil(cx + bound).to_i64(), 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(std.f64.ceil(cy + bound).to_i64(), 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let sw_f = src_w.to_f64()
+    let sh_f = src_h.to_f64()
+    let scale_a = alpha_scale.to_f64() / 255.0
+
+    for py in y0..y1 {
+        let dy = (py.to_f64() + 0.5) - cy
+        for pxx in x0..x1 {
+            let dx = (pxx.to_f64() + 0.5) - cx
+            let lx = dx * cos_a - dy * sin_a
+            let ly = dx * sin_a + dy * cos_a
+            let ru = (lx + hw) / dst_w
+            let rv = (ly + hh) / dst_h
+            if ru < 0.0 || ru >= 1.0 || rv < 0.0 || rv >= 1.0 {
+                continue
+            }
+            let u = if flip_x { 1.0 - ru } else { ru }
+            let v = if flip_y { 1.0 - rv } else { rv }
+            let sx = std.num.min(std.f64.floor(u * sw_f).to_u64(), src_w - 1)
+            let sy = std.num.min(std.f64.floor(v * sh_f).to_u64(), src_h - 1)
+            let sat = (sy * src_w + sx) * 4
+            let a = std.f64.round(src_px[sat + 3].to_f64() * scale_a).to_u64()
+            if a == 0 {
+                continue
+            }
+            if linear_light {
+                blend_pixel_linear(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+            } else {
+                blend_pixel(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+            }
+        }
+    }
+}

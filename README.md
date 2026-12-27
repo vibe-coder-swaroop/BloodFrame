@@ -1,12 +1,12 @@
-# blood-video-engine (`v0.7.0`)
+# blood-video-engine (`v0.8.0`)
 
-A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with full customization inspired by modern timeline/code video workflows:
+A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **complete Remotion-level customization** and cinema post-FX:
 
-- **24 original style presets + style packs** (`styles/<slug>/style.json`, `--init-style`), code-level fluent builders, and JSON overrides.
-- **All-font & multi-script typography** via Pango/HarfBuzz/Cairo/Fontconfig (`tools/text_bridge.c`) plus pure-Blood procedural SVG/Bézier fonts (`vector_text`).
-- **Remotion-grade timing & math**: `interpolate_range`, `interpolate_colors`, `spring_custom`, `monotone_sample`, `series` chaining, `trim_before`, `looped`, `freeze_frame`, `playback_rate`, `reverse`, `compositions`, and `--props` `{{token}}` overrides.
-- **Cinema post-FX & audio**: halftone, CRT scanlines, chromatic aberration, color grading, duotone, `.cube` 3D LUTs, structural grids, letterbox bars, `animate_on_twos`, parallax camera shake, J-cut/L-cut `lead_ms`, bed ducking, silence windows, BPM `--cuecheck`, and custom caption styling.
-- **Multi-format output (`render.sh`)**: H.264, HEVC, VP9, ProRes, GIF, PNG sequence, `--still`, `--poster`, `--sheet`, `--strip`, `--scale`, `--grain`, `--bt709`.
+- **Universal JSON `tracks` & `color_tracks`**: inline `interpolate()` / `interpolateColors()` on any layer property, custom springs, monotone splines, `z_index`, `anchor`, and nested `sequence`/`group`/`series` `children`.
+- **Blend Modes, Masks, Clips & CSS Filters**: `normal`/`multiply`/`screen`/`overlay`/`add`/`darken`/`lighten`, `rect`/`rounded`/`circle` masks, `clip_x/y/w/h`, `filter_blur`, `filter_hue_deg`, `filter_brightness`/`contrast`/`saturate`/`grayscale`/`sepia`/`invert`.
+- **Code-Level Remotion SDK & Components**: `CompositionRegistry` (`--code-comp remotion_sdk_demo`), parametric SVG `shape`s, `gradient_rect`, `noise_bg`, rolling Pango `counter`, and karaoke `word_highlight` captions.
+- **24 original style presets + style packs** (`styles/<slug>/style.json`, `--init-style`), all-font/multi-script typography (Pango/HarfBuzz/Cairo), vector fonts (`vector_text`), and audio mastering (`-14 LUFS`, ducking, silence windows, J/L-cut `lead_ms`, BPM `--cuecheck`).
+- **Full CLI (`render.sh` & `engine-bin`)**: `--schema`, `--code-comp`, `--env-file`, `--props`, `--frames`, `--no-overwrite`, `--codec h264|hevc|vp9|prores|gif|png_seq|wav|mp3|aac`, `--still`, `--poster`, `--sheet`, `--strip`.
 
 See [`CUSTOMIZATION.md`](CUSTOMIZATION.md) for the complete reference.
 

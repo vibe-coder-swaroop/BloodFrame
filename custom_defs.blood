@@ -109,3 +109,101 @@ pub fn register_user_animations(mut reg: AnimRegistry) {
     add_key(mut slam, kf(1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, "ease_out"))
     register_anim(mut reg, slam)
 }
+
+/// 5. Complete code-level Remotion-style composition (`--code-comp remotion_sdk_demo`).
+///    Demonstrates pure-Blood `sdk_sequence`, `sdk_series`, `sdk_shape`, `sdk_counter`,
+///    `sdk_gradient_rect`, `sdk_prop_track`, `sdk_color_track`, `sdk_loop`, and `random_seeded`.
+priv fn build_remotion_sdk_demo() -> Config {
+    let star = sdk_shape("star", 1148, 176, 130, 130, 0, 150, "#f5c451")
+    star.points = 6
+    star.inner_ratio = 0.48
+    star.stroke_hex = "#38bdf8"
+    star.stroke_width = 4.0
+    star.blend_mode = "screen"
+    star.tracks = [
+        sdk_prop_track("angle_deg", [0.0, 150.0], [0.0, 180.0], "linear"),
+        sdk_prop_track("scale", [0.0, 24.0, 150.0], [0.4, 1.08, 1.0], "back_out"),
+    ]
+    star.color_tracks = [
+        sdk_color_track("color", [0.0, 75.0, 150.0], ["#f5c451", "#f472b6", "#38bdf8"], "ease_in_out"),
+    ]
+
+    let poly = sdk_shape("polygon", 132, 176, 122, 122, 0, 150, "#38bdf8")
+    poly.points = 6
+    poly.stroke_hex = "#e0f2fe"
+    poly.stroke_width = 3.0
+    poly.opacity = 0.90
+    poly.tracks = [sdk_prop_track("angle_deg", [0.0, 150.0], [0.0, -120.0], "linear")]
+    let poly_loop = sdk_loop(poly, 150)
+
+    let grad_box = sdk_gradient_rect(260, 340, 760, 180, 26, "#1e293b", "#0f172a", 12, 138)
+    grad_box.border_hex = "#38bdf8"
+    grad_box.border_width = 2.0
+    grad_box.alpha = 215
+    grad_box.tracks = [sdk_prop_track("y", [0.0, 24.0], [390.0, 340.0], "ease_out")]
+
+    let count = sdk_counter(640, 386, 0.0, 100.0, "REMOTION PARITY ", "%", 18, 132)
+    count.color_hex = "#f8fafc"
+    count.weight = 800
+
+    let hero = Layer {
+        kind: "rich_text", from: 4, duration: 146, x: 640, y: 138, align: "center",
+        title: "Code-Level Composition",
+        subtitle: "Built purely in Blood via remotion_sdk.blood",
+        size: 50, weight: 800, anim: "remotion_curve",
+        color_hex: "#f8fafc", grad_end_hex: "#38bdf8",
+    }
+
+    let badge = Layer {
+        kind: "badge", from: 0, duration: 150, x: 640, y: 68, align: "center",
+        title: "CODE COMP  •  V0.8 SDK", anim: "fade",
+    }
+
+    let ribbon = sdk_freeze(Layer { kind: "wave_ribbon", from: 0, duration: 150, y: 615, h: 24, count: 3, alpha: 120 }, 30)
+    let group_items = sdk_series([ribbon], 0)
+    let seq_group = sdk_sequence(0, 150, group_items)
+    seq_group.filter_saturate = 1.15
+
+    let layers: Vec<Layer> = [
+        Layer { kind: "noise_bg", from: 0, duration: 150, color_hex: "#0b1120", color_to_hex: "#1e1b4b", alpha: 255 },
+        seq_group,
+        poly_loop,
+        star,
+        badge,
+        hero,
+        grad_box,
+        count,
+        Layer {
+            kind: "rich_text", from: 26, duration: 124, x: 640, y: 468, align: "center",
+            title: "Tracks • Shapes • Blend Modes • Filters • Karaoke Captions",
+            size: 20, weight: 600, color_hex: "#94a3b8", anim: "fade",
+        },
+    ]
+
+    let cfg = Config {
+        style: "glass", width: 1280, height: 720, fps_num: 30, fps_den: 1,
+        captions_burn_in: true,
+        caption_style: CaptionStyle {
+            font: "Inter", size: 22, color_hex: "#e2e8f0", accent_hex: "#f5c451",
+            bg_hex: "#0f172a", bg_alpha: 215, position: "bottom", radius: 18.0,
+            show_progress: true, word_highlight: true, active_color_hex: "#f5c451", lang: "en",
+        },
+        captions: [
+            CaptionItem { start_ms: 200, end_ms: 2600, text: "Karaoke word highlight captions in pure Blood" },
+            CaptionItem { start_ms: 2700, end_ms: 4900, text: "Zero FFI and deterministic on every frame" },
+        ],
+        layers,
+    }
+    let _r = random_seeded("blood-v0.8")
+    cfg
+}
+
+/// Registers user code-level Remotion-style compositions selectable via `--code-comp ID`.
+pub fn register_user_compositions(mut reg: CompositionRegistry) {
+    register_code_composition(
+        mut reg,
+        "remotion_sdk_demo",
+        "Pure Blood SDK composition with shapes, tracks, blend modes, counter & karaoke captions",
+        build_remotion_sdk_demo,
+    )
+}

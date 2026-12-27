@@ -171,6 +171,69 @@ pub fn draw_caption(
     let lb_pad = std.f64.round(c.height.to_f64() * cfg_letterbox(cfg, styles)).to_i64()
     let key = "cap_${cap_ix}"
 
+    let active_accent = pick_css_color(cs.active_color_hex, accent)
+    if cs.word_highlight {
+        let words = txt.split(" ")
+        let has_all = words.len() > 0 && find_sprite(sprites, "${key}_w0") != Option.None
+        if has_all {
+            let gap: i64 = std.num.max(6, (cs.size * 34) / 100).to_i64()
+            let total_w: i64 = 0
+            let max_h: i64 = 24
+            for wi in 0..words.len() {
+                match find_sprite(sprites, "${key}_w${wi}") {
+                    .Some(si) => {
+                        let sp = sprites.items[si]
+                        let vw = if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }
+                        let vh = if sp.height > sp.pad * 2 { sp.height - sp.pad * 2 } else { sp.height }
+                        total_w = total_w + vw.to_i64()
+                        if wi + 1 < words.len() { total_w = total_w + gap }
+                        if vh.to_i64() > max_h { max_h = vh.to_i64() }
+                    }
+                    .None => {}
+                }
+            }
+            let pad_x: i64 = 28
+            let pad_y: i64 = 13
+            let pill_w = total_w + pad_x * 2
+            let pill_h = max_h + pad_y * 2 + (if cs.show_progress { 6 } else { 0 })
+            let px = (c.width.to_i64() - pill_w) / 2
+            let py = match cs.position {
+                "top" => lb_pad + 26
+                "middle" | "center" => (c.height.to_i64() - pill_h) / 2
+                _ => c.height.to_i64() - pill_h - lb_pad - 26
+            }
+            let r = if cs.radius >= 0.0 { cs.radius } else { pill_h.to_f64() * 0.45 }
+            fill_drop_shadow(mut c, px + 2, py + 6, pill_w, pill_h, r, 14.0, Rgba { r: 4, g: 6, b: 14, a: 130 })
+            fill_rounded_rect(mut c, px, py, pill_w, pill_h, r, rgba(bg_col, cs.bg_alpha))
+            stroke_rounded_rect(mut c, px, py, pill_w, pill_h, r, 1.2, Rgba { r: 255, g: 255, b: 255, a: 52 })
+            if cs.show_progress {
+                let line_w = std.f64.round((pill_w - 44).to_f64() * frac).to_i64()
+                fill_rounded_rect(mut c, px + 22, py + pill_h - 6, line_w, 3, 1.5, rgba(active_accent, 235))
+            }
+            let active_ix = std.num.min(std.f64.floor(frac * words.len().to_f64()).to_u64(), words.len() - 1)
+            let cur_x = px + pad_x
+            for wi in 0..words.len() {
+                let wk = if wi == active_ix { "${key}_wa${wi}" } else { "${key}_w${wi}" }
+                match find_sprite(sprites, "${key}_w${wi}") {
+                    .Some(si) => {
+                        let sp = sprites.items[si]
+                        let vw = (if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }).to_i64()
+                        if wi == active_ix {
+                            fill_rounded_rect(mut c, cur_x - 6, py + pad_y - 4, vw + 12, max_h + 8, 8.0, rgba(active_accent, 42))
+                        }
+                        let _ok = draw_text_sprite(
+                            mut c, sprites, anims, wk, cur_x, py + pad_y, "left", "none",
+                            elapsed.to_f64() / 1000.0, dur.to_f64() / 1000.0, 255, cfg.linear_blend,
+                        )
+                        cur_x = cur_x + vw + gap
+                    }
+                    .None => {}
+                }
+            }
+            return
+        }
+    }
+
     match find_sprite(sprites, key) {
         .Some(si) => {
             let sp = sprites.items[si]

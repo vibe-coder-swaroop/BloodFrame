@@ -1,6 +1,17 @@
-# Customization Guide (`blood-video-engine` v0.7.0)
+# Customization Guide (`blood-video-engine` v0.8.0)
 
 Every customization feature is implemented in **100% original zero-FFI Blood** (with Pango/HarfBuzz/Cairo isolated in `tools/text_bridge.c` and `ffmpeg` isolated in `render.sh`).
+
+---
+
+## 0. Complete Remotion-Level Additions (`v0.8.0`)
+
+- **Universal `tracks` & `color_tracks` on ANY JSON layer** ([`tracks.blood`](tracks.blood)): inline `interpolate()` and `interpolateColors()` over frame numbers with `extrap_left`/`extrap_right` (`clamp`|`extend`|`identity`), easing, and `posterize` for `x`, `y`, `w`, `h`, `scale`, `scale_x`, `scale_y`, `angle_deg`, `opacity`, `radius`, `value`, `thickness`, `stroke_width`, `reveal`, `zoom`, `blur`, `brightness`, `contrast`, `saturate`, `hue_deg`, `color`, `bg`, `border`, and `stroke`.
+- **Nested `<Sequence>` / `<Series>` Groups & `z_index`:** recursive `children: [...]` sharing local clock, transform, opacity, clip rectangle (`clip_x`/`clip_y`/`clip_w`/`clip_h`), `mask_shape` (`rect`|`rounded`|`circle`), `blend_mode` (`normal`|`multiply`|`screen`|`overlay`|`add`|`darken`|`lighten`), and CSS filter chain (`filter_blur`, `filter_brightness`, `filter_contrast`, `filter_saturate`, `filter_grayscale`, `filter_sepia`, `filter_invert`, `filter_hue_deg`).
+- **Parametric Shapes (`@remotion/shapes` style):** `kind: "shape"` with `circle`, `ellipse`, `triangle`, `diamond`, `star` (`points`, `inner_ratio`), `polygon`, `arrow`, `heart`, `callout`, `rect`, or arbitrary inline `svg_path`!
+- **Animated Components:** `gradient_rect`, procedural `noise_bg` (`noise_2d` + `random_seeded`), crisp Pango-rendered rolling `counter` (`from_val`, `to_val`, `prefix`, `suffix`, `decimals`), and karaoke word-by-word highlight captions (`caption_style.word_highlight: true`, `active_color_hex`).
+- **Pure-Blood Remotion SDK ([`remotion_sdk.blood`](remotion_sdk.blood)):** `sdk_sequence`, `sdk_series`, `sdk_loop`, `sdk_freeze`, `sdk_shape`, `sdk_counter`, `sdk_gradient_rect`, `sdk_prop_track`, `sdk_color_track`, and `CompositionRegistry` (`--code-comp remotion_sdk_demo`).
+- **CLI Parity:** `--schema`, `--code-comp ID`, `--env-file FILE`, `--frames 30-90` or `--frames 0,30,60`, `--no-overwrite`, and audio-only `--codec wav | mp3 | aac`.
 
 ---
 

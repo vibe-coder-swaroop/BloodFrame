@@ -83,8 +83,6 @@ priv fn load_captions(cfg: Config) -> Vec<Caption> needs { std.sys.Fs } fails { 
     caps
 }
 
-/// Builds the active `StyleRegistry`: code-level user styles + `style_dir/<style>/style.json`
-/// style pack + `style_file` + JSON `custom_styles`.
 priv fn build_style_registry(cfg: Config) -> StyleRegistry needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let reg = empty_style_registry()
     register_user_styles(mut reg)
@@ -110,7 +108,6 @@ priv fn build_style_registry(cfg: Config) -> StyleRegistry needs { std.sys.Fs } 
     reg
 }
 
-/// Builds the active `FontRegistry`: code-level procedural vector fonts + JSON `custom_fonts`.
 priv fn build_font_registry(cfg: Config) -> FontRegistry {
     let reg = empty_font_registry()
     register_user_fonts(mut reg)
@@ -124,7 +121,6 @@ priv fn build_font_registry(cfg: Config) -> FontRegistry {
     reg
 }
 
-/// Builds the active `AnimRegistry`: code-level functions + keyframe builders + JSON `custom_animations`.
 priv fn build_anim_registry(cfg: Config) -> AnimRegistry {
     let reg = empty_anim_registry()
     register_user_animations(mut reg)
@@ -140,7 +136,6 @@ priv fn build_anim_registry(cfg: Config) -> AnimRegistry {
     reg
 }
 
-/// Pre-rasterizes any visible `"vector_text"` layers using code-level `VectorFont` definitions.
 priv fn append_vector_text_assets(
     mut store: AssetStore,
     cfg: Config,
@@ -165,9 +160,32 @@ priv fn append_vector_text_assets(
         let sz = if layer.size > 0 { layer.size } else { 64 }
         match rasterize_vector_text(fonts, "vtext_${i}", font_name, layer.title, fill_hex, grad_hex, stroke_hex, sz)? {
             .Some(asset) => store.items.push(asset)
-            .None => {
-                let _s = secondary
-            }
+            .None => { let _s = secondary }
+        }
+    }
+}
+
+priv fn append_shape_assets_list(
+    mut store: AssetStore,
+    layers: [Layer],
+    accent: Rgb,
+    base_ix: u64,
+) fails { svg.Error } {
+    for i in 0..layers.len() {
+        let layer = layers[i]
+        if layer.hidden {
+            continue
+        }
+        let cur_ix = base_ix + i
+        if layer.kind == "shape" {
+            let fill_hex = if !layer.color_hex.is_empty() { layer.color_hex.clone() } else { rgb_to_hex(accent) }
+            let doc = build_shape_svg(layer, fill_hex, layer.grad_end_hex, layer.stroke_hex)
+            let raw = std.bytes.of_str(doc)
+            let surf = svg.render(raw.view_of(), 0, 0)?
+            store.items.push(Asset { key: "shape_${cur_ix}", width: surf.width, height: surf.height, pixels: move surf.pixels })
+        }
+        if layer.children.len() > 0 {
+            append_shape_assets_list(mut store, layer.children.view_of(), accent, cur_ix * 100 + 1)?
         }
     }
 }
@@ -184,15 +202,30 @@ priv fn needs_audio_envelope(cfg: Config) -> bool {
     false
 }
 
-/// Rounds dimensions to even integers so H.264/HEVC `yuv420p` encoders always accept `--scale`.
 priv fn scaled_dim(base: u64, scale: f64) -> u64 {
     let raw = std.num.max(16, std.f64.round(base.to_f64() * scale).to_u64())
     if raw % 2 == 1 { raw + 1 } else { raw }
 }
 
+priv fn load_active_config(
+    code_comps: CompositionRegistry,
+    code_comp_id: str,
+    config_path: str,
+) -> Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, CliError } {
+    if !code_comp_id.is_empty() {
+        let ci = match find_code_composition(code_comps, code_comp_id) {
+            .Some(idx) => idx
+            .None => fail CliError { msg: "unknown code composition id: ${code_comp_id}" }
+        }
+        let builder = code_comps.items[ci].build
+        return builder()
+    }
+    std.json.decode(std.sys.Fs.read_text(config_path)?)?
+}
+
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [--config PATH] [--style SLUG] [--composition ID] [--props FILE] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--info | --list-styles | --list-fonts | --list-anims | --list-compositions | --credits | --init-style SLUG | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
+        "usage: engine-bin [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --credits | --init-style SLUG | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
     )?
 }
 
@@ -211,12 +244,14 @@ pub fn main() fails {
     provide { std.sys.Host } {
         let args = std.os.args()
         let config_path = "video.json"
+        let code_comp_id = ""
         let text_cache = ""
         let mode = "all"
         let out_path = ""
         let style_override = ""
         let comp_override = ""
         let props_path = ""
+        let env_path = ""
         let scale_override: f64 = 0.0
         let every_nth_override: u64 = 0
         let force_muted = false
@@ -230,8 +265,14 @@ pub fn main() fails {
             if a == "--help" || a == "-h" {
                 print_usage()?
                 return
+            } else if a == "--schema" {
+                mode = "schema"
+                i = i + 1
             } else if a == "--config" && i + 1 < args.len() {
                 config_path = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--code-comp" && i + 1 < args.len() {
+                code_comp_id = args[i + 1].clone()
                 i = i + 2
             } else if a == "--style" && i + 1 < args.len() {
                 style_override = args[i + 1].clone()
@@ -241,6 +282,9 @@ pub fn main() fails {
                 i = i + 2
             } else if (a == "--props" || a == "--content") && i + 1 < args.len() {
                 props_path = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--env-file" && i + 1 < args.len() {
+                env_path = args[i + 1].clone()
                 i = i + 2
             } else if a == "--scale" && i + 1 < args.len() {
                 scale_override = parse_f64_field(args[i + 1], "--scale")?
@@ -314,6 +358,11 @@ pub fn main() fails {
             }
         }
 
+        if mode == "schema" {
+            std.sys.Stdio.write_out(engine_schema_json())?
+            return
+        }
+
         if mode == "init_style" {
             if init_slug.is_empty() {
                 fail CliError { msg: "--init-style requires a slug name" }
@@ -326,15 +375,23 @@ pub fn main() fails {
             return
         }
 
-        let cfg: Config = std.json.decode(std.sys.Fs.read_text(config_path)?)?
+        let code_comps = empty_composition_registry()
+        register_user_compositions(mut code_comps)
+
+        let raw_props = if !props_path.is_empty() { std.sys.Fs.read_text(props_path)? } else { "" }
+        let cfg = load_active_config(code_comps, code_comp_id, config_path)?
+
         if !comp_override.is_empty() {
             if !apply_composition(mut cfg, comp_override) {
                 fail CliError { msg: "unknown composition id: ${comp_override}" }
             }
         }
-        if !props_path.is_empty() {
-            let p_raw = std.sys.Fs.read_text(props_path)?
-            let p_over = parse_props_json(p_raw)
+        if !env_path.is_empty() {
+            let env_entries = parse_env_file(std.sys.Fs.read_text(env_path)?)
+            cfg.props = merge_props(cfg.props.view_of(), env_entries.view_of())
+        }
+        if !raw_props.is_empty() {
+            let p_over = parse_props_json(raw_props)
             cfg.props = merge_props(cfg.props.view_of(), p_over.view_of())
         }
         apply_props_to_config(mut cfg, cfg.props.view_of())
@@ -387,9 +444,7 @@ pub fn main() fails {
 
         if mode == "list_styles" {
             let names = list_styles(styles)
-            for k in 0..names.len() {
-                std.sys.Stdio.write_out("${names[k]}\n")?
-            }
+            for k in 0..names.len() { std.sys.Stdio.write_out("${names[k]}\n")? }
             return
         }
         if mode == "list_fonts" {
@@ -404,22 +459,19 @@ pub fn main() fails {
         }
         if mode == "list_anims" {
             let names = list_animations(anims)
-            for k in 0..names.len() {
-                std.sys.Stdio.write_out("${names[k]}\n")?
-            }
+            for k in 0..names.len() { std.sys.Stdio.write_out("${names[k]}\n")? }
             return
         }
         if mode == "list_compositions" {
-            if cfg.compositions.len() == 0 {
-                std.sys.Stdio.write_out("default (${cfg.width}x${cfg.height} @ ${cfg.fps_num}/${cfg.fps_den}, style=${cfg.style})\n")?
-            } else {
-                for k in 0..cfg.compositions.len() {
-                    let p = cfg.compositions[k]
-                    let w = if p.width > 0 { p.width } else { cfg.width }
-                    let h = if p.height > 0 { p.height } else { cfg.height }
-                    let st = if !p.style.is_empty() { p.style } else { cfg.style }
-                    std.sys.Stdio.write_out("${p.id} (${w}x${h}, style=${st})\n")?
-                }
+            for k in 0..cfg.compositions.len() {
+                let p = cfg.compositions[k]
+                let w = if p.width > 0 { p.width } else { cfg.width }
+                let h = if p.height > 0 { p.height } else { cfg.height }
+                let st = if !p.style.is_empty() { p.style } else { cfg.style }
+                std.sys.Stdio.write_out("${p.id} (${w}x${h}, style=${st}, json)\n")?
+            }
+            for k in 0..code_comps.items.len() {
+                std.sys.Stdio.write_out("${code_comps.items[k].id} (code-comp) — ${code_comps.items[k].description}\n")?
             }
             return
         }
@@ -485,9 +537,7 @@ pub fn main() fails {
             for k in 0..checks.len() {
                 let c = checks[k]
                 let tag = if c.ok { "OK" } else { "WARN" }
-                if !c.ok {
-                    failed = failed + 1
-                }
+                if !c.ok { failed = failed + 1 }
                 let line = "[${tag}] ${c.kind} ${c.layer_index}: hold ${format_tenths(c.hold_s)}s >= ${format_tenths(c.required_s)}s | \"${c.text}\"\n"
                 std.sys.Stdio.write_out(line)?
             }
@@ -510,9 +560,9 @@ pub fn main() fails {
             return
         }
 
-        // Preload assets, vector fonts, rich text sprites, optional LUT, and audio envelope once.
         let assets = preload_assets(cfg)?
         append_vector_text_assets(mut assets, cfg, styles, fonts)?
+        append_shape_assets_list(mut assets, cfg.layers.view_of(), cfg_accent(cfg, styles), 0)?
         let sprites = load_text_sprites(text_cache)?
         let lut_opt = preload_lut(cfg)?
         let env = if needs_audio_envelope(cfg) {

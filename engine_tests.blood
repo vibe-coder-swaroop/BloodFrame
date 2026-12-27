@@ -332,3 +332,61 @@ test "audio silence windows mute target span and srt sidecar uses language tag" 
     assert std.f32.abs(mix.buffer.samples[mid_f * 2 + 1]) < 0.0001
 }
 
+test "v0.8 tracks, color_tracks, anchor, counter, noise, env, shapes, and filters" {
+    let l = Layer {
+        kind: "shape", shape: "star", points: 6, x: 100, y: 100, w: 120, h: 120,
+        tracks: [
+            sdk_prop_track("x", [0.0, 30.0], [100.0, 400.0], "linear"),
+            sdk_prop_track("opacity", [0.0, 30.0], [0.0, 1.0], "linear"),
+            sdk_prop_track("angle_deg", [0.0, 30.0], [0.0, 90.0], "linear"),
+        ],
+        color_tracks: [sdk_color_track("color", [0.0, 30.0], ["#000000", "#ffffff"], "linear")],
+    }
+    let st = eval_layer_tracks(l, 15.0)
+    assert std.f64.abs(st.x - 250.0) < 0.01
+    assert std.f64.abs(st.opacity - 0.5) < 0.01
+    assert std.f64.abs(st.angle_deg - 45.0) < 0.01
+    assert st.has_color && st.color.r > 150
+
+    let (ax, ay) = resolve_anchor_xy(200.0, 100.0, 80.0, 40.0, "center")
+    assert ax == 160 && ay == 80
+    assert format_counter_value(42.5, "$", "%", 1) == "$42.5%"
+    assert format_counter_value(-3.04, "", "", 2) == "-3.04"
+
+    let r1 = random_seeded("remotion-seed")
+    let r2 = random_seeded("remotion-seed")
+    assert r1 == r2 && r1 >= 0.0 && r1 < 1.0
+    let nv = noise_2d(1.25, 0.75, 42)
+    assert nv >= -1.0 && nv <= 1.0
+
+    let svg_doc = build_shape_svg(l, "#f5c451", "#38bdf8", "#ffffff")
+    assert svg_doc.contains("<polygon") && svg_doc.contains("linearGradient")
+
+    let env = parse_env_file("# comment\nTITLE=\"Hello=World\"\nSTYLE=blueprint\n")
+    assert env.len() == 2
+    assert env[0].key == "TITLE" && env[0].value == "Hello=World"
+    assert env[1].key == "STYLE" && env[1].value == "blueprint"
+
+    let dst = canvas_new(48, 48)
+    let src = canvas_new(48, 48)
+    canvas_clear(mut dst, Rgb { r: 20, g: 40, b: 80 })
+    fill_rect(mut src, 8, 8, 32, 32, Rgba { r: 200, g: 120, b: 40, a: 255 })
+    let fl = Layer { kind: "rect", blend_mode: "screen", mask_shape: "circle", filter_blur: 2.0, filter_hue_deg: 20.0 }
+    let ftr = eval_layer_tracks(fl, 0.0)
+    assert layer_needs_offscreen(fl, ftr)
+    apply_layer_filters(mut src, fl, ftr)
+    composite_offscreen(mut dst, src, fl, ftr)
+    assert dst.pixels.len() == 48 * 48 * 3
+
+    let comps = empty_composition_registry()
+    register_user_compositions(mut comps)
+    assert find_code_composition(comps, "remotion_sdk_demo") == Option.Some(0)
+    let seq = sdk_series([Layer { kind: "rect", duration: 30 }, Layer { kind: "rect", duration: 40 }], -5)
+    assert seq[1].from == 25
+    let lp = sdk_loop(Layer { kind: "rect", duration: 60 }, 20)
+    let fr = sdk_freeze(Layer { kind: "rect", duration: 60 }, 10)
+    assert lp.looped && lp.loop_frames == 20 && fr.freeze_frame == 10
+    assert engine_schema_json().contains("\"version\": \"0.8.0\"")
+}
+
+

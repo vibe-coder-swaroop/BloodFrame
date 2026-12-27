@@ -1,0 +1,136 @@
+namespace engine
+
+// Pure Blood Remotion-style composition SDK: typed hooks, Sequence/Series/Loop/Freeze
+// builders, reusable code-level Composition registry, and self-documenting --schema output.
+
+/// A code-level composition registered in `CompositionRegistry` (`--code-comp ID`).
+/// Receives raw JSON props string so it behaves like a typed Remotion `<Composition>` +
+/// `calculateMetadata` factory.
+pub struct CodeComposition {
+    pub id: str
+    pub description: str
+    pub build: fn() -> Config
+}
+
+pub struct CompositionRegistry {
+    pub items: Vec<CodeComposition>
+}
+
+pub fn empty_composition_registry() -> CompositionRegistry {
+    CompositionRegistry { items: [] }
+}
+
+pub fn register_code_composition(
+    mut reg: CompositionRegistry,
+    id: str,
+    description: str,
+    build: fn() -> Config,
+) {
+    reg.items.push(CodeComposition { id: id.clone(), description: description.clone(), build })
+}
+
+pub fn find_code_composition(reg: CompositionRegistry, id: str) -> Option<u64> {
+    for i in 0..reg.items.len() {
+        if reg.items[i].id == id {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+// --- Remotion-style fluent Blood builders ---
+
+pub fn sdk_prop_track(prop: str, input: [f64], output: [f64], ease: str) -> PropertyTrack {
+    let ins: Vec<f64> = []
+    let outs: Vec<f64> = []
+    for i in 0..input.len() { ins.push(input[i]) }
+    for j in 0..output.len() { outs.push(output[j]) }
+    PropertyTrack {
+        prop: prop.clone(),
+        input: move ins,
+        output: move outs,
+        ease: ease.clone(),
+        extrap_left: "clamp",
+        extrap_right: "clamp",
+        posterize: 0.0,
+    }
+}
+
+pub fn sdk_color_track(prop: str, input: [f64], colors: [str], ease: str) -> ColorTrack {
+    let ins: Vec<f64> = []
+    let cols: Vec<str> = []
+    for i in 0..input.len() { ins.push(input[i]) }
+    for j in 0..colors.len() { cols.push(colors[j].clone()) }
+    ColorTrack { prop: prop.clone(), input: move ins, colors: move cols, ease: ease.clone(), posterize: 0.0 }
+}
+
+/// Wraps child layers into a nested `<Sequence>` container sharing clock, transform, opacity, clip, and filters.
+pub fn sdk_sequence(from: u64, duration: u64, move children: Vec<Layer>) -> Layer {
+    Layer { kind: "sequence", from, duration, children }
+}
+
+/// Chains layers sequentially with optional overlap/gap `offset` (negative creates cross-overlap).
+pub fn sdk_series(move items: Vec<Layer>, offset: i64) -> Vec<Layer> {
+    let cursor: i64 = 0
+    for i in 0..items.len() {
+        if i > 0 {
+            items[i].from = std.num.max(0, cursor + offset).to_u64()
+        }
+        let end = (items[i].from + items[i].duration).to_i64()
+        if end > cursor {
+            cursor = end
+        }
+    }
+    items
+}
+
+/// Wraps a layer to loop its local timeline every `loop_frames` frames.
+pub fn sdk_loop(move layer: Layer, loop_frames: u64) -> Layer {
+    let out = move layer
+    out.looped = true
+    out.loop_frames = loop_frames
+    out
+}
+
+/// Freezes a layer at an exact local frame number.
+pub fn sdk_freeze(move layer: Layer, frame: u64) -> Layer {
+    let out = move layer
+    out.freeze_frame = frame.to_i64()
+    out
+}
+
+/// Builds a parametric shape layer (`circle`, `ellipse`, `triangle`, `diamond`, `star`, `polygon`, `arrow`, `heart`, `callout`, `path`).
+pub fn sdk_shape(shape: str, x: i64, y: i64, w: i64, h: i64, from: u64, duration: u64, color_hex: str) -> Layer {
+    Layer { kind: "shape", shape: shape.clone(), x, y, w, h, from, duration, anchor: "center", color_hex: color_hex.clone() }
+}
+
+/// Builds an animated number counter layer (`prefix` + formatted number + `suffix`).
+pub fn sdk_counter(x: i64, y: i64, from_val: f64, to_val: f64, prefix: str, suffix: str, from: u64, duration: u64) -> Layer {
+    Layer { kind: "counter", x, y, from_val, to_val, prefix: prefix.clone(), suffix: suffix.clone(), from, duration, size: 54, align: "center" }
+}
+
+/// Builds a linear/radial style gradient rectangle (`gradient_rect`).
+pub fn sdk_gradient_rect(x: i64, y: i64, w: i64, h: i64, radius: u64, color_hex: str, color_to_hex: str, from: u64, duration: u64) -> Layer {
+    Layer { kind: "gradient_rect", x, y, w, h, radius, color_hex: color_hex.clone(), color_to_hex: color_to_hex.clone(), from, duration }
+}
+
+/// Emits a self-documenting JSON reference of every v0.8.0 customization option (`--schema`).
+pub fn engine_schema_json() -> str {
+    let s = "{\n"
+    s.push("  \"version\": \"0.8.0\",\n")
+    s.push("  \"layers\": [\"aurora_bg\",\"noise_bg\",\"wave_ribbon\",\"particles\",\"gradient_rect\",\"shape\",\"rect\",\"glass_card\",\"rotated_card\",\"sliding_card\",\"badge\",\"rich_text\",\"typewriter\",\"text\",\"vector_text\",\"counter\",\"lower_third\",\"bar_chart\",\"line_chart\",\"ring_chart\",\"image\",\"svg\",\"audio_meter\",\"circle_pulse\",\"camera\",\"sequence\",\"group\",\"series\",\"iris\",\"dissolve\",\"flash\",\"line_wipe\",\"curtain\",\"clock_wipe\",\"slide_wipe\",\"dip_to_color\",\"light_leak\"],\n")
+    s.push("  \"shapes\": [\"circle\",\"ellipse\",\"triangle\",\"diamond\",\"star\",\"polygon\",\"arrow\",\"heart\",\"callout\",\"rect\",\"path\"],\n")
+    s.push("  \"blend_modes\": [\"normal\",\"multiply\",\"screen\",\"overlay\",\"add\",\"darken\",\"lighten\"],\n")
+    s.push("  \"masks\": [\"none\",\"rect\",\"rounded\",\"circle\"],\n")
+    s.push("  \"anchors\": [\"top_left\",\"top\",\"top_right\",\"left\",\"center\",\"right\",\"bottom_left\",\"bottom\",\"bottom_right\"],\n")
+    s.push("  \"track_props\": [\"x\",\"y\",\"w\",\"h\",\"scale\",\"scale_x\",\"scale_y\",\"angle_deg\",\"opacity\",\"radius\",\"value\",\"thickness\",\"stroke_width\",\"reveal\",\"zoom\",\"blur\",\"brightness\",\"contrast\",\"saturate\",\"hue_deg\"],\n")
+    s.push("  \"color_track_props\": [\"color\",\"bg\",\"border\",\"stroke\"],\n")
+    s.push("  \"extrapolate\": [\"clamp\",\"extend\",\"identity\"],\n")
+    s.push("  \"easings\": [\"linear\",\"ease_in\",\"ease_out\",\"ease_in_out\",\"back_out\",\"elastic\",\"bounce\",\"spring\",\"whip\",\"glide\",\"snap\",\"crisp\",\"exit\",\"bezier(x1,y1,x2,y2)\"],\n")
+    s.push("  \"filters\": [\"filter_blur\",\"filter_brightness\",\"filter_contrast\",\"filter_saturate\",\"filter_grayscale\",\"filter_sepia\",\"filter_invert\",\"filter_hue_deg\"],\n")
+    s.push("  \"grid_modes\": [\"none\",\"blueprint\",\"swiss\",\"ruled\",\"dots\",\"frame\"],\n")
+    s.push("  \"codecs\": [\"h264\",\"hevc\",\"vp9\",\"prores\",\"gif\",\"png_seq\",\"wav\",\"mp3\",\"aac\"],\n")
+    s.push("  \"styles_count\": 24\n")
+    s.push("}\n")
+    s
+}

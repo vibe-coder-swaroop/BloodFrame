@@ -259,6 +259,51 @@ pub fn build_text_manifest(
                     )
                 }
             }
+            "counter" => {
+                let sz = if layer.size > 10 { layer.size } else { 52 }
+                let wt = if layer.weight > 0 { layer.weight } else { 800 }
+                let glyphs: Vec<str> = ["0","1","2","3","4","5","6","7","8","9",".","-"]
+                for g in 0..glyphs.len() {
+                    append_job(
+                        mut out, cache_dir,
+                        TextJobSpec {
+                            key: "l${i}_cg_${glyphs[g]}", text: glyphs[g].clone(), font: l_font.clone(), weight: wt,
+                            font_style: layer.font_style.clone(), size_px: sz, letter_spacing: 0.0,
+                            line_height: 1.0, max_width: 0, align: "left",
+                            color_hex: l_col.clone(), grad_end_hex: l_grad.clone(), grad_angle: layer.grad_angle,
+                            stroke_hex: l_stroke.clone(), stroke_width: layer.stroke_width,
+                            shadow_hex: l_shadow.clone(), shadow_blur: if !l_shadow.is_empty() { 4 } else { 0 },
+                            shadow_x: 0, shadow_y: 2,
+                        },
+                    )
+                }
+                if !layer.prefix.is_empty() {
+                    append_job(
+                        mut out, cache_dir,
+                        TextJobSpec {
+                            key: "l${i}_cpre", text: layer.prefix.clone(), font: l_font.clone(), weight: wt,
+                            font_style: layer.font_style.clone(), size_px: sz, letter_spacing: 0.4,
+                            line_height: 1.0, max_width: 0, align: "left",
+                            color_hex: l_col.clone(), grad_end_hex: l_grad.clone(), grad_angle: layer.grad_angle,
+                            stroke_hex: "", stroke_width: 0.0, shadow_hex: l_shadow.clone(),
+                            shadow_blur: if !l_shadow.is_empty() { 4 } else { 0 }, shadow_x: 0, shadow_y: 2,
+                        },
+                    )
+                }
+                if !layer.suffix.is_empty() {
+                    append_job(
+                        mut out, cache_dir,
+                        TextJobSpec {
+                            key: "l${i}_csuf", text: layer.suffix.clone(), font: l_font.clone(), weight: wt,
+                            font_style: layer.font_style.clone(), size_px: sz, letter_spacing: 0.4,
+                            line_height: 1.0, max_width: 0, align: "left",
+                            color_hex: l_col.clone(), grad_end_hex: l_grad.clone(), grad_angle: layer.grad_angle,
+                            stroke_hex: "", stroke_width: 0.0, shadow_hex: l_shadow.clone(),
+                            shadow_blur: if !l_shadow.is_empty() { 4 } else { 0 }, shadow_x: 0, shadow_y: 2,
+                        },
+                    )
+                }
+            }
             "bar_chart" | "line_chart" => {
                 let lbl_sz: u64 = if layer.size > 8 { layer.size } else { 18 }
                 for b in 0..layer.bars.len() {
@@ -293,6 +338,7 @@ pub fn build_text_manifest(
         let cap_font = if !cs.font.is_empty() { cs.font.clone() } else { body_font.clone() }
         let cap_size = if cs.size > 0 { cs.size } else { 22 }
         let cap_color = resolve_hex(cs.color_hex, Rgb { r: 248, g: 250, b: 252 })
+        let act_color = resolve_hex(cs.active_color_hex, accent)
         for c in 0..caps.len() {
             append_job(
                 mut out, cache_dir,
@@ -304,6 +350,32 @@ pub fn build_text_manifest(
                     stroke_hex: "", stroke_width: 0.0, shadow_hex: "#00000088", shadow_blur: 4, shadow_x: 0, shadow_y: 2,
                 },
             )
+            if cs.word_highlight {
+                let words = caps[c].text.trim().split(" ")
+                for w in 0..words.len() {
+                    if words[w].trim().is_empty() { continue }
+                    append_job(
+                        mut out, cache_dir,
+                        TextJobSpec {
+                            key: "cap_${c}_w${w}", text: words[w].clone(), font: cap_font.clone(), weight: 600,
+                            font_style: "normal", size_px: cap_size, letter_spacing: 0.2,
+                            line_height: 1.0, max_width: 0, align: "left",
+                            color_hex: cap_color.clone(), grad_end_hex: "", grad_angle: 0.0,
+                            stroke_hex: "", stroke_width: 0.0, shadow_hex: "", shadow_blur: 0, shadow_x: 0, shadow_y: 0,
+                        },
+                    )
+                    append_job(
+                        mut out, cache_dir,
+                        TextJobSpec {
+                            key: "cap_${c}_wa${w}", text: words[w].clone(), font: cap_font.clone(), weight: 800,
+                            font_style: "normal", size_px: cap_size, letter_spacing: 0.2,
+                            line_height: 1.0, max_width: 0, align: "left",
+                            color_hex: act_color.clone(), grad_end_hex: "", grad_angle: 0.0,
+                            stroke_hex: "", stroke_width: 0.0, shadow_hex: "", shadow_blur: 0, shadow_x: 0, shadow_y: 0,
+                        },
+                    )
+                }
+            }
         }
     }
     out

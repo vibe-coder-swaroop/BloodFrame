@@ -1,8 +1,11 @@
-# `blood-video-engine` — Project Context (`v0.7.0`)
+# `blood-video-engine` — Project Context (`v0.8.0`)
 
 Pure-Blood (`v0.0.25`) deterministic programmatic video engine with zero C FFI inside the Blood package.
 
 ## Modules
+- `tracks.blood`: `PropertyTrack`, `ColorTrack`, `LayerTrackState`, `eval_layer_tracks`, `resolve_anchor_xy`, `format_counter_value`.
+- `layer_fx.blood`: `random_seeded`, `noise_2d`, `apply_box_blur`, `apply_layer_filters`, `composite_offscreen` (blend modes/clip/mask), `build_shape_svg`, `draw_noise_bg`, `draw_gradient_rect`.
+- `remotion_sdk.blood`: `CodeComposition`, `CompositionRegistry`, `sdk_sequence`, `sdk_series`, `sdk_loop`, `sdk_freeze`, `sdk_shape`, `sdk_counter`, `sdk_gradient_rect`, `sdk_prop_track`, `sdk_color_track`, `engine_schema_json`.
 - `interpolation.blood`: `interpolate_range`, `interp`, `interpolate_colors`, `lerp_rgb_linear`, `spring_custom`, `monotone_sample`, `beat_to_s`, `bar_beat_to_ns`, `nearest_beat_error_ms`, `check_cue_sync`.
 - `post_fx.blood`: `apply_color_grade`, `apply_duotone`, `apply_chromatic_aberration`, `apply_halftone`, `apply_scanlines`, `apply_grid_overlay`, `apply_letterbox`.
 - `props.blood`: `PropEntry`, `parse_props_json` (flat JSON object or `PropEntry[]`), `apply_template`, `merge_props`, `apply_props_to_config`.

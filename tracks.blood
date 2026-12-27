@@ -1,0 +1,182 @@
+namespace engine
+
+// Universal per-property keyframe tracks matching Remotion's inline `interpolate()` and
+// `interpolateColors()` on ANY numeric or color field of ANY layer directly in JSON.
+
+/// Animates a single numeric property across frame-number breakpoints.
+@derive(std.Json)
+pub struct PropertyTrack {
+    pub prop: str
+    pub input: Vec<f64> = []
+    pub output: Vec<f64> = []
+    pub ease: str = "linear"
+    pub extrap_left: str = "clamp"
+    pub extrap_right: str = "clamp"
+    pub posterize: f64 = 0.0
+}
+
+/// Animates a color property (`"color" | "bg" | "border" | "stroke" | "accent"`) across frames.
+@derive(std.Json)
+pub struct ColorTrack {
+    pub prop: str = "color"
+    pub input: Vec<f64> = []
+    pub colors: Vec<str> = []
+    pub ease: str = "linear"
+    pub posterize: f64 = 0.0
+}
+
+/// Resolved per-frame overrides computed from a layer's `tracks` and `color_tracks`.
+@derive(Copy)
+pub struct LayerTrackState {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub scale_x: f64
+    pub scale_y: f64
+    pub angle_deg: f64
+    pub opacity: f64
+    pub radius: f64
+    pub value: f64
+    pub thickness: f64
+    pub stroke_width: f64
+    pub reveal: f64
+    pub zoom: f64
+    pub blur: f64
+    pub brightness: f64
+    pub contrast: f64
+    pub saturate: f64
+    pub hue_deg: f64
+    pub has_color: bool
+    pub color: Rgb
+    pub has_bg: bool
+    pub bg: Rgb
+    pub has_border: bool
+    pub border: Rgb
+}
+
+/// Evaluates all `tracks` and `color_tracks` on `layer` at `local_frame`.
+pub fn eval_layer_tracks(layer: Layer, local_frame: f64) -> LayerTrackState {
+    let base_sx = if layer.scale_x > 0.0 { layer.scale_x } else { 1.0 }
+    let base_sy = if layer.scale_y > 0.0 { layer.scale_y } else { 1.0 }
+    let st = LayerTrackState {
+        x: layer.x.to_f64(),
+        y: layer.y.to_f64(),
+        w: layer.w.to_f64(),
+        h: layer.h.to_f64(),
+        scale_x: base_sx,
+        scale_y: base_sy,
+        angle_deg: layer.angle_deg,
+        opacity: std.f64.clamp(layer.opacity, 0.0, 1.0),
+        radius: layer.radius.to_f64(),
+        value: layer.value,
+        thickness: layer.thickness,
+        stroke_width: layer.stroke_width,
+        reveal: 1.0,
+        zoom: layer.zoom,
+        blur: layer.filter_blur,
+        brightness: layer.filter_brightness,
+        contrast: layer.filter_contrast,
+        saturate: layer.filter_saturate,
+        hue_deg: layer.filter_hue_deg,
+        has_color: false,
+        color: Rgb { r: 255, g: 255, b: 255 },
+        has_bg: false,
+        bg: Rgb { r: 0, g: 0, b: 0 },
+        has_border: false,
+        border: Rgb { r: 255, g: 255, b: 255 },
+    }
+    for i in 0..layer.tracks.len() {
+        let tr = layer.tracks[i]
+        if tr.input.len() == 0 || tr.output.len() == 0 {
+            continue
+        }
+        let v = interpolate_range(
+            local_frame,
+            tr.input.view_of(),
+            tr.output.view_of(),
+            tr.extrap_left,
+            tr.extrap_right,
+            tr.ease,
+            tr.posterize,
+        )
+        match tr.prop {
+            "x" => st.x = v
+            "y" => st.y = v
+            "w" => st.w = v
+            "h" => st.h = v
+            "scale" => { st.scale_x = v; st.scale_y = v }
+            "scale_x" => st.scale_x = v
+            "scale_y" => st.scale_y = v
+            "angle_deg" | "rotate" | "rotation" => st.angle_deg = v
+            "opacity" => st.opacity = std.f64.clamp(v, 0.0, 1.0)
+            "radius" => st.radius = std.f64.max(0.0, v)
+            "value" => st.value = v
+            "thickness" => st.thickness = std.f64.max(0.0, v)
+            "stroke_width" => st.stroke_width = std.f64.max(0.0, v)
+            "reveal" => st.reveal = std.f64.clamp(v, 0.0, 1.0)
+            "zoom" => st.zoom = std.f64.max(0.05, v)
+            "blur" | "filter_blur" => st.blur = std.f64.max(0.0, v)
+            "brightness" | "filter_brightness" => st.brightness = std.f64.max(0.0, v)
+            "contrast" | "filter_contrast" => st.contrast = std.f64.max(0.0, v)
+            "saturate" | "filter_saturate" => st.saturate = std.f64.max(0.0, v)
+            "hue_deg" | "filter_hue_deg" => st.hue_deg = v
+            _ => {}
+        }
+    }
+    for j in 0..layer.color_tracks.len() {
+        let ct = layer.color_tracks[j]
+        if ct.input.len() == 0 || ct.colors.len() == 0 {
+            continue
+        }
+        let parsed: Vec<Rgb> = []
+        for k in 0..ct.colors.len() {
+            parsed.push(pick_css_color(ct.colors[k], Rgb { r: 255, g: 255, b: 255 }))
+        }
+        let col = interpolate_colors(local_frame, ct.input.view_of(), parsed.view_of(), ct.ease, ct.posterize)
+        match ct.prop {
+            "bg" => { st.has_bg = true; st.bg = col }
+            "border" | "stroke" => { st.has_border = true; st.border = col }
+            _ => { st.has_color = true; st.color = col }
+        }
+    }
+    st
+}
+
+/// Computes top-left pixel coordinates from `(anchor_x, anchor_y)`, box size `(w, h)`, and `anchor`.
+pub fn resolve_anchor_xy(ax: f64, ay: f64, w: f64, h: f64, anchor: str) -> (i64, i64) {
+    let ox = match anchor {
+        "center" | "top" | "bottom" => ax - w * 0.5
+        "top_right" | "right" | "bottom_right" => ax - w
+        _ => ax
+    }
+    let oy = match anchor {
+        "center" | "left" | "right" => ay - h * 0.5
+        "bottom_left" | "bottom" | "bottom_right" => ay - h
+        _ => ay
+    }
+    (std.f64.round(ox).to_i64(), std.f64.round(oy).to_i64())
+}
+
+/// Formats a numeric value with optional `prefix`, `suffix`, and `decimals` for `counter` layers.
+pub fn format_counter_value(val: f64, prefix: str, suffix: str, decimals: u64) -> str {
+    let num_str = if decimals == 0 {
+        let rounded = std.f64.round(val).to_i64()
+        "${rounded}"
+    } else {
+        let d = std.num.min(decimals, 4)
+        let mul = std.f64.pow(10.0, d.to_f64())
+        let neg = val < 0.0
+        let scaled = std.f64.round(std.f64.abs(val) * mul).to_u64()
+        let mul_u = std.f64.round(mul).to_u64()
+        let whole = scaled / mul_u
+        let frac = scaled % mul_u
+        let frac_s = "${frac}"
+        while frac_s.len() < d {
+            frac_s = "0${frac_s}"
+        }
+        let sign = if neg { "-" } else { "" }
+        "${sign}${whole}.${frac_s}"
+    }
+    "${prefix}${num_str}${suffix}"
+}

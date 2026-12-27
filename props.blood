@@ -134,6 +134,35 @@ pub fn merge_props(base: [PropEntry], overrides: [PropEntry]) -> Vec<PropEntry> 
     merged
 }
 
+/// Parses a `.env` file (`KEY=VALUE` lines, ignoring comments) into `Vec<PropEntry>`.
+pub fn parse_env_file(raw: str) -> Vec<PropEntry> {
+    let out: Vec<PropEntry> = []
+    let lines = raw.replace("\r\n", "\n").replace("\r", "\n").lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split("=")
+        if parts.len() < 2 {
+            continue
+        }
+        let key = parts[0].trim().clone()
+        let val_parts: Vec<str> = []
+        for k in 1..parts.len() {
+            val_parts.push(parts[k].clone())
+        }
+        let val = std.text.join(val_parts, "=").trim().clone()
+        if val.len() >= 2 && val.starts_with("\"") && val.ends_with("\"") {
+            val = val[1..val.len() - 1].clone()
+        }
+        if !key.is_empty() {
+            out.push(PropEntry { key, value: val })
+        }
+    }
+    out
+}
+
 /// Substitutes `{{key}}` template tokens across a `Config`'s text, paths, styles, bars, and captions.
 pub fn apply_props_to_config(mut cfg: Config, props: [PropEntry]) {
     if props.len() == 0 {

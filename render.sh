@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Renders a JSON video config (default: video.json) to MP4/HEVC/VP9/ProRes/GIF/PNG/sheet.
-# Usage (backwards-compatible):
+# Renders a JSON config or code-level composition to video/audio/stills/sheets.
+# Usage:
 #   bash render.sh [OUT] [CONFIG] [options...]
 # Options:
+#   --code-comp ID       Render a Blood code-level composition registered in custom_defs.blood
 #   --style SLUG         Override style preset or styles/<slug>/style.json pack
-#   --composition ID     Select a named composition preset inside CONFIG
+#   --composition ID     Select a named JSON composition preset inside CONFIG
 #   --props FILE         Flat JSON or PropEntry[] file for {{key}} template substitution
-#   --codec NAME         h264 | hevc | vp9 | prores | gif | png_seq
+#   --env-file FILE      KEY=VALUE .env file merged into {{key}} template props
+#   --codec NAME         h264 | hevc | vp9 | prores | gif | png_seq | wav | mp3 | aac
 #   --crf N              Encoder quality factor (lower = higher quality, default 19)
 #   --scale F            Output scale multiplier (0.5 draft, 1.0 default, 2.0 HiDPI)
+#   --frames SPEC        Frame range (e.g. 30-90) or comma list (e.g. 0,30,60 -> PNGs)
+#   --every-nth N        Render every Nth frame
+#   --no-overwrite       Fail if OUT already exists
 #   --muted              Omit audio track
 #   --grain N            Encode-time ffmpeg film grain strength (0..20)
 #   --bt709              Tag BT.709 color range/matrix/primaries
@@ -28,17 +33,21 @@ GRAIN_OVR=""
 BT709_OVR=""
 MUTED_OVR=""
 STILL_FRAME=""
+FRAMES_SPEC=""
+NO_OVERWRITE=0
 WANT_POSTER=0
 SHEET_COLS=""
 STRIP_SPEC=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --style|--composition|--props|--content|--scale|--every-nth)
+        --code-comp|--style|--composition|--props|--content|--env-file|--scale|--every-nth)
             CLI_FLAGS+=("$1" "$2"); shift 2 ;;
         --codec) CODEC_OVR="$2"; shift 2 ;;
         --crf) CRF_OVR="$2"; shift 2 ;;
         --grain) GRAIN_OVR="$2"; shift 2 ;;
+        --frames) FRAMES_SPEC="$2"; shift 2 ;;
+        --no-overwrite) NO_OVERWRITE=1; shift ;;
         --bt709) BT709_OVR=1; shift ;;
         --muted) MUTED_OVR=1; CLI_FLAGS+=("--muted"); shift ;;
         --still) STILL_FRAME="$2"; shift 2 ;;
@@ -51,7 +60,7 @@ while [[ $# -gt 0 ]]; do
             fi ;;
         --strip) STRIP_SPEC="$2"; shift 2 ;;
         --help|-h)
-            sed -n '2,20p' "$0"; exit 0 ;;
+            sed -n '2,24p' "$0"; exit 0 ;;
         *)
             if [[ $POS_IDX -eq 0 ]]; then OUT="$1"; POS_IDX=1
             elif [[ $POS_IDX -eq 1 ]]; then CFG="$1"; POS_IDX=2
@@ -61,8 +70,12 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ "$NO_OVERWRITE" == "1" && -e "$OUT" ]]; then
+    echo "error: '$OUT' already exists (--no-overwrite set)" >&2
+    exit 1
+fi
 if ! command -v blood >/dev/null 2>&1; then
-    echo "error: 'blood' compiler not found on PATH (see https://github.com/anomalyco/blood)" >&2
+    echo "error: 'blood' compiler not found on PATH" >&2
     exit 1
 fi
 if ! command -v ffmpeg >/dev/null 2>&1; then
@@ -91,6 +104,23 @@ GRAIN="${GRAIN_OVR:-$CFG_GRAIN}"
 BT709="${BT709_OVR:-$CFG_BT709}"
 [[ "$MUTED_OVR" == "1" ]] && AUDIO_ENABLED=0
 
+# Audio-only exports (wav / mp3 / aac)
+if [[ "$CODEC" == "wav" || "$CODEC" == "mp3" || "$CODEC" == "aac" ]]; then
+    if [[ "$CODEC" == "wav" ]]; then
+        ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" --audio "$OUT" >&2
+    else
+        TMP_WAV="$(mktemp "${OUT_DIR}/.mix.XXXXXX.wav")"
+        ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" --audio "$TMP_WAV" >&2
+        if [[ "$CODEC" == "mp3" ]]; then
+            ffmpeg -y -loglevel error -i "$TMP_WAV" -c:a libmp3lame -q:a 2 "$OUT"
+        else
+            ffmpeg -y -loglevel error -i "$TMP_WAV" -c:a aac -b:a 192k "$OUT"
+        fi
+    fi
+    echo "wrote audio $OUT (codec=${CODEC})"
+    exit 0
+fi
+
 TEXT_ARGS=()
 if [[ -f tools/text_bridge.c ]] && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists pangocairo fontconfig; then
     if [[ ! -x tools/text_bridge || tools/text_bridge.c -nt tools/text_bridge ]]; then
@@ -115,7 +145,29 @@ if [[ -n "$STILL_FRAME" ]]; then
     exit 0
 fi
 
-# Action strip mode (horizontal montage across START:END:STEP)
+# Remotion-style --frames=0,30,60 (discrete stills) or --frames=30-90 (sub-range video)
+if [[ -n "$FRAMES_SPEC" ]]; then
+    if [[ "$FRAMES_SPEC" == *","* ]]; then
+        mkdir -p "$OUT"
+        IFS=, read -ra F_LIST <<< "$FRAMES_SPEC"
+        for f in "${F_LIST[@]}"; do
+            PAD="$(printf "%05d" "$f")"
+            ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${TEXT_ARGS[@]}" --frame "$f" | ffmpeg -y -loglevel error \
+                -f rawvideo -pix_fmt rgb24 -s "${WIDTH}x${HEIGHT}" -i - -frames:v 1 "${OUT}/frame_${PAD}.png"
+        done
+        echo "wrote ${#F_LIST[@]} frame still(s) into $OUT"
+        exit 0
+    elif [[ "$FRAMES_SPEC" == *"-"* ]]; then
+        IFS=- read -r R_START R_END <<< "$FRAMES_SPEC"
+        ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${TEXT_ARGS[@]}" --range "${R_START}:$((R_END + 1)):1" | ffmpeg -y -loglevel error \
+            -f rawvideo -pix_fmt rgb24 -s "${WIDTH}x${HEIGHT}" -r "${FPS_NUM}/${FPS_DEN}" -i - \
+            -c:v libx264 -crf "$CRF" -pix_fmt "$CFG_PIXFMT" -movflags +faststart "$OUT"
+        echo "wrote frame range $OUT (${R_START}..${R_END})"
+        exit 0
+    fi
+fi
+
+# Action strip mode
 if [[ -n "$STRIP_SPEC" ]]; then
     IFS=: read -r S_START S_END S_STEP <<< "$STRIP_SPEC"
     S_STEP="${S_STEP:-1}"
@@ -155,7 +207,6 @@ else
     CARGS=()
 fi
 
-# Image sequence output
 if [[ "$CODEC" == "png_seq" ]]; then
     mkdir -p "$OUT"
     ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${TEXT_ARGS[@]}" | ffmpeg -y -loglevel error \
@@ -165,7 +216,6 @@ if [[ "$CODEC" == "png_seq" ]]; then
     exit 0
 fi
 
-# GIF output
 if [[ "$CODEC" == "gif" ]]; then
     ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${TEXT_ARGS[@]}" | ffmpeg -y -loglevel error \
         -f rawvideo -pix_fmt rgb24 -s "${WIDTH}x${HEIGHT}" -r "${FPS_NUM}/${FPS_DEN}" -i - \
@@ -174,7 +224,6 @@ if [[ "$CODEC" == "gif" ]]; then
     exit 0
 fi
 
-# Codec selection
 V_ARGS=(-c:v libx264 -crf "$CRF" -movflags +faststart)
 A_ARGS=(-c:a aac -b:a 192k)
 case "$CODEC" in

@@ -166,7 +166,7 @@ priv fn hash_unit(seed: u64) -> f64 {
 
 /// Pure layer renderer supporting custom styles, custom vector fonts, custom animations,
 /// parallax depth, custom spring physics, color ramps, flip controls, and transitions.
-pub fn draw_layer(
+priv fn draw_layer_inner(
     cfg: Config,
     styles: StyleRegistry,
     anims: AnimRegistry,
@@ -179,6 +179,7 @@ pub fn draw_layer(
     env_level: f64,
     local_ns: u64,
     dur_ns: u64,
+    tr: LayerTrackState,
     mut c: Canvas,
 ) {
     let local_s = ns_to_s(local_ns)
@@ -188,7 +189,7 @@ pub fn draw_layer(
     let accent = cfg_accent(cfg, styles)
     let secondary = cfg_secondary(cfg, styles)
     let text_col = cfg_text_color(cfg, styles)
-    let primary = layer_color_at(layer, accent, u)
+    let primary = if tr.has_color { tr.color } else { layer_color_at(layer, accent, u) }
     let cw = c.width
     let ch = c.height
     let ss = layer.screen_space
@@ -695,13 +696,189 @@ pub fn draw_layer(
             }
         }
         "rect" => {
-            let rx = std.f64.round(proj_x(cam, ss, cw, layer.x.to_f64(), depth)).to_i64()
-            let ry = std.f64.round(proj_y(cam, ss, ch, layer.y.to_f64(), depth)).to_i64()
-            let rw = std.num.max(1, std.f64.round(proj_len(cam, ss, layer.w.to_f64(), depth)).to_i64())
-            let rh = std.num.max(1, std.f64.round(proj_len(cam, ss, layer.h.to_f64(), depth)).to_i64())
-            fill_rounded_rect(mut c, rx, ry, rw, rh, proj_len(cam, ss, layer.radius.to_f64(), depth), rgba(primary, layer.alpha))
+            let rw_f = std.f64.max(1.0, proj_len(cam, ss, tr.w * tr.scale_x, depth))
+            let rh_f = std.f64.max(1.0, proj_len(cam, ss, tr.h * tr.scale_y, depth))
+            let ax = proj_x(cam, ss, cw, tr.x, depth)
+            let ay = proj_y(cam, ss, ch, tr.y, depth)
+            let (rx, ry) = resolve_anchor_xy(ax, ay, rw_f, rh_f, layer.anchor)
+            let rw = std.num.max(1, std.f64.round(rw_f).to_i64())
+            let rh = std.num.max(1, std.f64.round(rh_f).to_i64())
+            let eff_a = std.f64.round(tr.opacity * layer.alpha.to_f64()).to_u8()
+            let fill_c = if tr.has_bg { tr.bg } else if !layer.bg_hex.is_empty() { pick_css_color(layer.bg_hex, primary) } else { primary }
+            let rad = proj_len(cam, ss, tr.radius, depth)
+            if std.f64.abs(tr.angle_deg) > 0.05 {
+                fill_rotated_rect(mut c, rx.to_f64() + rw_f * 0.5, ry.to_f64() + rh_f * 0.5, rw_f, rh_f, rad, tr.angle_deg, rgba(fill_c, eff_a))
+            } else {
+                fill_rounded_rect(mut c, rx, ry, rw, rh, rad, rgba(fill_c, eff_a))
+                if tr.has_border || (!layer.border_hex.is_empty() && layer.border_width > 0.0) {
+                    let bc = if tr.has_border { tr.border } else { pick_css_color(layer.border_hex, text_col) }
+                    let bw = if layer.border_width > 0.0 { layer.border_width } else { 2.0 }
+                    stroke_rounded_rect(mut c, rx, ry, rw, rh, rad, bw, rgba(bc, eff_a))
+                }
+            }
+        }
+        "gradient_rect" => {
+            let rw_f = std.f64.max(1.0, proj_len(cam, ss, tr.w * tr.scale_x, depth))
+            let rh_f = std.f64.max(1.0, proj_len(cam, ss, tr.h * tr.scale_y, depth))
+            let ax = proj_x(cam, ss, cw, tr.x, depth)
+            let ay = proj_y(cam, ss, ch, tr.y, depth)
+            let (rx, ry) = resolve_anchor_xy(ax, ay, rw_f, rh_f, layer.anchor)
+            let rw = std.num.max(1, std.f64.round(rw_f).to_i64())
+            let rh = std.num.max(1, std.f64.round(rh_f).to_i64())
+            let eff_a = std.f64.round(tr.opacity * layer.alpha.to_f64()).to_u8()
+            let col_b = if !layer.color_to_hex.is_empty() { pick_css_color(layer.color_to_hex, secondary) } else { secondary }
+            let rad = proj_len(cam, ss, tr.radius, depth)
+            draw_gradient_rect(mut c, rx, ry, rw, rh, rad, primary, col_b, eff_a)
+            if tr.has_border || (!layer.border_hex.is_empty() && layer.border_width > 0.0) {
+                let bc = if tr.has_border { tr.border } else { pick_css_color(layer.border_hex, primary) }
+                let bw = if layer.border_width > 0.0 { layer.border_width } else { 2.0 }
+                stroke_rounded_rect(mut c, rx, ry, rw, rh, rad, bw, rgba(bc, eff_a))
+            }
+        }
+        "noise_bg" => {
+            let col_a = layer_color(layer, cfg_bg_top(cfg, styles))
+            let col_b = if !layer.color_to_hex.is_empty() { pick_css_color(layer.color_to_hex, cfg_bg_bottom(cfg, styles)) } else { cfg_bg_bottom(cfg, styles) }
+            let sc = if layer.w > 0 { layer.w.to_f64() } else { 150.0 }
+            let eff_a = std.f64.round(tr.opacity * layer.alpha.to_f64()).to_u8()
+            draw_noise_bg(mut c, col_a, col_b, local_s, eff_a, sc)
+        }
+        "shape" => {
+            let key = "shape_${layer_ix}"
+            let idx = match find_asset(assets, key) {
+                .Some(i) => i
+                .None => return
+            }
+            let asset = assets.items[idx]
+            let pose = eval_animation(anims, layer.anim, local_s, dur_s)
+            let dw = std.f64.max(1.0, proj_len(cam, ss, asset.width.to_f64() * tr.scale_x * pose.scale, depth))
+            let dh = std.f64.max(1.0, proj_len(cam, ss, asset.height.to_f64() * tr.scale_y * pose.scale, depth))
+            let ax = proj_x(cam, ss, cw, tr.x, depth) + pose.dx
+            let ay = proj_y(cam, ss, ch, tr.y, depth) + pose.dy
+            let (ox, oy) = resolve_anchor_xy(ax, ay, dw, dh, layer.anchor)
+            let eff_a = std.f64.round(std.f64.clamp(tr.opacity * pose.opacity, 0.0, 1.0) * layer.alpha.to_f64()).to_u8()
+            blit_rgba_transform(
+                mut c, asset.width, asset.height, asset.pixels.view_of(),
+                ox.to_f64() + dw * 0.5, oy.to_f64() + dh * 0.5, dw, dh,
+                tr.angle_deg + pose.angle_deg, layer.flip_x, layer.flip_y, eff_a, cfg.linear_blend,
+            )
+        }
+        "counter" => {
+            let p = ease_progress(std.f64.clamp(local_s / std.f64.min(dur_s * 0.65, 1.8), 0.0, 1.0), "glide")
+            let val = std.f64.lerp(layer.from_val, layer.to_val, p)
+            let num_txt = format_counter_value(val, "", "", layer.decimals)
+            let eff_a = std.f64.round(tr.opacity * layer.alpha.to_f64()).to_u8()
+            let keys: Vec<str> = []
+            let widths: Vec<i64> = []
+            let total_w: i64 = 0
+            if !layer.prefix.is_empty() {
+                match find_sprite(sprites, "l${layer_ix}_cpre") {
+                    .Some(si) => {
+                        let sp = sprites.items[si]
+                        let vw = (if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }).to_i64()
+                        keys.push("l${layer_ix}_cpre")
+                        widths.push(vw)
+                        total_w = total_w + vw + 4
+                    }
+                    .None => {}
+                }
+            }
+            for k in 0..num_txt.len() {
+                let ch_s = num_txt[k..k + 1].clone()
+                let gk = "l${layer_ix}_cg_${ch_s}"
+                match find_sprite(sprites, gk) {
+                    .Some(si) => {
+                        let sp = sprites.items[si]
+                        let vw = (if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }).to_i64()
+                        keys.push(gk)
+                        widths.push(vw)
+                        total_w = total_w + vw + 2
+                    }
+                    .None => {}
+                }
+            }
+            if !layer.suffix.is_empty() {
+                match find_sprite(sprites, "l${layer_ix}_csuf") {
+                    .Some(si) => {
+                        let sp = sprites.items[si]
+                        let vw = (if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }).to_i64()
+                        keys.push("l${layer_ix}_csuf")
+                        widths.push(vw)
+                        total_w = total_w + vw
+                    }
+                    .None => {}
+                }
+            }
+            let base_x = proj_x(cam, ss, cw, tr.x, depth).to_i64()
+            let cur_x = if layer.align == "center" {
+                base_x - total_w / 2
+            } else if layer.align == "right" {
+                base_x - total_w
+            } else {
+                base_x
+            }
+            let cy_pos = proj_y(cam, ss, ch, tr.y, depth).to_i64()
+            if keys.len() == 0 {
+                let fb = format_counter_value(val, layer.prefix, layer.suffix, layer.decimals)
+                draw_text(mut c, fb, cur_x, cy_pos, 4, rgba(primary, eff_a))
+            } else {
+                for j in 0..keys.len() {
+                    let _ok = draw_text_sprite(
+                        mut c, sprites, anims, keys[j], cur_x, cy_pos, "left", "none",
+                        local_s, dur_s, eff_a, cfg.linear_blend,
+                    )
+                    let gap: i64 = if j == 0 && !layer.prefix.is_empty() { 4 } else { 2 }
+                    cur_x = cur_x + widths[j] + gap
+                }
+            }
+        }
+        "sequence" | "group" | "series" => {
+            for ci in 0..layer.children.len() {
+                let child = layer.children[ci]
+                if child.hidden {
+                    continue
+                }
+                let cs_ns = tb.frame_to_ns(child.from)
+                let ce_ns = tb.frame_to_ns(child.from + child.duration)
+                if local_ns >= cs_ns && local_ns < ce_ns {
+                    let c_dur = ce_ns - cs_ns
+                    let c_local = remap_layer_time_ns(cfg, styles, child, tb, local_ns - cs_ns, c_dur)
+                    draw_layer(cfg, styles, anims, tb, child, layer_ix * 100 + ci + 1, cam, assets, sprites, env_level, c_local, c_dur, mut c)
+                }
+            }
         }
         _ => {}
+    }
+}
+
+/// Public layer entry point evaluating per-property `tracks`/`color_tracks`, CSS-style
+/// offscreen filters, blend modes, clip rectangles, and rounded/circle masks.
+pub fn draw_layer(
+    cfg: Config,
+    styles: StyleRegistry,
+    anims: AnimRegistry,
+    tb: timeline.Timebase,
+    layer: Layer,
+    layer_ix: u64,
+    cam: Camera,
+    assets: AssetStore,
+    sprites: TextSprites,
+    env_level: f64,
+    local_ns: u64,
+    dur_ns: u64,
+    mut c: Canvas,
+) {
+    let local_frame = local_ns.to_f64() / std.f64.max(tb.frame_step_ns().to_f64(), 1.0)
+    let tr = eval_layer_tracks(layer, local_frame)
+    if tr.opacity <= 0.001 {
+        return
+    }
+    if layer_needs_offscreen(layer, tr) {
+        let scratch = canvas_new(c.width, c.height)
+        draw_layer_inner(cfg, styles, anims, tb, layer, layer_ix, cam, assets, sprites, env_level, local_ns, dur_ns, tr, mut scratch)
+        apply_layer_filters(mut scratch, layer, tr)
+        composite_offscreen(mut c, scratch, layer, tr)
+    } else {
+        draw_layer_inner(cfg, styles, anims, tb, layer, layer_ix, cam, assets, sprites, env_level, local_ns, dur_ns, tr, mut c)
     }
 }
 
@@ -747,7 +924,23 @@ pub fn render_scene_at_ns(
     let cam = sample_camera(cfg, tb, t_ns)
     let frame_ix = tb.ns_to_frame(t_ns)
     let env_level = envelope_at(env, frame_ix)
-    for i in 0..cfg.layers.len() {
+    let order: Vec<u64> = []
+    for k in 0..cfg.layers.len() { order.push(k) }
+    // Stable insertion sort by z_index so equal z_index keeps JSON layer order.
+    let oi: u64 = 1
+    while oi < order.len() {
+        let cur = order[oi]
+        let cur_z = cfg.layers[cur].z_index
+        let j = oi
+        while j > 0 && cfg.layers[order[j - 1]].z_index > cur_z {
+            order[j] = order[j - 1]
+            j = j - 1
+        }
+        order[j] = cur
+        oi = oi + 1
+    }
+    for oi2 in 0..order.len() {
+        let i = order[oi2]
         let layer = cfg.layers[i]
         if layer.hidden {
             continue

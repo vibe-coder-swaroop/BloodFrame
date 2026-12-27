@@ -51,6 +51,8 @@ pub struct CaptionStyle {
     pub position: str = "bottom"
     pub radius: f64 = -1.0
     pub show_progress: bool = true
+    pub word_highlight: bool = false
+    pub active_color_hex: str = ""
     pub lang: str = ""
 }
 
@@ -161,6 +163,41 @@ pub struct Layer {
     pub direction: str = "right"
     pub flip_x: bool = false
     pub flip_y: bool = false
+    pub z_index: i64 = 0
+    pub anchor: str = "top_left"
+    pub scale_x: f64 = 1.0
+    pub scale_y: f64 = 1.0
+    pub opacity: f64 = 1.0
+    pub bg_hex: str = ""
+    pub bg_alpha: u8 = 255
+    pub border_hex: str = ""
+    pub border_width: f64 = 0.0
+    pub clip_x: i64 = 0
+    pub clip_y: i64 = 0
+    pub clip_w: i64 = 0
+    pub clip_h: i64 = 0
+    pub mask_shape: str = ""
+    pub blend_mode: str = "normal"
+    pub filter_blur: f64 = 0.0
+    pub filter_brightness: f64 = 1.0
+    pub filter_contrast: f64 = 1.0
+    pub filter_saturate: f64 = 1.0
+    pub filter_grayscale: f64 = 0.0
+    pub filter_sepia: f64 = 0.0
+    pub filter_invert: f64 = 0.0
+    pub filter_hue_deg: f64 = 0.0
+    pub shape: str = "circle"
+    pub points: u64 = 5
+    pub inner_ratio: f64 = 0.46
+    pub svg_path: str = ""
+    pub from_val: f64 = 0.0
+    pub to_val: f64 = 100.0
+    pub prefix: str = ""
+    pub suffix: str = ""
+    pub decimals: u64 = 0
+    pub tracks: Vec<PropertyTrack> = []
+    pub color_tracks: Vec<ColorTrack> = []
+    pub children: Vec<Layer> = []
     pub screen_space: bool = false
     pub invert: bool = false
     pub reactive: bool = false
@@ -233,7 +270,8 @@ pub struct Config {
     pub captions_burn_in: bool = true
     pub caption_style: CaptionStyle = CaptionStyle {
         font: "", size: 22, color_hex: "#f8fafc", accent_hex: "", bg_hex: "#0a0c18",
-        bg_alpha: 205, position: "bottom", radius: -1.0, show_progress: true, lang: "",
+        bg_alpha: 205, position: "bottom", radius: -1.0, show_progress: true,
+        word_highlight: false, active_color_hex: "", lang: "",
     }
     pub bg_top: Option<Rgb> = Option.None
     pub bg_bottom: Option<Rgb> = Option.None
@@ -248,20 +286,27 @@ pub struct Config {
     pub layers: Vec<Layer> = []
 }
 
-/// Resolves sequential `series: true` layers (`series_offset` creates gaps or overlapping
-/// transitions like Remotion `<TransitionSeries>`).
-pub fn resolve_series_layers(mut cfg: Config) {
+priv fn resolve_layer_list_series(mut list: Vec<Layer>) {
     let cursor: i64 = 0
-    for i in 0..cfg.layers.len() {
-        if cfg.layers[i].series {
-            let start = std.num.max(0, cursor + cfg.layers[i].series_offset).to_u64()
-            cfg.layers[i].from = start
+    for i in 0..list.len() {
+        if list[i].series {
+            let start = std.num.max(0, cursor + list[i].series_offset).to_u64()
+            list[i].from = start
         }
-        let end = (cfg.layers[i].from + cfg.layers[i].duration).to_i64()
+        if list[i].children.len() > 0 {
+            resolve_layer_list_series(mut list[i].children)
+        }
+        let end = (list[i].from + list[i].duration).to_i64()
         if end > cursor {
             cursor = end
         }
     }
+}
+
+/// Resolves sequential `series: true` layers (`series_offset` creates gaps or overlapping
+/// transitions like Remotion `<TransitionSeries>`) including nested `<Sequence>` children.
+pub fn resolve_series_layers(mut cfg: Config) {
+    resolve_layer_list_series(mut cfg.layers)
 }
 
 /// Applies a named `CompositionPreset` override onto `cfg`. Returns `true` if found.
