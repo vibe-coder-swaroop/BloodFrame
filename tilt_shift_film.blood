@@ -2,18 +2,36 @@ namespace engine
 
 // Original pure-Blood procedural Tilt-Shift Miniature world renderer ("Harbor Morning").
 // Renders an elevated isometric/top-down coastal harbor town with depth-sorted 3D buildings,
-// cast shadows, glowing twilight windows, animated cars/buses, a 5-car viaduct train,
-// harbor ferries with wakes, park fountain, trees, bokeh streetlamps, and optical DoF blur.
+// rooftop details, sidewalk curbs, double-yellow avenues, diagonal cast shadows, glowing
+// twilight windows, smooth dual-axis traffic (cars, buses, vans), pedestrians, a 5-car
+// commuter viaduct train, harbor ferries with wakes, pier lighthouse, lush park pond,
+// lollipop trees, bokeh streetlamps, and optical half-res Gaussian tilt-shift DoF.
 
 @derive(Copy)
 priv struct MiniCam {
     cx: f64
     cy: f64
-    yaw: f64
-    pitch: f64
+    cos_yaw: f64
+    sin_yaw: f64
+    sin_pitch: f64
+    cos_pitch: f64
     zoom: f64
-    cw: f64
-    ch: f64
+    cx_half: f64
+    cy_half: f64
+}
+
+priv fn make_cam(cx: f64, cy: f64, yaw: f64, pitch: f64, zoom: f64, cw: f64, ch: f64) -> MiniCam {
+    MiniCam {
+        cx,
+        cy,
+        cos_yaw: std.f64.cos(yaw),
+        sin_yaw: std.f64.sin(yaw),
+        sin_pitch: std.f64.sin(pitch),
+        cos_pitch: std.f64.cos(pitch),
+        zoom,
+        cx_half: cw * 0.5,
+        cy_half: ch * 0.52,
+    }
 }
 
 @derive(Copy)
@@ -23,7 +41,6 @@ priv struct Pt2 {
     depth: f64
 }
 
-@derive(Copy)
 priv struct MiniBox {
     wx: f64
     wy: f64
@@ -35,21 +52,17 @@ priv struct MiniBox {
     left: Rgb
     right: Rgb
     is_building: bool
-    has_garden: bool
+    roof_kind: u64
     seed: u64
 }
 
 priv fn mini_proj(cam: MiniCam, wx: f64, wy: f64, wz: f64) -> Pt2 {
     let dx = wx - cam.cx
     let dy = wy - cam.cy
-    let cy = std.f64.cos(cam.yaw)
-    let sy = std.f64.sin(cam.yaw)
-    let rx = dx * cy - dy * sy
-    let ry = dx * sy + dy * cy
-    let p_sin = std.f64.sin(cam.pitch)
-    let p_cos = std.f64.cos(cam.pitch)
-    let sx = rx * cam.zoom + cam.cw * 0.5
-    let screen_y = (ry * p_sin - wz * p_cos) * cam.zoom + cam.ch * 0.52
+    let rx = dx * cam.cos_yaw - dy * cam.sin_yaw
+    let ry = dx * cam.sin_yaw + dy * cam.cos_yaw
+    let sx = rx * cam.zoom + cam.cx_half
+    let screen_y = (ry * cam.sin_pitch - wz * cam.cos_pitch) * cam.zoom + cam.cy_half
     Pt2 { x: sx, y: screen_y, depth: ry + wz * 0.02 }
 }
 
@@ -74,6 +87,21 @@ priv fn mini_mod(a: f64, m: f64) -> f64 {
     a - std.f64.floor(a / m) * m
 }
 
+// Smooth C-infinity monotonic travel distance: v(t) = base_spd * (1 - amp * sin(omega * t + phase)),
+// analytically integrated so vehicles ebb and flow gently with zero teleports or reversals.
+priv fn smooth_travel(t: f64, base_spd: f64, amp: f64, period_s: f64, phase: f64) -> f64 {
+    let omega = 6.283185307179586 / period_s
+    let wave = (amp / omega) * (std.f64.cos(omega * t + phase) - std.f64.cos(phase))
+    base_spd * (t + wave)
+}
+
+priv fn ease_glide(u: f64) -> f64 {
+    let c = std.f64.clamp(u, 0.0, 1.0)
+    let sm = c * c * (3.0 - 2.0 * c)
+    // Blend 72% smoothstep with 28% linear so dissolves stay alive without dead stops.
+    std.f64.lerp(c, sm, 0.72)
+}
+
 priv fn mini_hash(seed: u64, k: u64) -> u64 {
     let x = seed ^ k.wrapping_mul(0x9e3779b97f4a7c15)
     let x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
@@ -87,32 +115,51 @@ priv fn fill_tri_rgb(mut c: Canvas, p0: Pt2, p1: Pt2, p2: Pt2, col: Rgb, alpha: 
     }
     let cw = c.width.to_i64()
     let ch = c.height.to_i64()
-    let min_x = std.num.clamp(std.f64.floor(std.f64.min(p0.x, std.f64.min(p1.x, p2.x))).to_i64(), 0, cw - 1)
-    let max_x = std.num.clamp(std.f64.ceil(std.f64.max(p0.x, std.f64.max(p1.x, p2.x))).to_i64(), 0, cw - 1)
-    let min_y = std.num.clamp(std.f64.floor(std.f64.min(p0.y, std.f64.min(p1.y, p2.y))).to_i64(), 0, ch - 1)
-    let max_y = std.num.clamp(std.f64.ceil(std.f64.max(p0.y, std.f64.max(p1.y, p2.y))).to_i64(), 0, ch - 1)
+    let raw_min_x = std.f64.floor(std.f64.min(p0.x, std.f64.min(p1.x, p2.x))).to_i64()
+    let raw_max_x = std.f64.ceil(std.f64.max(p0.x, std.f64.max(p1.x, p2.x))).to_i64()
+    let raw_min_y = std.f64.floor(std.f64.min(p0.y, std.f64.min(p1.y, p2.y))).to_i64()
+    let raw_max_y = std.f64.ceil(std.f64.max(p0.y, std.f64.max(p1.y, p2.y))).to_i64()
+    if raw_max_x < 0 || raw_min_x >= cw || raw_max_y < 0 || raw_min_y >= ch {
+        return
+    }
+    let min_x = std.num.clamp(raw_min_x, 0, cw - 1)
+    let max_x = std.num.clamp(raw_max_x, 0, cw - 1)
+    let min_y = std.num.clamp(raw_min_y, 0, ch - 1)
+    let max_y = std.num.clamp(raw_max_y, 0, ch - 1)
     let area = (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y)
     if std.f64.abs(area) < 0.05 {
         return
     }
-    let px = c.pixels.slice_mut(0, c.width * c.height * 3)
-    let inv_a = alpha.to_f64() / 255.0
-    let keep = 1.0 - inv_a
-    let rf = col.r.to_f64() * inv_a
-    let gf = col.g.to_f64() * inv_a
-    let bf = col.b.to_f64() * inv_a
-    let cw_u = c.width
     let sign = if area > 0.0 { 1.0 } else { -1.0 }
+    let de0_dx = (p0.y - p1.y) * sign
+    let de0_dy = (p1.x - p0.x) * sign
+    let de1_dx = (p1.y - p2.y) * sign
+    let de1_dy = (p2.x - p1.x) * sign
+    let de2_dx = (p2.y - p0.y) * sign
+    let de2_dy = (p0.x - p2.x) * sign
+
+    let fx0 = min_x.to_f64() + 0.5
+    let fy0 = min_y.to_f64() + 0.5
+    let e0_row = ((p1.x - p0.x) * (fy0 - p0.y) - (p1.y - p0.y) * (fx0 - p0.x)) * sign
+    let e1_row = ((p2.x - p1.x) * (fy0 - p1.y) - (p2.y - p1.y) * (fx0 - p1.x)) * sign
+    let e2_row = ((p0.x - p2.x) * (fy0 - p2.y) - (p0.y - p2.y) * (fx0 - p2.x)) * sign
+
+    let px = c.pixels.slice_mut(0, c.width * c.height * 3)
+    let cw_u = c.width
+    let a_u = alpha.to_u64()
+    let keep_u = 255 - a_u
+    let r_mul = col.r.to_u64() * a_u
+    let g_mul = col.g.to_u64() * a_u
+    let b_mul = col.b.to_u64() * a_u
+
     let y = min_y
     while y <= max_y {
-        let py = y.to_f64() + 0.5
         let row = y.to_u64() * cw_u
+        let e0 = e0_row
+        let e1 = e1_row
+        let e2 = e2_row
         let x = min_x
         while x <= max_x {
-            let fx = x.to_f64() + 0.5
-            let e0 = ((p1.x - p0.x) * (py - p0.y) - (p1.y - p0.y) * (fx - p0.x)) * sign
-            let e1 = ((p2.x - p1.x) * (py - p1.y) - (p2.y - p1.y) * (fx - p1.x)) * sign
-            let e2 = ((p0.x - p2.x) * (py - p2.y) - (p0.y - p2.y) * (fx - p2.x)) * sign
             if e0 >= -0.05 && e1 >= -0.05 && e2 >= -0.05 {
                 let at = (row + x.to_u64()) * 3
                 if alpha == 255 {
@@ -120,19 +167,24 @@ priv fn fill_tri_rgb(mut c: Canvas, p0: Pt2, p1: Pt2, p2: Pt2, col: Rgb, alpha: 
                     px[at + 1] = col.g
                     px[at + 2] = col.b
                 } else {
-                    px[at] = std.f64.round(px[at].to_f64() * keep + rf).to_u8()
-                    px[at + 1] = std.f64.round(px[at + 1].to_f64() * keep + gf).to_u8()
-                    px[at + 2] = std.f64.round(px[at + 2].to_f64() * keep + bf).to_u8()
+                    px[at] = ((px[at].to_u64() * keep_u + r_mul + 127) / 255).to_u8()
+                    px[at + 1] = ((px[at + 1].to_u64() * keep_u + g_mul + 127) / 255).to_u8()
+                    px[at + 2] = ((px[at + 2].to_u64() * keep_u + b_mul + 127) / 255).to_u8()
                 }
             }
+            e0 = e0 + de0_dx
+            e1 = e1 + de1_dx
+            e2 = e2 + de2_dx
             x = x + 1
         }
+        e0_row = e0_row + de0_dy
+        e1_row = e1_row + de1_dy
+        e2_row = e2_row + de2_dy
         y = y + 1
     }
 }
 
-priv fn fill_quad_world(mut c: Canvas, cam: MiniCam, p0: Pt2, p1: Pt2, p2: Pt2, p3: Pt2, col: Rgb, alpha: u8) {
-    let _ = cam
+priv fn fill_quad_world(mut c: Canvas, p0: Pt2, p1: Pt2, p2: Pt2, p3: Pt2, col: Rgb, alpha: u8) {
     fill_tri_rgb(mut c, p0, p1, p2, col, alpha)
     fill_tri_rgb(mut c, p0, p2, p3, col, alpha)
 }
@@ -142,12 +194,7 @@ priv fn fill_ground_rect(mut c: Canvas, cam: MiniCam, x0: f64, y0: f64, x1: f64,
     let p1 = mini_proj(cam, x1, y0, z)
     let p2 = mini_proj(cam, x1, y1, z)
     let p3 = mini_proj(cam, x0, y1, z)
-    fill_quad_world(mut c, cam, p0, p1, p2, p3, col, alpha)
-}
-
-priv fn face_front_facing(p0: Pt2, p1: Pt2, p2: Pt2) -> bool {
-    let cross = (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y)
-    cross > 0.0
+    fill_quad_world(mut c, p0, p1, p2, p3, col, alpha)
 }
 
 priv fn draw_windows_on_face(
@@ -166,24 +213,25 @@ priv fn draw_windows_on_face(
     dark_win: Rgb,
     lit_win: Rgb,
 ) {
+    let win_h = std.f64.max(3.5, (sz - 8.0) / rows.to_f64() * 0.48)
     for r in 0..rows {
-        let z0 = wz_base + (r.to_f64() + 0.25) / rows.to_f64() * (sz - 6.0) + 3.0
-        let z1 = z0 + std.f64.max(3.5, (sz - 6.0) / rows.to_f64() * 0.48)
+        let z0 = wz_base + (r.to_f64() + 0.25) / rows.to_f64() * (sz - 8.0) + 4.0
+        let z1 = z0 + win_h
         for col_i in 0..cols {
-            let t0 = (col_i.to_f64() + 0.20) / cols.to_f64()
-            let t1 = (col_i.to_f64() + 0.72) / cols.to_f64()
+            let t0 = (col_i.to_f64() + 0.18) / cols.to_f64()
+            let t1 = (col_i.to_f64() + 0.74) / cols.to_f64()
             let x0 = std.f64.lerp(ax, bx, t0)
             let y0 = std.f64.lerp(ay, by, t0)
             let x1 = std.f64.lerp(ax, bx, t1)
             let y1 = std.f64.lerp(ay, by, t1)
             let lit_roll = (mini_hash(seed, r * 31 + col_i * 7 + 3) % 100).to_f64() / 100.0
-            let lit_thresh = 0.08 + twilight * 0.36
+            let lit_thresh = 0.08 + twilight * 0.38
             let wcol = if lit_roll < lit_thresh { lit_win } else { dark_win }
             let p0 = mini_proj(cam, x0, y0, z0)
             let p1 = mini_proj(cam, x1, y1, z0)
             let p2 = mini_proj(cam, x1, y1, z1)
             let p3 = mini_proj(cam, x0, y0, z1)
-            fill_quad_world(mut c, cam, p0, p1, p2, p3, wcol, 240)
+            fill_quad_world(mut c, p0, p1, p2, p3, wcol, 240)
         }
     }
 }
@@ -196,12 +244,12 @@ priv fn draw_mini_box(mut c: Canvas, cam: MiniCam, b: MiniBox, twilight: f64, su
     let z0 = b.wz
     let z1 = b.wz + b.sz
 
-    // Cast ground shadow polygon when resting on ground.
+    // Crisp diagonal cast ground shadow when resting on the street plinth.
     if b.wz <= 2.0 && b.sz > 8.0 {
-        let shx = sun_dx * b.sz * 0.48
-        let shy = sun_dy * b.sz * 0.48
-        let sh_col = mini_lerp_rgb(Rgb { r: 16, g: 24, b: 48 }, Rgb { r: 8, g: 10, b: 22 }, twilight)
-        fill_ground_rect(mut c, cam, x0 + shx, y0 + shy, x1 + shx, y1 + shy, 0.2, sh_col, 95)
+        let shx = sun_dx * b.sz * 0.58
+        let shy = sun_dy * b.sz * 0.58
+        let sh_col = mini_lerp_rgb(Rgb { r: 16, g: 26, b: 54 }, Rgb { r: 6, g: 8, b: 22 }, twilight)
+        fill_ground_rect(mut c, cam, x0 + shx, y0 + shy, x1 + shx, y1 + shy, 0.25, sh_col, 88)
     }
 
     let b0 = mini_proj(cam, x0, y0, z0)
@@ -213,137 +261,181 @@ priv fn draw_mini_box(mut c: Canvas, cam: MiniCam, b: MiniBox, twilight: f64, su
     let t2 = mini_proj(cam, x1, y1, z1)
     let t3 = mini_proj(cam, x0, y1, z1)
 
-    let dark_win = mini_lerp_rgb(Rgb { r: 30, g: 46, b: 74 }, Rgb { r: 18, g: 22, b: 42 }, twilight)
+    let dark_win = mini_lerp_rgb(Rgb { r: 30, g: 48, b: 78 }, Rgb { r: 16, g: 20, b: 40 }, twilight)
     let lit_win = Rgb { r: 255, g: 214, b: 122 }
 
-    // Draw whichever of the 4 vertical faces face the camera (winding check in screen space).
     let f_south = mini_proj(cam, b.wx, y1, z0).depth
     let f_north = mini_proj(cam, b.wx, y0, z0).depth
     let f_east = mini_proj(cam, x1, b.wy, z0).depth
     let f_west = mini_proj(cam, x0, b.wy, z0).depth
 
     if f_north > f_south {
-        if face_front_facing(b1, b0, t0) || true {
-            fill_quad_world(mut c, cam, b0, b1, t1, t0, b.right, 255)
-            if b.is_building {
-                let cols = std.num.clamp(std.f64.round(b.sx / 18.0).to_u64(), 2, 5)
-                let rows = std.num.clamp(std.f64.round(b.sz / 18.0).to_u64(), 2, 7)
-                draw_windows_on_face(mut c, cam, x0, y0, x1, y0, z0, b.sz, cols, rows, twilight, b.seed + 1, dark_win, lit_win)
-            }
-        }
-    } else {
-        fill_quad_world(mut c, cam, b3, b2, t2, t3, b.left, 255)
+        fill_quad_world(mut c, b0, b1, t1, t0, b.left, 255)
         if b.is_building {
             let cols = std.num.clamp(std.f64.round(b.sx / 18.0).to_u64(), 2, 5)
-            let rows = std.num.clamp(std.f64.round(b.sz / 18.0).to_u64(), 2, 7)
+            let rows = std.num.clamp(std.f64.round(b.sz / 19.0).to_u64(), 2, 7)
+            draw_windows_on_face(mut c, cam, x0, y0, x1, y0, z0, b.sz, cols, rows, twilight, b.seed + 1, dark_win, lit_win)
+        }
+    } else {
+        fill_quad_world(mut c, b3, b2, t2, t3, b.left, 255)
+        if b.is_building {
+            let cols = std.num.clamp(std.f64.round(b.sx / 18.0).to_u64(), 2, 5)
+            let rows = std.num.clamp(std.f64.round(b.sz / 19.0).to_u64(), 2, 7)
             draw_windows_on_face(mut c, cam, x0, y1, x1, y1, z0, b.sz, cols, rows, twilight, b.seed + 2, dark_win, lit_win)
         }
     }
     if f_west > f_east {
-        fill_quad_world(mut c, cam, b0, b3, t3, t0, b.right, 255)
+        fill_quad_world(mut c, b0, b3, t3, t0, b.right, 255)
         if b.is_building {
             let cols = std.num.clamp(std.f64.round(b.sy / 18.0).to_u64(), 2, 5)
-            let rows = std.num.clamp(std.f64.round(b.sz / 18.0).to_u64(), 2, 7)
+            let rows = std.num.clamp(std.f64.round(b.sz / 19.0).to_u64(), 2, 7)
             draw_windows_on_face(mut c, cam, x0, y0, x0, y1, z0, b.sz, cols, rows, twilight, b.seed + 3, dark_win, lit_win)
         }
     } else {
-        fill_quad_world(mut c, cam, b1, b2, t2, t1, b.right, 255)
+        fill_quad_world(mut c, b1, b2, t2, t1, b.right, 255)
         if b.is_building {
             let cols = std.num.clamp(std.f64.round(b.sy / 18.0).to_u64(), 2, 5)
-            let rows = std.num.clamp(std.f64.round(b.sz / 18.0).to_u64(), 2, 7)
+            let rows = std.num.clamp(std.f64.round(b.sz / 19.0).to_u64(), 2, 7)
             draw_windows_on_face(mut c, cam, x1, y0, x1, y1, z0, b.sz, cols, rows, twilight, b.seed + 4, dark_win, lit_win)
         }
     }
 
-    // Crisp flat sunlit roof + recessed rooftop garden / AC penthouse detail.
-    fill_quad_world(mut c, cam, t0, t1, t2, t3, b.top, 255)
+    // Crisp sunlit roof parapet + varied miniature rooftop details (garden / AC units / skylight / water tower).
+    fill_quad_world(mut c, t0, t1, t2, t3, b.top, 255)
     if b.is_building {
-        let rim = mini_tint(b.top, 0.80, 0.80, 0.84)
-        fill_ground_rect(mut c, cam, x0 + 4.0, y0 + 4.0, x1 - 4.0, y1 - 4.0, z1 + 0.2, rim, 255)
-        if b.has_garden {
-            let gr = mini_lerp_rgb(Rgb { r: 62, g: 168, b: 84 }, Rgb { r: 28, g: 76, b: 48 }, twilight * 0.7)
-            fill_ground_rect(mut c, cam, x0 + 8.0, y0 + 8.0, x1 - 8.0, y1 - 8.0, z1 + 0.5, gr, 255)
+        let deck = mini_tint(b.top, 0.80, 0.81, 0.85)
+        fill_ground_rect(mut c, cam, x0 + 4.5, y0 + 4.5, x1 - 4.5, y1 - 4.5, z1 + 0.2, deck, 255)
+        if b.roof_kind == 1 {
+            // Lush green rooftop terrace garden with warm path border.
+            let gr = mini_lerp_rgb(Rgb { r: 64, g: 184, b: 82 }, Rgb { r: 28, g: 78, b: 48 }, twilight * 0.7)
+            fill_ground_rect(mut c, cam, x0 + 8.5, y0 + 8.5, x1 - 8.5, y1 - 8.5, z1 + 0.5, gr, 255)
+            fill_ground_rect(mut c, cam, b.wx - 6.0, b.wy - 5.0, b.wx + 6.0, b.wy + 5.0, z1 + 0.8, mini_tint(b.top, 0.96, 0.94, 0.90), 255)
+        } else if b.roof_kind == 2 {
+            // Twin rooftop AC units + glass skylight strip.
+            let unit_c = mini_lerp_rgb(Rgb { r: 222, g: 226, b: 234 }, Rgb { r: 92, g: 98, b: 124 }, twilight * 0.7)
+            let sky_c = mini_lerp_rgb(Rgb { r: 108, g: 196, b: 232 }, Rgb { r: 248, g: 198, b: 106 }, twilight * 0.55)
+            fill_ground_rect(mut c, cam, x0 + 11.0, y0 + 10.0, x0 + 25.0, y0 + 22.0, z1 + 0.6, unit_c, 255)
+            fill_ground_rect(mut c, cam, x0 + 30.0, y0 + 10.0, x0 + 42.0, y0 + 22.0, z1 + 0.6, unit_c, 255)
+            fill_ground_rect(mut c, cam, b.wx - 14.0, b.wy + 2.0, b.wx + 16.0, b.wy + 14.0, z1 + 0.6, sky_c, 235)
         } else {
-            let ac = mini_tint(b.top, 0.94, 0.94, 0.98)
-            fill_ground_rect(mut c, cam, b.wx - 10.0, b.wy - 8.0, b.wx + 8.0, b.wy + 6.0, z1 + 0.5, ac, 255)
+            // Raised rooftop stairwell penthouse + tiny cedar water tank.
+            let ph_c = mini_tint(b.top, 0.92, 0.90, 0.94)
+            let tank_c = mini_lerp_rgb(Rgb { r: 152, g: 96, b: 62 }, Rgb { r: 72, g: 48, b: 42 }, twilight * 0.65)
+            fill_ground_rect(mut c, cam, b.wx - 16.0, b.wy - 10.0, b.wx + 4.0, b.wy + 8.0, z1 + 0.7, ph_c, 255)
+            let wt = mini_proj(cam, x1 - 16.0, y0 + 16.0, z1 + 3.0)
+            fill_circle(mut c, wt.x, wt.y, std.f64.max(3.0, 7.5 * cam.zoom), rgb_opaque(tank_c))
+            fill_circle(mut c, wt.x - cam.zoom, wt.y - cam.zoom, std.f64.max(1.5, 4.0 * cam.zoom), rgb_opaque(mini_tint(tank_c, 1.24, 1.20, 1.12)))
         }
     }
 }
 
-priv fn make_building(wx: f64, wy: f64, sx: f64, sy: f64, sz: f64, base: Rgb, twilight: f64, garden: bool, seed: u64) -> MiniBox {
-    let day_top = mini_tint(base, 1.12, 1.10, 1.04)
-    let day_left = mini_tint(base, 0.96, 0.94, 0.90)
-    let day_right = mini_tint(base, 0.64, 0.66, 0.78)
-    let night_tint = Rgb { r: 44, g: 48, b: 86 }
-    let t_mix = twilight * 0.62
+priv fn make_building(wx: f64, wy: f64, sx: f64, sy: f64, sz: f64, base: Rgb, twilight: f64, roof_kind: u64, seed: u64) -> MiniBox {
+    let day_top = mini_tint(base, 1.08, 1.06, 1.02)
+    let day_left = mini_tint(base, 0.94, 0.92, 0.88)
+    let day_right = mini_tint(base, 0.60, 0.64, 0.78)
+    let night_tint = Rgb { r: 42, g: 48, b: 86 }
+    let t_mix = twilight * 0.64
     MiniBox {
         wx, wy, wz: 0.0, sx, sy, sz,
-        top: mini_lerp_rgb(day_top, mini_lerp_rgb(day_top, night_tint, 0.55), t_mix),
+        top: mini_lerp_rgb(day_top, mini_lerp_rgb(day_top, night_tint, 0.56), t_mix),
         left: mini_lerp_rgb(day_left, mini_lerp_rgb(day_left, night_tint, 0.62), t_mix),
-        right: mini_lerp_rgb(day_right, Rgb { r: 24, g: 28, b: 56 }, t_mix),
+        right: mini_lerp_rgb(day_right, Rgb { r: 22, g: 26, b: 54 }, t_mix),
         is_building: true,
-        has_garden: garden,
+        roof_kind,
         seed,
     }
 }
 
-priv fn draw_tree(mut c: Canvas, cam: MiniCam, wx: f64, wy: f64, r_world: f64, twilight: f64, sun_dx: f64, sun_dy: f64) {
-    let sh_p = mini_proj(cam, wx + sun_dx * 16.0, wy + sun_dy * 16.0, 0.2)
+priv fn draw_tree(mut c: Canvas, cam: MiniCam, wx: f64, wy: f64, r_world: f64, twilight: f64, sun_dx: f64, sun_dy: f64, tone: u64) {
+    let sh_p = mini_proj(cam, wx + sun_dx * 17.0, wy + sun_dy * 17.0, 0.2)
     let cr = r_world * cam.zoom
-    fill_circle(mut c, sh_p.x, sh_p.y, cr * 1.05, Rgba { r: 12, g: 22, b: 36, a: 80 })
+    fill_circle(mut c, sh_p.x, sh_p.y, cr * 1.06, Rgba { r: 10, g: 22, b: 38, a: 78 })
     let trunk_p = mini_proj(cam, wx, wy, 6.0)
-    fill_circle(mut c, trunk_p.x, trunk_p.y, std.f64.max(2.0, cr * 0.28), rgb_opaque(Rgb { r: 96, g: 64, b: 42 }))
-    let leaf_base = mini_lerp_rgb(Rgb { r: 58, g: 186, b: 82 }, Rgb { r: 24, g: 92, b: 58 }, twilight * 0.68)
-    let leaf_hi = mini_lerp_rgb(Rgb { r: 112, g: 224, b: 96 }, Rgb { r: 42, g: 126, b: 72 }, twilight * 0.68)
+    fill_circle(mut c, trunk_p.x, trunk_p.y, std.f64.max(2.0, cr * 0.26), rgb_opaque(Rgb { r: 96, g: 64, b: 42 }))
+    let day_b = if tone == 0 {
+        Rgb { r: 54, g: 186, b: 68 }
+    } else {
+        Rgb { r: 78, g: 198, b: 52 }
+    }
+    let day_h = if tone == 0 {
+        Rgb { r: 118, g: 228, b: 92 }
+    } else {
+        Rgb { r: 158, g: 238, b: 86 }
+    }
+    let leaf_base = mini_lerp_rgb(day_b, Rgb { r: 22, g: 92, b: 58 }, twilight * 0.68)
+    let leaf_hi = mini_lerp_rgb(day_h, Rgb { r: 42, g: 128, b: 74 }, twilight * 0.68)
     let canopy_p = mini_proj(cam, wx, wy, 18.0)
     fill_circle(mut c, canopy_p.x, canopy_p.y, std.f64.max(3.5, cr), rgb_opaque(leaf_base))
     fill_circle(mut c, canopy_p.x - cr * 0.22, canopy_p.y - cr * 0.24, std.f64.max(2.0, cr * 0.56), rgb_opaque(leaf_hi))
 }
 
-priv fn draw_vehicle(mut c: Canvas, cam: MiniCam, wx: f64, wy: f64, sx: f64, sy: f64, sz: f64, col: Rgb, dir_x: f64, twilight: f64) {
-    let b = MiniBox {
-        wx, wy, wz: 1.5, sx, sy, sz,
+priv fn draw_vehicle_ew(mut c: Canvas, cam: MiniCam, wx: f64, wy: f64, sx: f64, sy: f64, sz: f64, col: Rgb, dir_x: f64, twilight: f64, is_bus: bool) {
+    let body = MiniBox {
+        wx, wy, wz: 1.4, sx, sy, sz,
         top: mini_tint(col, 1.12, 1.10, 1.06),
         left: col,
         right: mini_tint(col, 0.72, 0.72, 0.78),
-        is_building: false, has_garden: false, seed: 1,
+        is_building: false, roof_kind: 0, seed: 1,
     }
-    draw_mini_box(mut c, cam, b, twilight * 0.35, 0.5, 0.4)
-    if twilight > 0.15 {
-        let ha = std.f64.round(twilight * 190.0).to_u8()
-        let hx = if dir_x >= 0.0 { wx + sx * 0.5 + 8.0 } else { wx - sx * 0.5 - 8.0 }
-        let hp = mini_proj(cam, hx, wy, 3.5)
-        fill_glow_orb(mut c, hp.x, hp.y, 10.0 * cam.zoom, Rgba { r: 255, g: 238, b: 170, a: ha })
-        let tx = if dir_x >= 0.0 { wx - sx * 0.5 - 4.0 } else { wx + sx * 0.5 + 4.0 }
-        let tp = mini_proj(cam, tx, wy, 3.5)
-        fill_glow_orb(mut c, tp.x, tp.y, 7.0 * cam.zoom, Rgba { r: 255, g: 58, b: 82, a: ha })
+    draw_mini_box(mut c, cam, body, twilight * 0.35, 0.55, 0.42)
+    // Dark windshield / cabin roof accent for miniature car realism.
+    if !is_bus {
+        let win_c = Rgb { r: 26, g: 36, b: 54 }
+        fill_ground_rect(mut c, cam, wx - sx * 0.22, wy - sy * 0.38, wx + sx * 0.26, wy + sy * 0.38, 1.4 + sz + 0.3, win_c, 220)
     }
+    let ha = std.f64.round(std.f64.lerp(130.0, 225.0, twilight)).to_u8()
+    let hx = if dir_x >= 0.0 { wx + sx * 0.5 + 7.0 } else { wx - sx * 0.5 - 7.0 }
+    let hp = mini_proj(cam, hx, wy, 3.6)
+    fill_glow_orb(mut c, hp.x, hp.y, (if twilight > 0.2 { 11.0 } else { 7.5 }) * cam.zoom, Rgba { r: 255, g: 242, b: 178, a: ha })
+    let tx = if dir_x >= 0.0 { wx - sx * 0.5 - 3.5 } else { wx + sx * 0.5 + 3.5 }
+    let tp = mini_proj(cam, tx, wy, 3.6)
+    fill_glow_orb(mut c, tp.x, tp.y, (if twilight > 0.2 { 8.0 } else { 5.5 }) * cam.zoom, Rgba { r: 255, g: 52, b: 74, a: ha })
+}
+
+priv fn draw_vehicle_ns(mut c: Canvas, cam: MiniCam, wx: f64, wy: f64, sx: f64, sy: f64, sz: f64, col: Rgb, dir_y: f64, twilight: f64) {
+    let body = MiniBox {
+        wx, wy, wz: 1.4, sx, sy, sz,
+        top: mini_tint(col, 1.12, 1.10, 1.06),
+        left: col,
+        right: mini_tint(col, 0.72, 0.72, 0.78),
+        is_building: false, roof_kind: 0, seed: 2,
+    }
+    draw_mini_box(mut c, cam, body, twilight * 0.35, 0.55, 0.42)
+    let win_c = Rgb { r: 26, g: 36, b: 54 }
+    fill_ground_rect(mut c, cam, wx - sx * 0.38, wy - sy * 0.22, wx + sx * 0.38, wy + sy * 0.26, 1.4 + sz + 0.3, win_c, 220)
+    let ha = std.f64.round(std.f64.lerp(125.0, 220.0, twilight)).to_u8()
+    let hy = if dir_y >= 0.0 { wy + sy * 0.5 + 7.0 } else { wy - sy * 0.5 - 7.0 }
+    let hp = mini_proj(cam, wx, hy, 3.6)
+    fill_glow_orb(mut c, hp.x, hp.y, (if twilight > 0.2 { 10.5 } else { 7.0 }) * cam.zoom, Rgba { r: 255, g: 242, b: 178, a: ha })
+    let ty = if dir_y >= 0.0 { wy - sy * 0.5 - 3.5 } else { wy + sy * 0.5 + 3.5 }
+    let tp = mini_proj(cam, wx, ty, 3.6)
+    fill_glow_orb(mut c, tp.x, tp.y, (if twilight > 0.2 { 7.5 } else { 5.0 }) * cam.zoom, Rgba { r: 255, g: 52, b: 74, a: ha })
 }
 
 priv fn draw_ferry(mut c: Canvas, cam: MiniCam, wx: f64, wy: f64, hull_col: Rgb, dir: f64, t: f64, twilight: f64) {
-    // White trailing V-wake behind ferry.
-    let wake_x = wx - dir * 56.0
-    let w0 = mini_proj(cam, wx - dir * 24.0, wy - 8.0, 0.5)
-    let w1 = mini_proj(cam, wx - dir * 24.0, wy + 8.0, 0.5)
-    let w2 = mini_proj(cam, wake_x, wy + 22.0 + std.f64.sin(t * 5.0) * 3.0, 0.5)
-    let w3 = mini_proj(cam, wake_x, wy - 22.0 - std.f64.sin(t * 5.0) * 3.0, 0.5)
-    fill_quad_world(mut c, cam, w0, w1, w2, w3, Rgb { r: 226, g: 248, b: 255 }, 135)
+    let wake_x = wx - dir * 64.0
+    let wob = std.f64.sin(t * 4.2) * 3.0
+    let w0 = mini_proj(cam, wx - dir * 24.0, wy - 9.0, 0.5)
+    let w1 = mini_proj(cam, wx - dir * 24.0, wy + 9.0, 0.5)
+    let w2 = mini_proj(cam, wake_x, wy + 25.0 + wob, 0.5)
+    let w3 = mini_proj(cam, wake_x, wy - 25.0 - wob, 0.5)
+    fill_quad_world(mut c, w0, w1, w2, w3, Rgb { r: 226, g: 248, b: 255 }, 140)
 
     let hull = MiniBox {
-        wx, wy, wz: 0.5, sx: 62.0, sy: 24.0, sz: 8.0,
+        wx, wy, wz: 0.5, sx: 64.0, sy: 24.0, sz: 8.5,
         top: hull_col, left: mini_tint(hull_col, 0.85, 0.85, 0.90), right: mini_tint(hull_col, 0.65, 0.68, 0.78),
-        is_building: false, has_garden: false, seed: 2,
+        is_building: false, roof_kind: 0, seed: 2,
     }
     let cabin = MiniBox {
-        wx: wx - dir * 4.0, wy, wz: 8.5, sx: 36.0, sy: 16.0, sz: 9.0,
-        top: Rgb { r: 250, g: 252, b: 255 }, left: Rgb { r: 226, g: 232, b: 240 }, right: Rgb { r: 170, g: 184, b: 204 },
-        is_building: false, has_garden: false, seed: 3,
+        wx: wx - dir * 4.0, wy, wz: 9.0, sx: 38.0, sy: 16.0, sz: 9.0,
+        top: Rgb { r: 250, g: 252, b: 255 }, left: Rgb { r: 224, g: 232, b: 242 }, right: Rgb { r: 168, g: 184, b: 206 },
+        is_building: false, roof_kind: 0, seed: 3,
     }
-    draw_mini_box(mut c, cam, hull, twilight * 0.35, 0.5, 0.4)
-    draw_mini_box(mut c, cam, cabin, twilight * 0.35, 0.5, 0.4)
-    if twilight > 0.15 {
-        let bp = mini_proj(cam, wx + dir * 24.0, wy, 12.0)
-        fill_glow_orb(mut c, bp.x, bp.y, 14.0 * cam.zoom, Rgba { r: 255, g: 224, b: 120, a: 185 })
+    draw_mini_box(mut c, cam, hull, twilight * 0.35, 0.55, 0.42)
+    draw_mini_box(mut c, cam, cabin, twilight * 0.35, 0.55, 0.42)
+    if twilight > 0.12 {
+        let bp = mini_proj(cam, wx + dir * 26.0, wy, 12.5)
+        fill_glow_orb(mut c, bp.x, bp.y, 15.0 * cam.zoom, Rgba { r: 255, g: 224, b: 120, a: 195 })
     }
 }
 
@@ -351,223 +443,389 @@ priv fn draw_ferry(mut c: Canvas, cam: MiniCam, wx: f64, wy: f64, hull_col: Rgb,
 pub fn draw_tilt_shift_city(mut c: Canvas, shot: str, local_s: f64, dur_s: f64) {
     let cw = c.width.to_f64()
     let ch = c.height.to_f64()
-    let u = if dur_s > 0.01 { std.f64.clamp(local_s / dur_s, 0.0, 1.0) } else { 0.0 }
+    let scale_k = cw / 1280.0
+    let u_lin = if dur_s > 0.01 { std.f64.clamp(local_s / dur_s, 0.0, 1.0) } else { 0.0 }
+    let u = ease_glide(u_lin)
     let t = local_s
 
-    // Configure shot camera, lighting mood (twilight 0..1), and optical DoF focal band.
-    let cam = MiniCam { cx: 40.0, cy: 120.0, yaw: -0.45, pitch: 0.62, zoom: 1.35 * (cw / 1280.0), cw, ch }
+    // Configure smooth camera glides, lighting mood, and optical DoF focal band.
+    let cam = make_cam(40.0, 120.0, -0.45, 0.62, 1.35 * scale_k, cw, ch)
     let twilight: f64 = 0.0
     let focus_y: f64 = 0.54
     let band_h: f64 = 0.28
-    let dof_strength: f64 = 0.88
+    let dof_strength: f64 = 0.94
     let show_sign_panel = false
+    let t_phase: f64 = 0.0
 
     match shot {
         "shot_twilight" => {
-            cam = MiniCam { cx: std.f64.lerp(-20.0, 40.0, u), cy: std.f64.lerp(40.0, 110.0, u), yaw: -0.42, pitch: 0.62, zoom: std.f64.lerp(1.22, 1.34, u) * (cw / 1280.0), cw, ch }
-            twilight = std.f64.lerp(0.95, 0.72, u)
+            cam = make_cam(
+                std.f64.lerp(-28.0, 44.0, u),
+                std.f64.lerp(42.0, 118.0, u),
+                std.f64.lerp(-0.46, -0.38, u),
+                std.f64.lerp(0.60, 0.64, u),
+                std.f64.lerp(1.18, 1.36, u) * scale_k,
+                cw, ch,
+            )
+            twilight = std.f64.lerp(0.95, 0.68, u_lin)
             focus_y = 0.54
-            band_h = 0.30
-            dof_strength = 0.88
+            band_h = 0.28
+            dof_strength = 0.94
+            t_phase = 0.0
         }
         "shot_title" => {
-            cam = MiniCam { cx: std.f64.lerp(-40.0, 20.0, u), cy: std.f64.lerp(180.0, 160.0, u), yaw: std.f64.lerp(-0.56, -0.46, u), pitch: 0.52, zoom: std.f64.lerp(1.52, 1.66, u) * (cw / 1280.0), cw, ch }
-            twilight = std.f64.lerp(0.68, 0.42, u)
+            cam = make_cam(
+                std.f64.lerp(-42.0, 22.0, u),
+                std.f64.lerp(185.0, 158.0, u),
+                std.f64.lerp(-0.56, -0.42, u),
+                0.52,
+                std.f64.lerp(1.44, 1.62, u) * scale_k,
+                cw, ch,
+            )
+            twilight = std.f64.lerp(0.64, 0.38, u_lin)
             focus_y = 0.44
-            band_h = 0.34
-            dof_strength = 0.84
+            band_h = 0.32
+            dof_strength = 0.92
             show_sign_panel = true
+            t_phase = 6.5
         }
         "shot_traffic" => {
-            cam = MiniCam { cx: std.f64.lerp(-10.0, 75.0, u), cy: 175.0, yaw: std.f64.lerp(-0.34, -0.22, u), pitch: 0.66, zoom: std.f64.lerp(1.48, 1.60, u) * (cw / 1280.0), cw, ch }
-            twilight = std.f64.lerp(0.24, 0.04, u)
-            focus_y = 0.55
-            band_h = 0.30
-            dof_strength = 0.86
+            cam = make_cam(
+                std.f64.lerp(-18.0, 68.0, u),
+                std.f64.lerp(182.0, 168.0, u),
+                std.f64.lerp(-0.36, -0.22, u),
+                std.f64.lerp(0.64, 0.70, u),
+                std.f64.lerp(1.42, 1.58, u) * scale_k,
+                cw, ch,
+            )
+            twilight = std.f64.lerp(0.22, 0.02, u_lin)
+            focus_y = 0.54
+            band_h = 0.28
+            dof_strength = 0.94
+            t_phase = 12.5
         }
         "shot_train" => {
-            let train_follow = -160.0 + u * 320.0
-            cam = MiniCam { cx: train_follow * 0.35, cy: 18.0, yaw: 3.08, pitch: 0.56, zoom: 1.75 * (cw / 1280.0), cw, ch }
-            twilight = 0.06
-            focus_y = 0.50
+            // Track the gleaming 5-car express smoothly from the unobstructed harbor side!
+            // Train middle spans -336 (t=0) to +476 (t=7); gentle 80% pan keeps it hero-framed.
+            let follow_x = std.f64.lerp(-220.0, 360.0, u)
+            cam = make_cam(
+                follow_x,
+                22.0,
+                std.f64.lerp(3.05, 3.12, u),
+                0.54,
+                std.f64.lerp(1.68, 1.82, u) * scale_k,
+                cw, ch,
+            )
+            twilight = 0.04
+            focus_y = 0.48
             band_h = 0.28
-            dof_strength = 0.90
+            dof_strength = 0.95
+            t_phase = 19.5
         }
         "shot_drone" => {
-            cam = MiniCam { cx: 20.0, cy: 115.0, yaw: std.f64.lerp(0.0, 0.72, u), pitch: 1.05, zoom: std.f64.lerp(1.18, 1.02, u) * (cw / 1280.0), cw, ch }
+            cam = make_cam(
+                18.0,
+                140.0,
+                std.f64.lerp(-0.08, 0.74, u),
+                std.f64.lerp(1.02, 1.10, u),
+                std.f64.lerp(1.18, 0.98, u) * scale_k,
+                cw, ch,
+            )
             twilight = 0.02
             focus_y = 0.52
-            band_h = 0.32
-            dof_strength = 0.82
+            band_h = 0.30
+            dof_strength = 0.90
+            t_phase = 26.5
         }
         _ => {
             // "shot_finale": sunlit golden-hour wide pull-out
-            cam = MiniCam { cx: 30.0, cy: 110.0, yaw: std.f64.lerp(-0.35, -0.52, u), pitch: 0.70, zoom: std.f64.lerp(1.16, 0.98, u) * (cw / 1280.0), cw, ch }
-            twilight = 0.14
+            cam = make_cam(
+                28.0,
+                122.0,
+                std.f64.lerp(-0.34, -0.54, u),
+                std.f64.lerp(0.68, 0.76, u),
+                std.f64.lerp(1.16, 0.94, u) * scale_k,
+                cw, ch,
+            )
+            twilight = std.f64.lerp(0.10, 0.16, u_lin)
             focus_y = 0.52
             band_h = 0.26
-            dof_strength = 0.90
+            dof_strength = 0.94
+            t_phase = 32.5
         }
     }
 
-    let sun_dx = std.f64.lerp(0.62, 0.88, twilight)
-    let sun_dy = std.f64.lerp(0.42, 0.32, twilight)
+    let gt = t_phase + t
+    let sun_dx = std.f64.lerp(0.68, 0.90, twilight)
+    let sun_dy = std.f64.lerp(0.46, 0.34, twilight)
 
-    // Base ground & sky tint.
-    let bg_day = Rgb { r: 198, g: 214, b: 192 }
-    let bg_night = Rgb { r: 22, g: 30, b: 56 }
+    // Base ground tint.
+    let bg_day = Rgb { r: 192, g: 206, b: 186 }
+    let bg_night = Rgb { r: 20, g: 28, b: 54 }
     canvas_clear(mut c, mini_lerp_rgb(bg_day, bg_night, twilight * 0.88))
 
-    // Harbor water channel (north band: wy in [-260, -35]).
-    let water_day = Rgb { r: 24, g: 158, b: 184 }
-    let water_night = Rgb { r: 14, g: 36, b: 78 }
+    // Harbor water channel (north band: wy < -38).
+    let water_day = Rgb { r: 20, g: 152, b: 182 }
+    let water_night = Rgb { r: 12, g: 34, b: 76 }
     let water_col = mini_lerp_rgb(water_day, water_night, twilight * 0.82)
-    fill_ground_rect(mut c, cam, -950.0, -520.0, 950.0, -38.0, 0.0, water_col, 255)
-    // Gentle sunlit water ripples.
-    for ri in 0..14 {
-        let rx = -460.0 + ri.to_f64() * 72.0 + std.f64.sin(t * 1.4 + ri.to_f64()) * 16.0
-        let ry = -210.0 + (ri % 4).to_f64() * 44.0
-        let rip_c = mini_lerp_rgb(Rgb { r: 164, g: 238, b: 252 }, Rgb { r: 96, g: 152, b: 220 }, twilight)
-        fill_ground_rect(mut c, cam, rx, ry, rx + 38.0, ry + 4.0, 0.3, rip_c, 125)
+    fill_ground_rect(mut c, cam, -1200.0, -700.0, 1200.0, -38.0, 0.0, water_col, 255)
+    for ri in 0..18 {
+        let rx = -620.0 + ri.to_f64() * 76.0 + std.f64.sin(gt * 1.15 + ri.to_f64()) * 16.0
+        let ry = -230.0 + (ri % 5).to_f64() * 38.0
+        let rip_c = mini_lerp_rgb(Rgb { r: 162, g: 238, b: 252 }, Rgb { r: 96, g: 152, b: 220 }, twilight)
+        fill_ground_rect(mut c, cam, rx, ry, rx + 42.0, ry + 4.0, 0.3, rip_c, 120)
     }
 
-    // Seawall embankment & rail viaduct deck.
-    let quay_col = mini_lerp_rgb(Rgb { r: 216, g: 210, b: 198 }, Rgb { r: 58, g: 64, b: 92 }, twilight * 0.72)
-    fill_ground_rect(mut c, cam, -950.0, -40.0, 950.0, 620.0, 0.0, mini_lerp_rgb(Rgb { r: 204, g: 202, b: 192 }, Rgb { r: 34, g: 40, b: 68 }, twilight * 0.82), 255)
-    fill_ground_rect(mut c, cam, -950.0, -40.0, 950.0, -24.0, 2.0, quay_col, 255)
+    // Main town ground plane, stone seawall embankment & bollards.
+    let ground_c = mini_lerp_rgb(Rgb { r: 204, g: 200, b: 188 }, Rgb { r: 34, g: 40, b: 68 }, twilight * 0.82)
+    let quay_col = mini_lerp_rgb(Rgb { r: 224, g: 218, b: 204 }, Rgb { r: 62, g: 68, b: 96 }, twilight * 0.72)
+    fill_ground_rect(mut c, cam, -1200.0, -40.0, 1200.0, 820.0, 0.0, ground_c, 255)
+    fill_ground_rect(mut c, cam, -1200.0, -40.0, 1200.0, -22.0, 2.0, quay_col, 255)
+    let boll_c = mini_lerp_rgb(Rgb { r: 244, g: 184, b: 62 }, Rgb { r: 142, g: 112, b: 68 }, twilight * 0.65)
+    for bi_p in 0..16 {
+        let bx = -540.0 + bi_p.to_f64() * 72.0
+        let bp = mini_proj(cam, bx, -31.0, 4.5)
+        fill_circle(mut c, bp.x, bp.y, std.f64.max(1.5, 2.8 * cam.zoom), rgb_opaque(boll_c))
+    }
 
-    // Stone railway bed & twin metallic rails along wy in [-12, 34].
-    let bed_col = mini_lerp_rgb(Rgb { r: 118, g: 122, b: 128 }, Rgb { r: 38, g: 42, b: 60 }, twilight * 0.7)
-    fill_ground_rect(mut c, cam, -950.0, -14.0, 950.0, 38.0, 1.0, bed_col, 255)
-    let rail_col = mini_lerp_rgb(Rgb { r: 220, g: 228, b: 238 }, Rgb { r: 110, g: 130, b: 162 }, twilight * 0.5)
-    fill_ground_rect(mut c, cam, -950.0, 2.0, 950.0, 5.5, 1.5, rail_col, 255)
-    fill_ground_rect(mut c, cam, -950.0, 18.5, 950.0, 22.0, 1.5, rail_col, 255)
-    // Railway platform & sunlit green canopy.
-    fill_ground_rect(mut c, cam, -210.0, 38.0, 230.0, 64.0, 2.5, mini_lerp_rgb(Rgb { r: 232, g: 228, b: 214 }, Rgb { r: 80, g: 86, b: 114 }, twilight * 0.7), 255)
+    // Stone railway bed & twin metallic rails along wy in [-14, 38].
+    let bed_col = mini_lerp_rgb(Rgb { r: 114, g: 118, b: 126 }, Rgb { r: 36, g: 40, b: 58 }, twilight * 0.7)
+    fill_ground_rect(mut c, cam, -1200.0, -14.0, 1200.0, 38.0, 1.0, bed_col, 255)
+    let rail_col = mini_lerp_rgb(Rgb { r: 224, g: 232, b: 242 }, Rgb { r: 112, g: 132, b: 164 }, twilight * 0.5)
+    fill_ground_rect(mut c, cam, -1200.0, 2.0, 1200.0, 5.5, 1.5, rail_col, 255)
+    fill_ground_rect(mut c, cam, -1200.0, 18.5, 1200.0, 22.0, 1.5, rail_col, 255)
+    // Wooden sleepers for crisp close-up texture in Shot 4.
+    let tie_c = mini_lerp_rgb(Rgb { r: 84, g: 68, b: 58 }, Rgb { r: 32, g: 30, b: 44 }, twilight * 0.65)
+    for ti in 0..42 {
+        let tx = -540.0 + ti.to_f64() * 26.0
+        fill_ground_rect(mut c, cam, tx, -2.0, tx + 4.0, 26.0, 1.25, tie_c, 220)
+    }
+    // Railway station platform.
+    fill_ground_rect(mut c, cam, -230.0, 38.0, 250.0, 62.0, 2.5, mini_lerp_rgb(Rgb { r: 232, g: 228, b: 214 }, Rgb { r: 82, g: 88, b: 116 }, twilight * 0.7), 255)
+
+    // Raised sidewalk curbs lining both grand avenues.
+    let curb_c = mini_lerp_rgb(Rgb { r: 228, g: 224, b: 212 }, Rgb { r: 68, g: 74, b: 102 }, twilight * 0.72)
+    fill_ground_rect(mut c, cam, -1200.0, 126.0, 1200.0, 228.0, 0.32, curb_c, 255)
+    fill_ground_rect(mut c, cam, -60.0, 46.0, 60.0, 820.0, 0.32, curb_c, 255)
 
     // Main asphalt 4-lane roads (horizontal grand avenue + vertical cross avenue).
-    let road_col = mini_lerp_rgb(Rgb { r: 58, g: 64, b: 74 }, Rgb { r: 22, g: 26, b: 44 }, twilight * 0.78)
-    fill_ground_rect(mut c, cam, -950.0, 140.0, 950.0, 214.0, 0.4, road_col, 255)
-    fill_ground_rect(mut c, cam, -46.0, 48.0, 46.0, 620.0, 0.4, road_col, 255)
-    // Yellow/white dashed center markings.
-    let dash_c = mini_lerp_rgb(Rgb { r: 250, g: 244, b: 220 }, Rgb { r: 240, g: 186, b: 82 }, twilight * 0.65)
-    for di in 0..24 {
-        let dx = -560.0 + di.to_f64() * 50.0
-        if dx < -54.0 || dx > 54.0 {
-            fill_ground_rect(mut c, cam, dx, 175.0, dx + 22.0, 179.0, 0.6, dash_c, 220)
+    let road_col = mini_lerp_rgb(Rgb { r: 54, g: 60, b: 70 }, Rgb { r: 20, g: 24, b: 42 }, twilight * 0.78)
+    fill_ground_rect(mut c, cam, -1200.0, 138.0, 1200.0, 216.0, 0.45, road_col, 255)
+    fill_ground_rect(mut c, cam, -48.0, 46.0, 48.0, 820.0, 0.45, road_col, 255)
+
+    // Double yellow centerlines & crisp white lane dashes.
+    let yel_c = mini_lerp_rgb(Rgb { r: 248, g: 204, b: 56 }, Rgb { r: 222, g: 162, b: 48 }, twilight * 0.55)
+    let wht_c = mini_lerp_rgb(Rgb { r: 246, g: 248, b: 252 }, Rgb { r: 158, g: 170, b: 198 }, twilight * 0.55)
+    fill_ground_rect(mut c, cam, -1200.0, 174.0, -56.0, 176.2, 0.62, yel_c, 235)
+    fill_ground_rect(mut c, cam, 56.0, 174.0, 1200.0, 176.2, 0.62, yel_c, 235)
+    fill_ground_rect(mut c, cam, -1200.0, 178.2, -56.0, 180.4, 0.62, yel_c, 235)
+    fill_ground_rect(mut c, cam, 56.0, 178.2, 1200.0, 180.4, 0.62, yel_c, 235)
+    fill_ground_rect(mut c, cam, -3.2, 46.0, -1.0, 130.0, 0.62, yel_c, 235)
+    fill_ground_rect(mut c, cam, 1.0, 46.0, 3.2, 130.0, 0.62, yel_c, 235)
+    fill_ground_rect(mut c, cam, -3.2, 224.0, -1.0, 820.0, 0.62, yel_c, 235)
+    fill_ground_rect(mut c, cam, 1.0, 224.0, 3.2, 820.0, 0.62, yel_c, 235)
+
+    for di in 0..28 {
+        let dx = -700.0 + di.to_f64() * 52.0
+        if dx < -66.0 || dx > 60.0 {
+            fill_ground_rect(mut c, cam, dx, 155.5, dx + 18.0, 157.5, 0.62, wht_c, 210)
+            fill_ground_rect(mut c, cam, dx, 196.5, dx + 18.0, 198.5, 0.62, wht_c, 210)
         }
     }
-    for di in 0..12 {
-        let dy = 70.0 + di.to_f64() * 48.0
-        if dy < 134.0 || dy > 220.0 {
-            fill_ground_rect(mut c, cam, -2.0, dy, 2.0, dy + 22.0, 0.6, dash_c, 220)
+    for di in 0..15 {
+        let dy = 60.0 + di.to_f64() * 50.0
+        if dy < 126.0 || dy > 228.0 {
+            fill_ground_rect(mut c, cam, -25.0, dy, -23.0, dy + 18.0, 0.62, wht_c, 210)
+            fill_ground_rect(mut c, cam, 23.0, dy, 25.0, dy + 18.0, 0.62, wht_c, 210)
         }
     }
-    // Crisp zebra crosswalk stripes around intersection.
+    // Crisp intersection manhole circle.
+    let mh = mini_proj(cam, 12.0, 186.0, 0.65)
+    fill_circle(mut c, mh.x, mh.y, std.f64.max(2.0, 4.5 * cam.zoom), rgb_opaque(mini_tint(road_col, 0.72, 0.74, 0.78)))
+
+    // Zebra crosswalk stripes around intersection.
     for s in 0..6 {
-        let zc = mini_lerp_rgb(Rgb { r: 248, g: 250, b: 252 }, Rgb { r: 162, g: 174, b: 204 }, twilight * 0.55)
         let off = -36.0 + s.to_f64() * 14.0
-        fill_ground_rect(mut c, cam, -62.0, 146.0 + s.to_f64() * 11.5, -48.0, 152.0 + s.to_f64() * 11.5, 0.7, zc, 240)
-        fill_ground_rect(mut c, cam, 48.0, 146.0 + s.to_f64() * 11.5, 62.0, 152.0 + s.to_f64() * 11.5, 0.7, zc, 240)
-        fill_ground_rect(mut c, cam, off, 126.0, off + 7.5, 139.0, 0.7, zc, 240)
-        fill_ground_rect(mut c, cam, off, 215.0, off + 7.5, 228.0, 0.7, zc, 240)
+        fill_ground_rect(mut c, cam, -64.0, 144.0 + s.to_f64() * 11.8, -50.0, 150.2 + s.to_f64() * 11.8, 0.7, wht_c, 240)
+        fill_ground_rect(mut c, cam, 50.0, 144.0 + s.to_f64() * 11.8, 64.0, 150.2 + s.to_f64() * 11.8, 0.7, wht_c, 240)
+        fill_ground_rect(mut c, cam, off, 124.0, off + 7.5, 137.0, 0.7, wht_c, 240)
+        fill_ground_rect(mut c, cam, off, 217.0, off + 7.5, 230.0, 0.7, wht_c, 240)
     }
 
-    // Green Park Square & shimmering oval pond with fountain!
-    let park_col = mini_lerp_rgb(Rgb { r: 112, g: 196, b: 98 }, Rgb { r: 30, g: 68, b: 54 }, twilight * 0.74)
-    fill_ground_rect(mut c, cam, 88.0, 246.0, 340.0, 426.0, 0.5, park_col, 255)
-    let pond_p = mini_proj(cam, 214.0, 336.0, 0.8)
-    let pond_r = 46.0 * cam.zoom
-    fill_circle(mut c, pond_p.x, pond_p.y, pond_r * 1.12, rgb_opaque(mini_lerp_rgb(Rgb { r: 228, g: 222, b: 204 }, Rgb { r: 78, g: 86, b: 108 }, twilight * 0.7)))
-    fill_circle(mut c, pond_p.x, pond_p.y, pond_r, rgb_opaque(mini_lerp_rgb(Rgb { r: 34, g: 174, b: 214 }, Rgb { r: 24, g: 68, b: 122 }, twilight * 0.75)))
-    let fr = (10.0 + mini_mod(t * 24.0, 24.0)) * cam.zoom
-    stroke_arc(mut c, pond_p.x, pond_p.y, fr, 2.0, 0.0, 360.0, Rgba { r: 240, g: 252, b: 255, a: 170 })
+    // Lush Green Park Square, curved stone walkway & shimmering oval pond with fountain!
+    let park_col = mini_lerp_rgb(Rgb { r: 88, g: 186, b: 80 }, Rgb { r: 26, g: 66, b: 50 }, twilight * 0.74)
+    fill_ground_rect(mut c, cam, 82.0, 244.0, 356.0, 442.0, 0.5, park_col, 255)
+    let path_c = mini_lerp_rgb(Rgb { r: 230, g: 224, b: 204 }, Rgb { r: 76, g: 82, b: 106 }, twilight * 0.7)
+    fill_ground_rect(mut c, cam, 82.0, 336.0, 356.0, 350.0, 0.62, path_c, 255)
+    fill_ground_rect(mut c, cam, 212.0, 244.0, 226.0, 442.0, 0.62, path_c, 255)
+    let pond_p = mini_proj(cam, 219.0, 343.0, 0.8)
+    let pond_r = 52.0 * cam.zoom
+    fill_circle(mut c, pond_p.x, pond_p.y, pond_r * 1.16, rgb_opaque(path_c))
+    fill_circle(mut c, pond_p.x, pond_p.y, pond_r, rgb_opaque(mini_lerp_rgb(Rgb { r: 28, g: 168, b: 214 }, Rgb { r: 20, g: 64, b: 120 }, twilight * 0.75)))
+    let fr = (10.0 + mini_mod(gt * 22.0, 26.0)) * cam.zoom
+    stroke_arc(mut c, pond_p.x, pond_p.y, fr, 2.2, 0.0, 360.0, Rgba { r: 240, g: 252, b: 255, a: 175 })
 
-    // Ferries gliding in the harbor channel.
-    let f1_x = -260.0 + mini_mod(t * 44.0 + 180.0, 740.0)
-    let f2_x = 420.0 - mini_mod(t * 36.0 + 60.0, 740.0)
-    draw_ferry(mut c, cam, f1_x, -110.0, Rgb { r: 228, g: 64, b: 74 }, 1.0, t, twilight)
-    draw_ferry(mut c, cam, f2_x, -182.0, Rgb { r: 20, g: 162, b: 152 }, -1.0, t + 1.3, twilight)
+    // West pier beacon lighthouse (blinks softly at twilight).
+    let pier_c = mini_lerp_rgb(Rgb { r: 212, g: 206, b: 192 }, Rgb { r: 58, g: 64, b: 92 }, twilight * 0.72)
+    fill_ground_rect(mut c, cam, -420.0, -148.0, -372.0, -38.0, 1.8, pier_c, 255)
+    let lh_base = MiniBox {
+        wx: -396.0, wy: -124.0, wz: 1.8, sx: 22.0, sy: 22.0, sz: 54.0,
+        top: Rgb { r: 248, g: 250, b: 252 }, left: Rgb { r: 232, g: 68, b: 68 }, right: Rgb { r: 172, g: 48, b: 56 },
+        is_building: false, roof_kind: 0, seed: 9,
+    }
+    draw_mini_box(mut c, cam, lh_base, twilight * 0.35, sun_dx, sun_dy)
+    let beacon_pulse = 0.65 + 0.35 * std.f64.sin(gt * 2.6)
+    let lhp = mini_proj(cam, -396.0, -124.0, 62.0)
+    fill_glow_orb(mut c, lhp.x, lhp.y, 18.0 * cam.zoom, Rgba { r: 255, g: 230, b: 130, a: std.f64.round(beacon_pulse * std.f64.lerp(110.0, 230.0, twilight)).to_u8() })
 
-    // 5-car articulated commuter express train gliding across the viaduct!
-    let train_head = -520.0 + mini_mod(t * 165.0 + 360.0, 1280.0)
+    // Ferries gliding smoothly in the harbor channel (continuous global time).
+    let f1_x = -460.0 + mini_mod(smooth_travel(gt, 38.0, 0.08, 12.0, 0.0) + 180.0, 960.0)
+    let f2_x = 500.0 - mini_mod(smooth_travel(gt, 32.0, 0.08, 14.0, 1.4) + 60.0, 960.0)
+    draw_ferry(mut c, cam, f1_x, -108.0, Rgb { r: 228, g: 64, b: 74 }, 1.0, gt, twilight)
+    draw_ferry(mut c, cam, f2_x, -184.0, Rgb { r: 18, g: 162, b: 152 }, -1.0, gt + 1.3, twilight)
+
+    // 5-car articulated commuter express train gliding smoothly across the viaduct!
+    // Calibrated so at shot_train midpoint (gt ≈ 23.0s) the 5-car train sits dead center!
+    let train_head = -520.0 + mini_mod(gt * 118.0 - 1960.0 + 1520.0 * 2.0, 1520.0)
+    if shot == "shot_train" {
+        train_head = -180.0 + t * 116.0
+    }
     for ci in 0..5 {
         let cx = train_head - ci.to_f64() * 78.0
         let body = MiniBox {
             wx: cx, wy: 12.0, wz: 2.0, sx: 70.0, sy: 22.0, sz: 18.0,
-            top: Rgb { r: 246, g: 248, b: 250 },
-            left: Rgb { r: 24, g: 158, b: 132 },
-            right: Rgb { r: 16, g: 112, b: 96 },
-            is_building: false, has_garden: false, seed: 50 + ci,
+            top: Rgb { r: 246, g: 248, b: 252 },
+            left: Rgb { r: 20, g: 158, b: 132 },
+            right: Rgb { r: 14, g: 114, b: 96 },
+            is_building: false, roof_kind: 0, seed: 50 + ci,
         }
-        draw_mini_box(mut c, cam, body, twilight * 0.25, sun_dx, sun_dy)
-        // Windows stripe along train side.
-        fill_ground_rect(mut c, cam, cx - 28.0, 1.0, cx + 28.0, 23.0, 20.3, Rgb { r: 230, g: 242, b: 248 }, 220)
-        if twilight > 0.1 || shot == "shot_train" {
-            let lp = mini_proj(cam, cx, 12.0, 14.0)
-            fill_circle(mut c, lp.x, lp.y, 3.0 * cam.zoom, Rgba { r: 255, g: 232, b: 152, a: 190 })
+        draw_mini_box(mut c, cam, body, twilight * 0.22, sun_dx, sun_dy)
+        // Bright windows along both the roof skylight & harbor-facing side!
+        fill_ground_rect(mut c, cam, cx - 28.0, 5.0, cx + 28.0, 19.0, 20.3, Rgb { r: 228, g: 244, b: 252 }, 220)
+        let win_c = if twilight > 0.1 || shot == "shot_train" { Rgb { r: 255, g: 232, b: 148 } } else { Rgb { r: 212, g: 238, b: 252 } }
+        for wi in 0..4 {
+            let wx0 = cx - 26.0 + wi.to_f64() * 14.0
+            let p0 = mini_proj(cam, wx0, 0.8, 10.0)
+            let p1 = mini_proj(cam, wx0 + 10.0, 0.8, 10.0)
+            let p2 = mini_proj(cam, wx0 + 10.0, 0.8, 15.8)
+            let p3 = mini_proj(cam, wx0, 0.8, 15.8)
+            fill_quad_world(mut c, p0, p1, p2, p3, win_c, 240)
         }
     }
-    // Tiny bobbing passengers waiting on the platform.
+    let head_lp = mini_proj(cam, train_head + 38.0, 12.0, 11.0)
+    fill_glow_orb(mut c, head_lp.x, head_lp.y, 16.0 * cam.zoom, Rgba { r: 255, g: 244, b: 186, a: 210 })
+
+    // Tiny gently bobbing passengers waiting on the platform.
     let pax_cols: [Rgb; 5] = [
         Rgb { r: 244, g: 63, b: 94 }, Rgb { r: 250, g: 204, b: 21 },
         Rgb { r: 56, g: 189, b: 248 }, Rgb { r: 255, g: 255, b: 255 }, Rgb { r: 168, g: 85, b: 247 },
     ]
     for pi in 0..10 {
-        let px_w = -165.0 + pi.to_f64() * 38.0
-        let bob = std.f64.abs(std.f64.sin(t * 6.0 + pi.to_f64())) * 2.5
+        let px_w = -185.0 + pi.to_f64() * 42.0
+        let bob = std.f64.abs(std.f64.sin(gt * 4.5 + pi.to_f64())) * 1.8
         let pp = mini_proj(cam, px_w, 50.0, 6.0 + bob)
-        fill_circle(mut c, pp.x, pp.y, std.f64.max(2.0, 3.4 * cam.zoom), rgb_opaque(pax_cols[pi % 5]))
+        fill_circle(mut c, pp.x, pp.y, std.f64.max(2.0, 3.2 * cam.zoom), rgb_opaque(pax_cols[pi % 5]))
     }
 
-    // Animated traffic lights & cruising cars / buses on Grand Avenue!
-    let green_ew = (mini_mod(t, 4.0) < 2.6)
+    // Smooth walking pedestrians on sidewalks & zebra crosswalks.
+    for wi_p in 0..8 {
+        let east_w = (wi_p % 2 == 0)
+        let w_span = 760.0
+        let wd = mini_mod(smooth_travel(gt, 18.0 + (wi_p % 3).to_f64() * 4.0, 0.05, 8.0, wi_p.to_f64()) + wi_p.to_f64() * 96.0, w_span) - 380.0
+        let wx = if east_w { wd } else { -wd }
+        let wy = if wi_p < 4 { 131.0 } else { 223.0 }
+        let pp = mini_proj(cam, wx, wy, 4.5 + std.f64.abs(std.f64.sin(gt * 9.0 + wi_p.to_f64())) * 1.4)
+        fill_circle(mut c, pp.x, pp.y, std.f64.max(1.8, 2.8 * cam.zoom), rgb_opaque(pax_cols[(wi_p + 1) % 5]))
+    }
+
+    // Traffic signal glow (indicator light — vehicle flow stays silky smooth!).
+    let green_ew = (mini_mod(gt, 6.0) < 3.6)
     let sig_c = if green_ew { Rgb { r: 34, g: 197, b: 94 } } else { Rgb { r: 239, g: 68, b: 68 } }
     let sig_p = mini_proj(cam, 54.0, 134.0, 26.0)
-    fill_glow_orb(mut c, sig_p.x, sig_p.y, 13.0 * cam.zoom, rgba(sig_c, 210))
-    fill_circle(mut c, sig_p.x, sig_p.y, std.f64.max(2.5, 4.2 * cam.zoom), rgb_opaque(sig_c))
+    fill_glow_orb(mut c, sig_p.x, sig_p.y, 13.0 * cam.zoom, rgba(sig_c, 205))
+    fill_circle(mut c, sig_p.x, sig_p.y, std.f64.max(2.5, 4.0 * cam.zoom), rgb_opaque(sig_c))
 
     let car_cols: [Rgb; 6] = [
         Rgb { r: 239, g: 68, b: 68 }, Rgb { r: 250, g: 204, b: 21 },
         Rgb { r: 59, g: 130, b: 246 }, Rgb { r: 248, g: 250, b: 252 },
         Rgb { r: 249, g: 115, b: 22 }, Rgb { r: 16, g: 185, b: 129 },
     ]
-    let speed_mul = if green_ew { 1.0 } else { 0.55 }
-    for vi in 0..10 {
+    // Dense East-West Grand Avenue traffic — silky C-infinity smooth travel (zero teleports!).
+    for vi in 0..14 {
         let lane_east = (vi % 2 == 0)
-        let spd = (78.0 + (vi % 3).to_f64() * 24.0) * speed_mul
-        let raw_x = mini_mod(t * spd + vi.to_f64() * 118.0, 1080.0) - 540.0
+        let inner = (vi % 4 < 2)
+        let base_spd = if inner { 92.0 } else { 72.0 }
+        let dist = smooth_travel(gt, base_spd, 0.14, 6.0, if lane_east { 0.0 } else { 3.14 })
+        let raw_x = mini_mod(dist + vi.to_f64() * 94.0, 1320.0) - 660.0
         let wx = if lane_east { raw_x } else { -raw_x }
-        let wy = if lane_east { 196.0 } else { 158.0 }
-        let is_bus = (vi % 4 == 1)
+        let wy = if lane_east {
+            if inner { 188.0 } else { 205.5 }
+        } else {
+            if inner { 165.5 } else { 148.0 }
+        }
+        let is_bus = (vi % 5 == 1)
         let sx = if is_bus { 48.0 } else { 24.0 }
-        let sy = if is_bus { 16.0 } else { 13.0 }
+        let sy = if is_bus { 14.5 } else { 12.2 }
         let sz = if is_bus { 13.0 } else { 8.5 }
         let col = if is_bus { Rgb { r: 245, g: 196, b: 48 } } else { car_cols[vi % 6] }
-        draw_vehicle(mut c, cam, wx, wy, sx, sy, sz, col, if lane_east { 1.0 } else { -1.0 }, twilight)
+        draw_vehicle_ew(mut c, cam, wx, wy, sx, sy, sz, col, if lane_east { 1.0 } else { -1.0 }, twilight, is_bus)
     }
 
-    // Build miniature downtown skyline & depth-sort back-to-front!
+    // North-South Cross Avenue traffic — brings intersections & overhead drone shot alive!
+    for ni in 0..10 {
+        let lane_south = (ni % 2 == 0)
+        let dist_y = smooth_travel(gt, 68.0, 0.14, 6.0, if lane_south { 1.57 } else { 4.71 })
+        let raw_y = mini_mod(dist_y + ni.to_f64() * 88.0, 860.0) + 52.0
+        let wy = if lane_south { raw_y } else { 912.0 - raw_y }
+        let wx = if lane_south { -24.0 } else { 24.0 }
+        let col = car_cols[(ni + 3) % 6]
+        draw_vehicle_ns(mut c, cam, wx, wy, 12.2, 24.0, 8.5, col, if lane_south { 1.0 } else { -1.0 }, twilight)
+    }
+
+    // Dense miniature coastal skyline (21 buildings filling every corner of drone/finale!).
     let bldgs: Vec<MiniBox> = [
-        // Northwest block (behind avenue)
-        make_building(-290.0, 96.0, 86.0, 56.0, 92.0, Rgb { r: 214, g: 122, b: 78 }, twilight, false, 101),
-        make_building(-185.0, 96.0, 88.0, 58.0, 128.0, Rgb { r: 236, g: 222, b: 202 }, twilight, false, 102),
-        make_building(-92.0, 96.0, 66.0, 54.0, 74.0, Rgb { r: 88, g: 132, b: 178 }, twilight, true, 103),
-        // Northeast block (vivid roofs + gardens)
-        make_building(108.0, 96.0, 78.0, 58.0, 108.0, Rgb { r: 226, g: 98, b: 92 }, twilight, true, 104),
-        make_building(206.0, 96.0, 92.0, 56.0, 138.0, Rgb { r: 242, g: 230, b: 210 }, twilight, false, 105),
-        make_building(312.0, 96.0, 82.0, 58.0, 84.0, Rgb { r: 232, g: 178, b: 68 }, twilight, true, 106),
+        // Northwest waterfront row
+        make_building(-410.0, 96.0, 90.0, 56.0, 82.0, Rgb { r: 138, g: 178, b: 146 }, twilight, 1, 100),
+        make_building(-292.0, 96.0, 86.0, 56.0, 96.0, Rgb { r: 214, g: 122, b: 78 }, twilight, 2, 101),
+        make_building(-185.0, 96.0, 88.0, 58.0, 128.0, Rgb { r: 236, g: 222, b: 202 }, twilight, 0, 102),
+        make_building(-94.0, 96.0, 64.0, 54.0, 76.0, Rgb { r: 88, g: 132, b: 178 }, twilight, 1, 103),
+        // Northeast waterfront row
+        make_building(108.0, 96.0, 78.0, 58.0, 110.0, Rgb { r: 226, g: 98, b: 92 }, twilight, 1, 104),
+        make_building(208.0, 96.0, 92.0, 56.0, 138.0, Rgb { r: 242, g: 230, b: 210 }, twilight, 0, 105),
+        make_building(314.0, 96.0, 82.0, 58.0, 86.0, Rgb { r: 232, g: 178, b: 68 }, twilight, 2, 106),
+        make_building(426.0, 96.0, 92.0, 58.0, 104.0, Rgb { r: 96, g: 142, b: 184 }, twilight, 2, 107),
         // Southwest foreground block
-        make_building(-285.0, 290.0, 94.0, 84.0, 118.0, Rgb { r: 198, g: 108, b: 72 }, twilight, false, 201),
-        make_building(-176.0, 286.0, 84.0, 78.0, 148.0, Rgb { r: 238, g: 230, b: 218 }, twilight, false, 202),
-        make_building(-96.0, 294.0, 58.0, 76.0, 82.0, Rgb { r: 226, g: 184, b: 86 }, twilight, true, 203),
-        make_building(-220.0, 412.0, 110.0, 74.0, 96.0, Rgb { r: 96, g: 146, b: 168 }, twilight, true, 204),
-        make_building(-102.0, 416.0, 78.0, 68.0, 106.0, Rgb { r: 214, g: 92, b: 88 }, twilight, false, 205),
+        make_building(-412.0, 290.0, 88.0, 80.0, 88.0, Rgb { r: 228, g: 180, b: 84 }, twilight, 2, 200),
+        make_building(-286.0, 290.0, 94.0, 84.0, 118.0, Rgb { r: 198, g: 108, b: 72 }, twilight, 0, 201),
+        make_building(-176.0, 286.0, 84.0, 78.0, 148.0, Rgb { r: 238, g: 230, b: 218 }, twilight, 0, 202),
+        make_building(-98.0, 294.0, 56.0, 76.0, 82.0, Rgb { r: 226, g: 184, b: 86 }, twilight, 1, 203),
+        make_building(-354.0, 412.0, 88.0, 76.0, 102.0, Rgb { r: 220, g: 108, b: 94 }, twilight, 2, 206),
+        make_building(-222.0, 412.0, 110.0, 74.0, 96.0, Rgb { r: 96, g: 146, b: 168 }, twilight, 1, 204),
+        make_building(-106.0, 416.0, 76.0, 68.0, 108.0, Rgb { r: 214, g: 92, b: 88 }, twilight, 2, 205),
         // Southeast border houses around park
-        make_building(410.0, 286.0, 86.0, 74.0, 112.0, Rgb { r: 234, g: 152, b: 88 }, twilight, false, 301),
-        make_building(412.0, 396.0, 88.0, 78.0, 78.0, Rgb { r: 132, g: 178, b: 146 }, twilight, true, 302),
+        make_building(416.0, 286.0, 86.0, 74.0, 112.0, Rgb { r: 234, g: 152, b: 88 }, twilight, 0, 301),
+        make_building(416.0, 398.0, 88.0, 78.0, 78.0, Rgb { r: 132, g: 178, b: 146 }, twilight, 1, 302),
+        make_building(116.0, 514.0, 86.0, 72.0, 92.0, Rgb { r: 238, g: 228, b: 212 }, twilight, 2, 303),
+        make_building(230.0, 514.0, 96.0, 72.0, 118.0, Rgb { r: 218, g: 106, b: 82 }, twilight, 0, 304),
+        make_building(348.0, 514.0, 86.0, 72.0, 84.0, Rgb { r: 98, g: 152, b: 178 }, twilight, 1, 305),
+        make_building(-162.0, 526.0, 96.0, 68.0, 88.0, Rgb { r: 232, g: 186, b: 92 }, twilight, 2, 306),
+        // Park & boulevard trees (is_building: false, roof_kind: 99) sorted with buildings for exact occlusion!
+        MiniBox { wx: 126.0, wy: 286.0, wz: 0.0, sx: 19.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 0 },
+        MiniBox { wx: 146.0, wy: 386.0, wz: 0.0, sx: 23.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 1 },
+        MiniBox { wx: 114.0, wy: 412.0, wz: 0.0, sx: 16.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 0 },
+        MiniBox { wx: 298.0, wy: 286.0, wz: 0.0, sx: 21.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 1 },
+        MiniBox { wx: 316.0, wy: 388.0, wz: 0.0, sx: 24.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 0 },
+        MiniBox { wx: 236.0, wy: 266.0, wz: 0.0, sx: 16.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 1 },
+        MiniBox { wx: 192.0, wy: 416.0, wz: 0.0, sx: 18.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 0 },
+        MiniBox { wx: 332.0, wy: 266.0, wz: 0.0, sx: 15.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 0 },
+        MiniBox { wx: -348.0, wy: 234.0, wz: 0.0, sx: 12.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 1 },
+        MiniBox { wx: -232.0, wy: 234.0, wz: 0.0, sx: 12.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 0 },
+        MiniBox { wx: 366.0, wy: 234.0, wz: 0.0, sx: 13.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 1 },
+        MiniBox { wx: -474.0, wy: 112.0, wz: 0.0, sx: 15.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 0 },
+        MiniBox { wx: 492.0, wy: 112.0, wz: 0.0, sx: 15.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 1 },
+        MiniBox { wx: 74.0, wy: 456.0, wz: 0.0, sx: 16.0, sy: 0.0, sz: 0.0, top: Rgb { r: 0, g: 0, b: 0 }, left: Rgb { r: 0, g: 0, b: 0 }, right: Rgb { r: 0, g: 0, b: 0 }, is_building: false, roof_kind: 99, seed: 0 },
     ]
-    // Insertion sort buildings by projected depth (back-to-front painter's order).
+    // Insertion sort buildings + trees by projected depth (back-to-front painter's order).
     let bi: u64 = 1
     while bi < bldgs.len() {
         let cur = bldgs[bi]
@@ -581,54 +839,49 @@ pub fn draw_tilt_shift_city(mut c: Canvas, shot: str, local_s: f64, dur_s: f64) 
         bi = bi + 1
     }
     for k in 0..bldgs.len() {
-        draw_mini_box(mut c, cam, bldgs[k], twilight, sun_dx, sun_dy)
-    }
-
-    // Lollipop park trees with cast shadows.
-    draw_tree(mut c, cam, 128.0, 286.0, 18.0, twilight, sun_dx, sun_dy)
-    draw_tree(mut c, cam, 148.0, 368.0, 22.0, twilight, sun_dx, sun_dy)
-    draw_tree(mut c, cam, 294.0, 288.0, 20.0, twilight, sun_dx, sun_dy)
-    draw_tree(mut c, cam, 302.0, 382.0, 24.0, twilight, sun_dx, sun_dy)
-    draw_tree(mut c, cam, 232.0, 268.0, 16.0, twilight, sun_dx, sun_dy)
-    draw_tree(mut c, cam, 192.0, 404.0, 18.0, twilight, sun_dx, sun_dy)
-    draw_tree(mut c, cam, -340.0, 204.0, 15.0, twilight, sun_dx, sun_dy)
-    draw_tree(mut c, cam, 368.0, 204.0, 16.0, twilight, sun_dx, sun_dy)
-
-    // Twilight glowing streetlamps & soft bokeh pools along Grand Avenue.
-    if twilight > 0.12 {
-        let glow_a = std.f64.round(twilight * 195.0).to_u8()
-        for li in 0..10 {
-            let lx = -380.0 + li.to_f64() * 88.0
-            let p1 = mini_proj(cam, lx, 136.0, 20.0)
-            let p2 = mini_proj(cam, lx, 220.0, 20.0)
-            fill_glow_orb(mut c, p1.x, p1.y, 18.0 * cam.zoom, Rgba { r: 255, g: 214, b: 122, a: glow_a })
-            fill_glow_orb(mut c, p2.x, p2.y, 18.0 * cam.zoom, Rgba { r: 255, g: 168, b: 204, a: (glow_a.to_u64() * 3 / 4).to_u8() })
+        let item = bldgs[k]
+        if item.roof_kind == 99 {
+            draw_tree(mut c, cam, item.wx, item.wy, item.sx, twilight, sun_dx, sun_dy, item.seed)
+        } else {
+            draw_mini_box(mut c, cam, item, twilight, sun_dx, sun_dy)
         }
     }
 
-    // Subtle moving cloud shadow during bright daylight shots.
+    // Twilight glowing streetlamps & soft bokeh pools along Grand Avenue.
+    if twilight > 0.12 {
+        let glow_a = std.f64.round(twilight * 200.0).to_u8()
+        for li in 0..12 {
+            let lx = -460.0 + li.to_f64() * 88.0
+            let p1 = mini_proj(cam, lx, 133.0, 20.0)
+            let p2 = mini_proj(cam, lx, 222.0, 20.0)
+            fill_glow_orb(mut c, p1.x, p1.y, 19.0 * cam.zoom, Rgba { r: 255, g: 214, b: 122, a: glow_a })
+            fill_glow_orb(mut c, p2.x, p2.y, 19.0 * cam.zoom, Rgba { r: 255, g: 168, b: 204, a: (glow_a.to_u64() * 3 / 4).to_u8() })
+        }
+    }
+
+    // Subtle drifting cloud shadow during bright daylight shots.
     if twilight < 0.35 {
-        let cloud_x = -520.0 + mini_mod(t * 42.0, 1100.0)
-        fill_ground_rect(mut c, cam, cloud_x, 40.0, cloud_x + 260.0, 420.0, 0.9, Rgb { r: 16, g: 28, b: 56 }, 28)
+        let cloud_x = -620.0 + mini_mod(gt * 32.0, 1320.0)
+        fill_ground_rect(mut c, cam, cloud_x, 30.0, cloud_x + 280.0, 490.0, 0.9, Rgb { r: 16, g: 28, b: 56 }, 24)
     }
 
-    // Optional clean dark billboard frame in Shot 2 so Pango title glows crisply on top.
+    // Sleek dark billboard frame in Shot 2 so Pango title glows crisply on top.
     if show_sign_panel {
-        fill_rounded_rect(mut c, (cw * 0.25).to_i64(), (ch * 0.29).to_i64(), (cw * 0.50).to_i64(), (ch * 0.25).to_i64(), 12.0, Rgba { r: 34, g: 26, b: 18, a: 238 })
-        stroke_rounded_rect(mut c, (cw * 0.25).to_i64(), (ch * 0.29).to_i64(), (cw * 0.50).to_i64(), (ch * 0.25).to_i64(), 12.0, 3.0, Rgba { r: 250, g: 204, b: 21, a: 190 })
+        fill_rounded_rect(mut c, (cw * 0.25).to_i64(), (ch * 0.28).to_i64(), (cw * 0.50).to_i64(), (ch * 0.26).to_i64(), 18.0 * scale_k, Rgba { r: 26, g: 22, b: 18, a: 240 })
+        stroke_rounded_rect(mut c, (cw * 0.25).to_i64(), (ch * 0.28).to_i64(), (cw * 0.50).to_i64(), (ch * 0.26).to_i64(), 18.0 * scale_k, 3.0 * scale_k, Rgba { r: 250, g: 204, b: 21, a: 210 })
     }
 
-    // Vibrant miniature color boost (oversaturated toy-model photography feel).
+    // Vibrant miniature color grade (single pass — config sets theme grade to neutral 1.0/1.0).
     apply_color_grade(mut c, ColorGradeParams {
-        exposure: 1.04 - twilight * 0.06,
-        contrast: 1.12,
-        saturation: 1.32,
-        temperature: std.f64.lerp(0.14, -0.22, twilight),
+        exposure: 1.03 - twilight * 0.05,
+        contrast: 1.08,
+        saturation: 1.28,
+        temperature: std.f64.lerp(0.12, -0.20, twilight),
         sepia: 0.0,
         grayscale: 0.0,
         invert: 0.0,
     })
 
-    // Signature optical tilt-shift depth-of-field bokeh band!
+    // Signature optical half-res Gaussian tilt-shift depth-of-field bokeh!
     apply_tilt_shift(mut c, focus_y, band_h, dof_strength)
 }

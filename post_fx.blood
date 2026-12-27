@@ -575,8 +575,9 @@ pub fn apply_dither(mut c: Canvas, strength: f64, levels: u64) {
 }
 
 /// Optical tilt-shift miniature depth-of-field blur: keeps a sharp horizontal band
-/// centered at `focus_y` (fraction `0.0..1.0` of frame height) with half-width
-/// `band_h`, smoothly feathering into strong soft blur at top and bottom.
+/// centered at `focus_y` (fraction `0.0..1.0` of frame height) with width `band_h`,
+/// smoothly feathering into a creamy half-resolution 3-pass Gaussian-like bokeh
+/// at top and bottom with exact bilinear upsampling.
 pub fn apply_tilt_shift(mut c: Canvas, focus_y: f64, band_h: f64, strength: f64) {
     let s = std.f64.clamp(strength, 0.0, 1.0)
     if s <= 0.005 {
@@ -587,47 +588,72 @@ pub fn apply_tilt_shift(mut c: Canvas, focus_y: f64, band_h: f64, strength: f64)
     if cw < 8 || ch < 8 {
         return
     }
-    let total = cw * ch * 3
-    let blur_a: Vec<u8> = Vec.filled(total, 0)
-    let blur_b: Vec<u8> = Vec.filled(total, 0)
+    let dw = std.num.max(cw / 2, 4)
+    let dh = std.num.max(ch / 2, 4)
+    let dtotal = dw * dh * 3
+    let blur_a: Vec<u8> = Vec.filled(dtotal, 0)
+    let blur_b: Vec<u8> = Vec.filled(dtotal, 0)
+
+    // 2x2 box downsample into half-res buffer (anti-aliased, ~4x faster blur).
     {
         let src0 = c.pixels.view_of()
-        let dst0 = blur_a.items.slice_mut(0, total)
-        for i in 0..total {
-            dst0[i] = src0[i]
+        let dst0 = blur_a.items.slice_mut(0, dtotal)
+        let max_sx = cw - 1
+        let max_sy = ch - 1
+        for dy in 0..dh {
+            let sy0 = std.num.min(dy * 2, max_sy)
+            let sy1 = std.num.min(sy0 + 1, max_sy)
+            let r0 = sy0 * cw
+            let r1 = sy1 * cw
+            let drow = dy * dw
+            for dx in 0..dw {
+                let sx0 = std.num.min(dx * 2, max_sx)
+                let sx1 = std.num.min(sx0 + 1, max_sx)
+                let a00 = (r0 + sx0) * 3
+                let a10 = (r0 + sx1) * 3
+                let a01 = (r1 + sx0) * 3
+                let a11 = (r1 + sx1) * 3
+                let dat = (drow + dx) * 3
+                dst0[dat] = ((src0[a00].to_u64() + src0[a10].to_u64() + src0[a01].to_u64() + src0[a11].to_u64() + 2) >> 2).to_u8()
+                dst0[dat + 1] = ((src0[a00 + 1].to_u64() + src0[a10 + 1].to_u64() + src0[a01 + 1].to_u64() + src0[a11 + 1].to_u64() + 2) >> 2).to_u8()
+                dst0[dat + 2] = ((src0[a00 + 2].to_u64() + src0[a10 + 2].to_u64() + src0[a01 + 2].to_u64() + src0[a11 + 2].to_u64() + 2) >> 2).to_u8()
+            }
         }
     }
-    let cw_i = cw.to_i64()
-    let ch_i = ch.to_i64()
-    // 2-pass separable blur at radius 4 then 6 (fast ~1.4x approximation of Gaussian bokeh).
-    let rads: [i64; 2] = [4, 6]
-    for pass_ix in 0..2 {
+
+    let dw_i = dw.to_i64()
+    let dh_i = dh.to_i64()
+    // 3-pass separable rolling box blur at half-res (radii 3, 5, 4) -> smooth Gaussian bokeh
+    // equivalent to sigma ~6.5px at 1080p with zero blocky box artifacts.
+    let rads: [i64; 3] = [3, 5, 4]
+    for pass_ix in 0..3 {
         let rad = rads[pass_ix]
-        let span = (rad * 2 + 1).to_f64()
+        let span = rad * 2 + 1
+        let half_s = rad
         // Horizontal pass: blur_a -> blur_b
         {
             let src = blur_a.view_of()
-            let dst = blur_b.items.slice_mut(0, total)
-            for py in 0..ch {
-                let row = py * cw
+            let dst = blur_b.items.slice_mut(0, dtotal)
+            for py in 0..dh {
+                let row = py * dw
                 let r_sum: i64 = 0
                 let g_sum: i64 = 0
                 let b_sum: i64 = 0
-                for k in 0..(rad * 2 + 1) {
-                    let xx = std.num.clamp(k - rad, 0, cw_i - 1).to_u64()
+                for k in 0..span {
+                    let xx = std.num.clamp(k - rad, 0, dw_i - 1).to_u64()
                     let at = (row + xx) * 3
                     r_sum = r_sum + src[at].to_i64()
                     g_sum = g_sum + src[at + 1].to_i64()
                     b_sum = b_sum + src[at + 2].to_i64()
                 }
-                for pxx in 0..cw {
+                for pxx in 0..dw {
                     let dat = (row + pxx) * 3
-                    dst[dat] = std.f64.round(r_sum.to_f64() / span).to_u8()
-                    dst[dat + 1] = std.f64.round(g_sum.to_f64() / span).to_u8()
-                    dst[dat + 2] = std.f64.round(b_sum.to_f64() / span).to_u8()
+                    dst[dat] = ((r_sum + half_s) / span).to_u8()
+                    dst[dat + 1] = ((g_sum + half_s) / span).to_u8()
+                    dst[dat + 2] = ((b_sum + half_s) / span).to_u8()
                     let xi = pxx.to_i64()
-                    let rem_x = std.num.clamp(xi - rad, 0, cw_i - 1).to_u64()
-                    let add_x = std.num.clamp(xi + rad + 1, 0, cw_i - 1).to_u64()
+                    let rem_x = std.num.clamp(xi - rad, 0, dw_i - 1).to_u64()
+                    let add_x = std.num.clamp(xi + rad + 1, 0, dw_i - 1).to_u64()
                     let rat = (row + rem_x) * 3
                     let aat = (row + add_x) * 3
                     r_sum = r_sum - src[rat].to_i64() + src[aat].to_i64()
@@ -639,28 +665,28 @@ pub fn apply_tilt_shift(mut c: Canvas, focus_y: f64, band_h: f64, strength: f64)
         // Vertical pass: blur_b -> blur_a
         {
             let src = blur_b.view_of()
-            let dst = blur_a.items.slice_mut(0, total)
-            for pxx in 0..cw {
+            let dst = blur_a.items.slice_mut(0, dtotal)
+            for pxx in 0..dw {
                 let r_sum: i64 = 0
                 let g_sum: i64 = 0
                 let b_sum: i64 = 0
-                for k in 0..(rad * 2 + 1) {
-                    let yy = std.num.clamp(k - rad, 0, ch_i - 1).to_u64()
-                    let at = (yy * cw + pxx) * 3
+                for k in 0..span {
+                    let yy = std.num.clamp(k - rad, 0, dh_i - 1).to_u64()
+                    let at = (yy * dw + pxx) * 3
                     r_sum = r_sum + src[at].to_i64()
                     g_sum = g_sum + src[at + 1].to_i64()
                     b_sum = b_sum + src[at + 2].to_i64()
                 }
-                for py in 0..ch {
-                    let dat = (py * cw + pxx) * 3
-                    dst[dat] = std.f64.round(r_sum.to_f64() / span).to_u8()
-                    dst[dat + 1] = std.f64.round(g_sum.to_f64() / span).to_u8()
-                    dst[dat + 2] = std.f64.round(b_sum.to_f64() / span).to_u8()
+                for py in 0..dh {
+                    let dat = (py * dw + pxx) * 3
+                    dst[dat] = ((r_sum + half_s) / span).to_u8()
+                    dst[dat + 1] = ((g_sum + half_s) / span).to_u8()
+                    dst[dat + 2] = ((b_sum + half_s) / span).to_u8()
                     let yi = py.to_i64()
-                    let rem_y = std.num.clamp(yi - rad, 0, ch_i - 1).to_u64()
-                    let add_y = std.num.clamp(yi + rad + 1, 0, ch_i - 1).to_u64()
-                    let rat = (rem_y * cw + pxx) * 3
-                    let aat = (add_y * cw + pxx) * 3
+                    let rem_y = std.num.clamp(yi - rad, 0, dh_i - 1).to_u64()
+                    let add_y = std.num.clamp(yi + rad + 1, 0, dh_i - 1).to_u64()
+                    let rat = (rem_y * dw + pxx) * 3
+                    let aat = (add_y * dw + pxx) * 3
                     r_sum = r_sum - src[rat].to_i64() + src[aat].to_i64()
                     g_sum = g_sum - src[rat + 1].to_i64() + src[aat + 1].to_i64()
                     b_sum = b_sum - src[rat + 2].to_i64() + src[aat + 2].to_i64()
@@ -671,10 +697,12 @@ pub fn apply_tilt_shift(mut c: Canvas, focus_y: f64, band_h: f64, strength: f64)
 
     let fy = std.f64.clamp(focus_y, 0.05, 0.95)
     let half_band = std.f64.clamp(band_h, 0.04, 0.45) * 0.5
-    let feather = std.f64.max(0.14, half_band * 1.4)
+    let feather = std.f64.max(0.16, half_band * 1.45)
     let bview = blur_a.view_of()
-    let px = c.pixels.slice_mut(0, total)
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
     let ch_f = ch.to_f64()
+    let dh_max = dh - 1
+    let dw_max = dw - 1
     for py in 0..ch {
         let yn = (py.to_f64() + 0.5) / ch_f
         let dist = std.f64.abs(yn - fy)
@@ -682,14 +710,39 @@ pub fn apply_tilt_shift(mut c: Canvas, focus_y: f64, band_h: f64, strength: f64)
             continue
         }
         let u = std.f64.clamp((dist - half_band) / feather, 0.0, 1.0)
-        // Smoothstep ramp into optical blur.
+        // Smoothstep ramp into optical blur (quantized to 0..256 for fast integer blend).
         let m = u * u * (3.0 - 2.0 * u) * s
+        let m_i = std.f64.round(m * 256.0).to_u64()
+        let keep_i = 256 - m_i
+        let y_even = (py % 2) == 0
+        let y0 = if py == 0 { 0 } else if y_even { std.num.min(py / 2 - 1, dh_max) } else { std.num.min(py / 2, dh_max) }
+        let y1 = if py == 0 { 0 } else if y_even { std.num.min(py / 2, dh_max) } else { std.num.min(py / 2 + 1, dh_max) }
+        let wy0: u64 = if y_even { 1 } else { 3 }
+        let wy1: u64 = 4 - wy0
+        let by0 = y0 * dw
+        let by1 = y1 * dw
         let row = py * cw
         for pxx in 0..cw {
+            let x_even = (pxx % 2) == 0
+            let x0 = if pxx == 0 { 0 } else if x_even { std.num.min(pxx / 2 - 1, dw_max) } else { std.num.min(pxx / 2, dw_max) }
+            let x1 = if pxx == 0 { 0 } else if x_even { std.num.min(pxx / 2, dw_max) } else { std.num.min(pxx / 2 + 1, dw_max) }
+            let wx0: u64 = if x_even { 1 } else { 3 }
+            let wx1: u64 = 4 - wx0
+            let w00 = wy0 * wx0
+            let w10 = wy0 * wx1
+            let w01 = wy1 * wx0
+            let w11 = wy1 * wx1
+            let a00 = (by0 + x0) * 3
+            let a10 = (by0 + x1) * 3
+            let a01 = (by1 + x0) * 3
+            let a11 = (by1 + x1) * 3
+            let br = (bview[a00].to_u64() * w00 + bview[a10].to_u64() * w10 + bview[a01].to_u64() * w01 + bview[a11].to_u64() * w11 + 8) >> 4
+            let bg = (bview[a00 + 1].to_u64() * w00 + bview[a10 + 1].to_u64() * w10 + bview[a01 + 1].to_u64() * w01 + bview[a11 + 1].to_u64() * w11 + 8) >> 4
+            let bb = (bview[a00 + 2].to_u64() * w00 + bview[a10 + 2].to_u64() * w10 + bview[a01 + 2].to_u64() * w01 + bview[a11 + 2].to_u64() * w11 + 8) >> 4
             let at = (row + pxx) * 3
-            px[at] = std.f64.round(std.f64.lerp(px[at].to_f64(), bview[at].to_f64(), m)).to_u8()
-            px[at + 1] = std.f64.round(std.f64.lerp(px[at + 1].to_f64(), bview[at + 1].to_f64(), m)).to_u8()
-            px[at + 2] = std.f64.round(std.f64.lerp(px[at + 2].to_f64(), bview[at + 2].to_f64(), m)).to_u8()
+            px[at] = ((px[at].to_u64() * keep_i + br * m_i + 128) >> 8).to_u8()
+            px[at + 1] = ((px[at + 1].to_u64() * keep_i + bg * m_i + 128) >> 8).to_u8()
+            px[at + 2] = ((px[at + 2].to_u64() * keep_i + bb * m_i + 128) >> 8).to_u8()
         }
     }
 }

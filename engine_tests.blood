@@ -456,5 +456,29 @@ test "v0.10 STYLES_PLAN strokes, dither, bloom, pixelate, and style pack fields"
     assert style_pack_demo_template("demo_x").contains("\"input\"")
 }
 
-
-
+test "apply_tilt_shift half-res bokeh determinism and sharp focus band" {
+    let c = canvas_new(96, 64)
+    canvas_clear(mut c, Rgb { r: 24, g: 36, b: 64 })
+    for y in 0..64 {
+        let col = if (y / 4) % 2 == 0 { Rgb { r: 240, g: 240, b: 240 } } else { Rgb { r: 16, g: 20, b: 28 } }
+        fill_rect(mut c, 0, y.to_i64(), 96, 1, rgb_opaque(col))
+    }
+    let before_mid = canvas_fnv1a_hash(c)
+    let c2 = canvas_new(96, 64)
+    canvas_clear(mut c2, Rgb { r: 24, g: 36, b: 64 })
+    for y in 0..64 {
+        let col = if (y / 4) % 2 == 0 { Rgb { r: 240, g: 240, b: 240 } } else { Rgb { r: 16, g: 20, b: 28 } }
+        fill_rect(mut c2, 0, y.to_i64(), 96, 1, rgb_opaque(col))
+    }
+    apply_tilt_shift(mut c, 0.5, 0.28, 0.94)
+    apply_tilt_shift(mut c2, 0.5, 0.28, 0.94)
+    assert canvas_fnv1a_hash(c) != before_mid
+    assert canvas_fnv1a_hash(c) == canvas_fnv1a_hash(c2)
+    // Center row (y=32, inside sharp focus band) remains unblurred.
+    let mid_px = c.pixels.view_of()
+    let at_mid = (32 * 96 + 48) * 3
+    assert mid_px[at_mid] == 240
+    // Top row (y=0, far outside focus band) is smoothly blurred between 16 and 240.
+    let top_r = mid_px[48 * 3]
+    assert top_r > 25 && top_r < 230
+}

@@ -656,8 +656,8 @@ priv fn draw_layer_inner(
             }
         }
         "dip_to_color" => {
-            let dip = 1.0 - std.f64.abs(u * 2.0 - 1.0)
-            let eased = ease_progress(dip, "glide")
+            let wave = std.f64.sin(u * std.f64.PI)
+            let eased = wave * wave
             let a = std.f64.round(eased * layer.alpha.to_f64()).to_u8()
             let col = layer_color_at(layer, Rgb { r: 8, g: 10, b: 18 }, u)
             canvas_tint(mut c, rgba(col, a), cfg.linear_blend)
