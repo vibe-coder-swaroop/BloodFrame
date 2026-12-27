@@ -471,3 +471,405 @@ pub fn canvas_tint(mut c: Canvas, col: Rgba, linear_light: bool) {
         }
     }
 }
+
+priv fn hex_digit(v: u8) -> str {
+    match v {
+        0 => "0"
+        1 => "1"
+        2 => "2"
+        3 => "3"
+        4 => "4"
+        5 => "5"
+        6 => "6"
+        7 => "7"
+        8 => "8"
+        9 => "9"
+        10 => "a"
+        11 => "b"
+        12 => "c"
+        13 => "d"
+        14 => "e"
+        _ => "f"
+    }
+}
+
+/// Formats an `Rgb` color as `#rrggbb`.
+pub fn rgb_to_hex(c: Rgb) -> str {
+    "#${hex_digit(c.r >> 4)}${hex_digit(c.r & 15)}${hex_digit(c.g >> 4)}${hex_digit(c.g & 15)}${hex_digit(c.b >> 4)}${hex_digit(c.b & 15)}"
+}
+
+/// Formats an `Rgba` color as `#rrggbbaa`.
+pub fn rgba_to_hex(c: Rgba) -> str {
+    "#${hex_digit(c.r >> 4)}${hex_digit(c.r & 15)}${hex_digit(c.g >> 4)}${hex_digit(c.g & 15)}${hex_digit(c.b >> 4)}${hex_digit(c.b & 15)}${hex_digit(c.a >> 4)}${hex_digit(c.a & 15)}"
+}
+
+/// Anti-aliased SDF rounded rectangle border (for crisp glassmorphic rims and editorial frames).
+pub fn stroke_rounded_rect(
+    mut c: Canvas,
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    radius: f64,
+    thickness: f64,
+    col: Rgba,
+) {
+    if w <= 0 || h <= 0 || thickness <= 0.0 || col.a == 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let hw = w.to_f64() * 0.5
+    let hh = h.to_f64() * 0.5
+    let r = std.f64.clamp(radius, 0.0, std.f64.min(hw, hh))
+    let cx = x.to_f64() + hw
+    let cy = y.to_f64() + hh
+    let half_t = thickness * 0.5
+    let pad = std.f64.round(half_t + 2.0).to_i64()
+
+    let x0 = std.num.max(x - pad, 0).to_u64()
+    let y0 = std.num.max(y - pad, 0).to_u64()
+    let x1 = std.num.min(std.num.max(x + w + pad + 1, 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(y + h + pad + 1, 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in y0..y1 {
+        let fy = py.to_f64() + 0.5
+        for pxx in x0..x1 {
+            let fx = pxx.to_f64() + 0.5
+            let d = std.f64.abs(rounded_box_sdf(fx, fy, cx, cy, hw, hh, r)) - half_t
+            let a = aa_coverage(d, col.a)
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Smooth soft radial glow orb (creates lush aurora/mesh backgrounds and neon halos).
+pub fn fill_glow_orb(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
+    if radius <= 1.0 || col.a == 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let x0 = std.num.max(std.f64.floor(cx - radius).to_i64(), 0).to_u64()
+    let y0 = std.num.max(std.f64.floor(cy - radius).to_i64(), 0).to_u64()
+    let x1 = std.num.min(std.num.max(std.f64.round(cx + radius + 1.0).to_i64(), 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(std.f64.round(cy + radius + 1.0).to_i64(), 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let inv_r = 1.0 / radius
+    let base_a = col.a.to_f64()
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in y0..y1 {
+        let dy = (py.to_f64() + 0.5 - cy) * inv_r
+        let dy2 = dy * dy
+        for pxx in x0..x1 {
+            let dx = (pxx.to_f64() + 0.5 - cx) * inv_r
+            let r2 = dx * dx + dy2
+            if r2 >= 1.0 {
+                continue
+            }
+            let t = 1.0 - r2
+            // Smooth cubic falloff avoids harsh circular bands.
+            let w = t * t * t
+            let a = std.f64.round(w * base_a).to_u64()
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Sleek frosted glass card: soft shadow + translucent fill + top sheen + specular border.
+pub fn fill_glass_card(
+    mut c: Canvas,
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    radius: f64,
+    theme: StyleTheme,
+) {
+    if w <= 0 || h <= 0 {
+        return
+    }
+    let shadow_a: u8 = if theme.is_light { 42 } else { 118 }
+    fill_drop_shadow(mut c, x + 4, y + 10, w, h, radius, 20.0, Rgba { r: 6, g: 8, b: 18, a: shadow_a })
+    fill_rounded_rect(mut c, x, y, w, h, radius, rgba(theme.card_bg, theme.card_alpha))
+    if !theme.is_light && h > 20 {
+        let sheen_h = std.num.max(h / 3, 14)
+        fill_rounded_rect(mut c, x + 2, y + 2, std.num.max(w - 4, 4), sheen_h, radius * 0.85, Rgba { r: 255, g: 255, b: 255, a: 18 })
+    }
+    stroke_rounded_rect(mut c, x, y, w, h, radius, 1.5, rgba(theme.card_border, theme.card_border_alpha))
+}
+
+/// Anti-aliased SDF rounded rectangle rotated by `angle_deg` around `(cx, cy)`.
+pub fn fill_rotated_rect(
+    mut c: Canvas,
+    cx: f64,
+    cy: f64,
+    w: f64,
+    h: f64,
+    radius: f64,
+    angle_deg: f64,
+    col: Rgba,
+) {
+    if w <= 0.0 || h <= 0.0 || col.a == 0 {
+        return
+    }
+    let rad = angle_deg * std.f64.PI / 180.0
+    let cs = std.f64.cos(-rad)
+    let sn = std.f64.sin(-rad)
+    let hw = w * 0.5
+    let hh = h * 0.5
+    let bound = std.f64.hypot(hw, hh) + 2.0
+    let r = std.f64.clamp(radius, 0.0, std.f64.min(hw, hh))
+    let cw = c.width
+    let ch = c.height
+    let x0 = std.num.max(std.f64.floor(cx - bound).to_i64(), 0).to_u64()
+    let y0 = std.num.max(std.f64.floor(cy - bound).to_i64(), 0).to_u64()
+    let x1 = std.num.min(std.num.max(std.f64.round(cx + bound + 1.0).to_i64(), 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(std.f64.round(cy + bound + 1.0).to_i64(), 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in y0..y1 {
+        let dy = py.to_f64() + 0.5 - cy
+        for pxx in x0..x1 {
+            let dx = pxx.to_f64() + 0.5 - cx
+            let lx = dx * cs - dy * sn
+            let ly = dx * sn + dy * cs
+            let d = rounded_box_sdf(lx, ly, 0.0, 0.0, hw, hh, r)
+            let a = aa_coverage(d, col.a)
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Anti-aliased circular arc / radial progress ring with round caps.
+pub fn stroke_arc(
+    mut c: Canvas,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    thickness: f64,
+    start_deg: f64,
+    sweep_deg: f64,
+    col: Rgba,
+) {
+    if radius <= 0.0 || thickness <= 0.0 || sweep_deg <= 0.1 || col.a == 0 {
+        return
+    }
+    let clamped_sweep = std.f64.min(sweep_deg, 360.0)
+    let half_t = thickness * 0.5
+    let outer = radius + half_t + 2.0
+    let cw = c.width
+    let ch = c.height
+    let x0 = std.num.max(std.f64.floor(cx - outer).to_i64(), 0).to_u64()
+    let y0 = std.num.max(std.f64.floor(cy - outer).to_i64(), 0).to_u64()
+    let x1 = std.num.min(std.num.max(std.f64.round(cx + outer + 1.0).to_i64(), 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(std.f64.round(cy + outer + 1.0).to_i64(), 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let start_rad = start_deg * std.f64.PI / 180.0
+    let end_rad = (start_deg + clamped_sweep) * std.f64.PI / 180.0
+    let cap_sx = cx + std.f64.cos(start_rad) * radius
+    let cap_sy = cy + std.f64.sin(start_rad) * radius
+    let cap_ex = cx + std.f64.cos(end_rad) * radius
+    let cap_ey = cy + std.f64.sin(end_rad) * radius
+    let full = clamped_sweep >= 359.9
+
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in y0..y1 {
+        let fy = py.to_f64() + 0.5
+        let dy = fy - cy
+        for pxx in x0..x1 {
+            let fx = pxx.to_f64() + 0.5
+            let dx = fx - cx
+            let r = std.f64.sqrt(dx * dx + dy * dy)
+            let ring_d = std.f64.abs(r - radius) - half_t
+            let d = if full {
+                ring_d
+            } else {
+                let ang = std.f64.atan2(dy, dx)
+                let rel = std.f64.rem_euclid((ang - start_rad) * 180.0 / std.f64.PI, 360.0)
+                if rel <= clamped_sweep {
+                    ring_d
+                } else {
+                    let ds = std.f64.hypot(fx - cap_sx, fy - cap_sy) - half_t
+                    let de = std.f64.hypot(fx - cap_ex, fy - cap_ey) - half_t
+                    std.f64.min(ds, de)
+                }
+            }
+            let a = aa_coverage(d, col.a)
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Smooth organic filled wave ribbon sweeping along the bottom of the frame.
+pub fn fill_wave_ribbon(
+    mut c: Canvas,
+    base_y: f64,
+    amp: f64,
+    freq: f64,
+    phase: f64,
+    col: Rgba,
+) {
+    if col.a == 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let cw_f = cw.to_f64()
+    for pxx in 0..cw {
+        let x_norm = pxx.to_f64() / cw_f
+        let wy = base_y
+            + std.f64.sin(x_norm * freq * std.f64.TAU + phase) * amp
+            + std.f64.sin(x_norm * freq * 1.9 * std.f64.TAU - phase * 0.65) * (amp * 0.35)
+        let y_start = std.num.max(std.f64.floor(wy - 1.5).to_i64(), 0).to_u64()
+        for py in y_start..ch {
+            let fy = py.to_f64() + 0.5
+            let d = wy - fy
+            let a = aa_coverage(d, col.a)
+            if a > 0 {
+                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            }
+        }
+    }
+}
+
+/// Composites a straight-RGBA8 bitmap clipped horizontally to `reveal_frac in [0, 1]`
+/// (powers silky non-boxy text wipes and smooth typewriter reveals).
+pub fn blit_rgba_reveal(
+    mut c: Canvas,
+    src_w: u64,
+    src_h: u64,
+    src_px: [u8],
+    dst_x: i64,
+    dst_y: i64,
+    dst_w: i64,
+    dst_h: i64,
+    reveal_frac: f64,
+    alpha_scale: u8,
+    linear_light: bool,
+) {
+    if reveal_frac <= 0.001 || alpha_scale == 0 {
+        return
+    }
+    if reveal_frac >= 0.999 {
+        blit_rgba(mut c, src_w, src_h, src_px, dst_x, dst_y, dst_w, dst_h, alpha_scale, linear_light)
+        return
+    }
+    let clip_w = std.f64.round(dst_w.to_f64() * std.f64.clamp(reveal_frac, 0.0, 1.0)).to_i64()
+    if clip_w <= 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let x0 = std.num.max(dst_x, 0).to_u64()
+    let y0 = std.num.max(dst_y, 0).to_u64()
+    let x1 = std.num.min(std.num.max(dst_x + clip_w, 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(dst_y + dst_h, 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let dw_f = dst_w.to_f64()
+    let dh_f = dst_h.to_f64()
+    let sw_f = src_w.to_f64()
+    let sh_f = src_h.to_f64()
+    let scale_a = alpha_scale.to_u64()
+    let feather = 14.0
+    let right_edge = (dst_x + clip_w).to_f64()
+
+    for py in y0..y1 {
+        let v = ((py.to_i64() - dst_y).to_f64() + 0.5) / dh_f
+        let sy = std.num.min(std.f64.floor(std.f64.max(v, 0.0) * sh_f).to_u64(), src_h - 1)
+        for pxx in x0..x1 {
+            let u = ((pxx.to_i64() - dst_x).to_f64() + 0.5) / dw_f
+            let sx = std.num.min(std.f64.floor(std.f64.max(u, 0.0) * sw_f).to_u64(), src_w - 1)
+            let sat = (sy * src_w + sx) * 4
+            let edge_t = std.f64.clamp((right_edge - pxx.to_f64()) / feather, 0.0, 1.0)
+            let a = std.f64.round(src_px[sat + 3].to_f64() * (scale_a.to_f64() / 255.0) * edge_t).to_u64()
+            if a == 0 {
+                continue
+            }
+            if linear_light {
+                blend_pixel_linear(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+            } else {
+                blend_pixel(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+            }
+        }
+    }
+}
+
+/// Soft cinematic vignette around the frame edges (`strength in 0..=1`).
+pub fn apply_vignette(mut c: Canvas, strength: f64) {
+    let s = std.f64.clamp(strength, 0.0, 0.85)
+    if s <= 0.005 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let cx = cw.to_f64() * 0.5
+    let cy = ch.to_f64() * 0.5
+    let inv_rx = 1.0 / (cx * 1.15)
+    let inv_ry = 1.0 / (cy * 1.15)
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in 0..ch {
+        let dy = (py.to_f64() + 0.5 - cy) * inv_ry
+        let dy2 = dy * dy
+        for pxx in 0..cw {
+            let dx = (pxx.to_f64() + 0.5 - cx) * inv_rx
+            let d2 = dx * dx + dy2
+            let mul = std.f64.clamp(1.0 - s * d2 * d2, 0.2, 1.0)
+            if mul < 0.999 {
+                let at = (py * cw + pxx) * 3
+                px[at] = std.f64.round(px[at].to_f64() * mul).to_u8()
+                px[at + 1] = std.f64.round(px[at + 1].to_f64() * mul).to_u8()
+                px[at + 2] = std.f64.round(px[at + 2].to_f64() * mul).to_u8()
+            }
+        }
+    }
+}
+
+/// Deterministic subtle film/paper grain seeded by `frame` (breaks flat gradient banding).
+pub fn apply_grain(mut c: Canvas, amount: f64, frame: u64) {
+    let a = std.f64.clamp(amount, 0.0, 0.12)
+    if a <= 0.001 {
+        return
+    }
+    let amp = std.f64.round(a * 255.0).to_i64()
+    if amp <= 0 {
+        return
+    }
+    let span = amp * 2 + 1
+    let cw = c.width
+    let ch = c.height
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let seed_f = frame.wrapping_mul(2654435761)
+    for py in 0..ch {
+        let row_h = py.wrapping_mul(374761393) ^ seed_f
+        for pxx in 0..cw {
+            let h = (pxx.wrapping_mul(668265263) ^ row_h) >> 11
+            let n = (h % span.to_u64()).to_i64() - amp
+            let at = (py * cw + pxx) * 3
+            px[at] = std.num.clamp(px[at].to_i64() + n, 0, 255).to_u8()
+            px[at + 1] = std.num.clamp(px[at + 1].to_i64() + n, 0, 255).to_u8()
+            px[at + 2] = std.num.clamp(px[at + 2].to_i64() + n, 0, 255).to_u8()
+        }
+    }
+}

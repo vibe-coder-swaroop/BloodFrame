@@ -1,0 +1,349 @@
+namespace engine
+
+/// One pre-rendered Pango/HarfBuzz/Cairo text sprite loaded into memory.
+pub struct TextSprite {
+    pub key: str
+    pub width: u64
+    pub height: u64
+    pub pad: u64
+    pub pixels: Vec<u8>
+}
+
+pub struct TextSprites {
+    pub items: Vec<TextSprite>
+}
+
+pub fn empty_text_sprites() -> TextSprites {
+    TextSprites { items: [] }
+}
+
+pub fn find_sprite(sprites: TextSprites, key: str) -> Option<u64> {
+    for i in 0..sprites.items.len() {
+        if sprites.items[i].key == key {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+priv fn escape_manifest_text(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\r", "").replace("\n", "\\n").replace("\t", "\\t")
+}
+
+priv fn resolve_hex(spec: str, fallback: Rgb) -> str {
+    if !spec.is_empty() {
+        match parse_css_color(spec) {
+            .Some(c) => return rgb_to_hex(c)
+            .None => {}
+        }
+    }
+    rgb_to_hex(fallback)
+}
+
+priv fn append_job(
+    mut out: str,
+    cache_dir: str,
+    key: str,
+    text: str,
+    font: str,
+    weight: u64,
+    font_style: str,
+    size_px: u64,
+    letter_spacing: f64,
+    line_height: f64,
+    max_width: u64,
+    align: str,
+    color_hex: str,
+    grad_end_hex: str,
+    grad_angle: f64,
+    stroke_hex: str,
+    stroke_width: f64,
+    shadow_hex: str,
+    shadow_blur: u64,
+    shadow_x: i64,
+    shadow_y: i64,
+) {
+    if text.is_empty() {
+        return
+    }
+    let clean_style = if font_style.is_empty() { "normal" } else { font_style }
+    let clean_align = if align.is_empty() { "left" } else { align }
+    let safe_weight = if weight > 0 { weight } else { 600 }
+    let safe_size = if size_px > 0 { size_px } else { 32 }
+    out.push("key=${key}\n")
+    out.push("out=${cache_dir}/${key}.png\n")
+    out.push("font=${font}\n")
+    out.push("weight=${safe_weight}\n")
+    out.push("style=${clean_style}\n")
+    out.push("size=${safe_size}\n")
+    out.push("letter_spacing=${letter_spacing}\n")
+    out.push("line_height=${line_height}\n")
+    out.push("max_width=${max_width}\n")
+    out.push("align=${clean_align}\n")
+    out.push("color=${color_hex}\n")
+    if !grad_end_hex.is_empty() {
+        out.push("grad_end=${grad_end_hex}\n")
+        out.push("grad_angle=${grad_angle}\n")
+    }
+    if !stroke_hex.is_empty() && stroke_width > 0.0 {
+        out.push("stroke_color=${stroke_hex}\n")
+        out.push("stroke_width=${stroke_width}\n")
+    }
+    if !shadow_hex.is_empty() {
+        out.push("shadow_color=${shadow_hex}\n")
+        out.push("shadow_blur=${shadow_blur}\n")
+        out.push("shadow_x=${shadow_x}\n")
+        out.push("shadow_y=${shadow_y}\n")
+    }
+    out.push("text=${escape_manifest_text(text)}\n")
+    out.push("---\n")
+}
+
+/// Emits the complete `tools/text_bridge` manifest covering every layer text run and caption.
+pub fn build_text_manifest(cfg: Config, caps: Vec<Caption>, cache_dir: str) -> str {
+    let out = ""
+    let theme = cfg_theme(cfg)
+    let accent = cfg_accent(cfg)
+    let secondary = cfg_secondary(cfg)
+    let text_col = cfg_text_color(cfg)
+    let disp_font = cfg_display_font(cfg)
+    let body_font = cfg_body_font(cfg)
+    let def_shadow = if theme.is_light { "" } else { "#00000088" }
+
+    for i in 0..cfg.layers.len() {
+        let layer = cfg.layers[i]
+        let l_font = if !layer.font.is_empty() { layer.font } else { disp_font }
+        let l_body_font = if !layer.font.is_empty() { layer.font } else { body_font }
+        let l_col = resolve_hex(layer.color_hex, layer_color(layer, text_col))
+        let l_grad = if !layer.grad_end_hex.is_empty() { resolve_hex(layer.grad_end_hex, secondary) } else { "" }
+        let l_stroke = if !layer.stroke_hex.is_empty() { resolve_hex(layer.stroke_hex, Rgb { r: 0, g: 0, b: 0 }) } else { "" }
+        let l_shadow = if !layer.shadow_hex.is_empty() { layer.shadow_hex } else { def_shadow }
+
+        match layer.kind {
+            "rich_text" | "typewriter" | "text" => {
+                let sz = if layer.size > 0 {
+                    if layer.size <= 10 && layer.kind != "rich_text" { layer.size * 9 } else { layer.size }
+                } else {
+                    44
+                }
+                let wt = if layer.weight > 0 { layer.weight } else { 800 }
+                let blur = if layer.shadow_blur > 0 { layer.shadow_blur } else if !l_shadow.is_empty() { 8 } else { 0 }
+                append_job(
+                    mut out, cache_dir, "l${i}_title", layer.title, l_font, wt, layer.font_style, sz,
+                    layer.letter_spacing, layer.line_height, layer.max_width, layer.align,
+                    l_col, l_grad, layer.grad_angle, l_stroke, layer.stroke_width,
+                    l_shadow, blur, layer.shadow_x, if layer.shadow_y != 0 { layer.shadow_y } else { 4 },
+                )
+                if !layer.subtitle.is_empty() {
+                    let sub_sz = std.num.max(sz / 2, 18)
+                    append_job(
+                        mut out, cache_dir, "l${i}_sub", layer.subtitle, l_body_font, 500, "normal", sub_sz,
+                        0.2, 1.25, layer.max_width, layer.align,
+                        rgb_to_hex(theme.muted_text), "", 0.0, "", 0.0,
+                        "", 0, 0, 0,
+                    )
+                }
+            }
+            "lower_third" => {
+                let t_sz = if layer.size > 10 { layer.size } else if layer.size > 0 { layer.size * 8 } else { 24 }
+                let s_sz = std.num.max((t_sz * 72) / 100, 15)
+                append_job(
+                    mut out, cache_dir, "l${i}_title", layer.title, l_font, 800, "normal", t_sz,
+                    1.2, 1.15, 0, "left",
+                    rgb_to_hex(accent), "", 0.0, "", 0.0, "", 0, 0, 0,
+                )
+                append_job(
+                    mut out, cache_dir, "l${i}_sub", layer.subtitle, l_body_font, 500, "normal", s_sz,
+                    0.2, 1.2, 0, "left",
+                    rgb_to_hex(text_col), "", 0.0, "", 0.0, "", 0, 0, 0,
+                )
+            }
+            "glass_card" | "rotated_card" => {
+                let t_sz = if layer.size > 10 { layer.size } else { 26 }
+                let s_sz = std.num.max((t_sz * 68) / 100, 15)
+                append_job(
+                    mut out, cache_dir, "l${i}_title", layer.title, l_font, 700, "normal", t_sz,
+                    0.0, 1.18, if layer.w > 48 { (layer.w - 48).to_u64() } else { 0 }, layer.align,
+                    l_col, l_grad, layer.grad_angle, "", 0.0, "", 0, 0, 0,
+                )
+                append_job(
+                    mut out, cache_dir, "l${i}_sub", layer.subtitle, l_body_font, 400, layer.font_style, s_sz,
+                    0.0, 1.3, if layer.w > 48 { (layer.w - 48).to_u64() } else { 0 }, layer.align,
+                    rgb_to_hex(theme.muted_text), "", 0.0, "", 0.0, "", 0, 0, 0,
+                )
+            }
+            "badge" => {
+                let b_sz = if layer.size > 8 { layer.size } else { 15 }
+                let b_col = if theme.is_light { rgb_to_hex(text_col) } else { "#ffffff" }
+                append_job(
+                    mut out, cache_dir, "l${i}_title", layer.title, l_font, 700, "normal", b_sz,
+                    1.0, 1.1, 0, "center",
+                    b_col, "", 0.0, "", 0.0, "", 0, 0, 0,
+                )
+            }
+            "ring_chart" => {
+                let pct = std.f64.round(std.f64.clamp(layer.value, 0.0, 100.0)).to_u64()
+                let v_sz = if layer.size > 10 { layer.size } else { 38 }
+                append_job(
+                    mut out, cache_dir, "l${i}_val", "${pct}%", l_font, 800, "normal", v_sz,
+                    -0.5, 1.0, 0, "center",
+                    rgb_to_hex(text_col), "", 0.0, "", 0.0, "", 0, 0, 0,
+                )
+                if !layer.title.is_empty() {
+                    append_job(
+                        mut out, cache_dir, "l${i}_title", layer.title, l_body_font, 600, "normal", 16,
+                        0.6, 1.1, 0, "center",
+                        rgb_to_hex(theme.muted_text), "", 0.0, "", 0.0, "", 0, 0, 0,
+                    )
+                }
+            }
+            "bar_chart" | "line_chart" => {
+                let lbl_sz: u64 = if layer.size > 8 { layer.size } else { 18 }
+                for b in 0..layer.bars.len() {
+                    append_job(
+                        mut out, cache_dir, "l${i}_bl${b}", layer.bars[b].label, l_body_font, 600, "normal", lbl_sz,
+                        0.4, 1.0, 0, "center",
+                        rgb_to_hex(theme.muted_text), "", 0.0, "", 0.0, "", 0, 0, 0,
+                    )
+                    append_job(
+                        mut out, cache_dir, "l${i}_bv${b}", u64_to_str(layer.bars[b].value), l_font, 700, "normal", lbl_sz,
+                        0.0, 1.0, 0, "center",
+                        rgb_to_hex(text_col), "", 0.0, "", 0.0, "", 0, 0, 0,
+                    )
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if cfg.captions_burn_in {
+        for c in 0..caps.len() {
+            append_job(
+                mut out, cache_dir, "cap_${c}", caps[c].text, body_font, 600, "normal", 22,
+                0.2, 1.2, (cfg.width * 75) / 100, "center",
+                "#f8fafc", "", 0.0, "", 0.0, "#00000088", 4, 0, 2,
+            )
+        }
+    }
+    out
+}
+
+/// Loads all PNG text sprites listed in `<cache_dir>/metrics.tsv` into memory.
+pub fn load_text_sprites(cache_dir: str) -> TextSprites needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, image.Error } {
+    if cache_dir.is_empty() {
+        return empty_text_sprites()
+    }
+    let metrics_path = "${cache_dir}/metrics.tsv"
+    if !std.sys.Fs.exists(metrics_path)? {
+        return empty_text_sprites()
+    }
+    let tsv = std.sys.Fs.read_text(metrics_path)?
+    let lines = tsv.lines()
+    let items: Vec<TextSprite> = []
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() {
+            continue
+        }
+        let cols = line.split("\t")
+        if cols.len() < 4 {
+            continue
+        }
+        let key = cols[0].clone()
+        let pad = try {
+            std.num.parse_u64(cols[3])?
+        } catch {
+            std.Malformed { .. } | std.Overflow { .. } => 0
+        }
+        let png_path = "${cache_dir}/${key}.png"
+        if !std.sys.Fs.exists(png_path)? {
+            continue
+        }
+        let raw = std.sys.Fs.read(png_path)?
+        let img = image.decode(raw.view_of(), image.Caps.default())?
+        items.push(TextSprite {
+            key,
+            width: img.w.to_u64(),
+            height: img.h.to_u64(),
+            pad,
+            pixels: move img.pixels,
+        })
+    }
+    TextSprites { items }
+}
+
+/// Draws a pre-rendered text sprite anchored at its visual (padding-compensated) top-left `(x, y)`
+/// with optional alignment offset and entrance animation (`fade`, `slide_up`, `pop`, `wipe_left`, `typewriter`, `none`).
+pub fn draw_text_sprite(
+    mut c: Canvas,
+    sprites: TextSprites,
+    key: str,
+    x: i64,
+    y: i64,
+    align: str,
+    anim: str,
+    local_s: f64,
+    dur_s: f64,
+    alpha_scale: u8,
+    linear_light: bool,
+) -> bool {
+    let idx = match find_sprite(sprites, key) {
+        .Some(i) => i
+        .None => return false
+    }
+    let sp = sprites.items[idx]
+    let vis_w = if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }
+    let base_x = if align == "center" {
+        x - (vis_w / 2).to_i64()
+    } else if align == "right" {
+        x - vis_w.to_i64()
+    } else {
+        x
+    }
+    let draw_x = base_x - sp.pad.to_i64()
+    let draw_y = y - sp.pad.to_i64()
+    let eff_a = alpha_scale
+    let dy: i64 = 0
+    let reveal: f64 = 1.0
+    let scale: f64 = 1.0
+
+    match anim {
+        "slide_up" => {
+            let p = spring_progress(local_s, "morph")
+            dy = std.f64.round((1.0 - p) * 28.0).to_i64()
+            let fa = std.f64.clamp(local_s / 0.35, 0.0, 1.0)
+            eff_a = std.f64.round(fa * alpha_scale.to_f64()).to_u8()
+        }
+        "fade" => {
+            let fa = ease_progress(std.f64.clamp(local_s / 0.45, 0.0, 1.0), "glide")
+            eff_a = std.f64.round(fa * alpha_scale.to_f64()).to_u8()
+        }
+        "pop" | "bounce" => {
+            let p = spring_progress(local_s, "pop")
+            scale = std.f64.clamp(0.7 + 0.3 * p, 0.5, 1.25)
+            let fa = std.f64.clamp(local_s / 0.2, 0.0, 1.0)
+            eff_a = std.f64.round(fa * alpha_scale.to_f64()).to_u8()
+        }
+        "wipe_left" => {
+            let u = std.f64.clamp(local_s / std.f64.min(0.85, std.f64.max(dur_s * 0.4, 0.2)), 0.0, 1.0)
+            reveal = ease_progress(u, "glide")
+        }
+        "typewriter" => {
+            let u = std.f64.clamp(local_s / std.f64.min(1.4, std.f64.max(dur_s * 0.5, 0.3)), 0.0, 1.0)
+            reveal = u
+        }
+        _ => {}
+    }
+
+    let dw = std.num.max(1, std.f64.round(sp.width.to_f64() * scale).to_i64())
+    let dh = std.num.max(1, std.f64.round(sp.height.to_f64() * scale).to_i64())
+    let fx = draw_x - (dw - sp.width.to_i64()) / 2
+    let fy = draw_y + dy - (dh - sp.height.to_i64()) / 2
+
+    if reveal < 0.999 {
+        blit_rgba_reveal(mut c, sp.width, sp.height, sp.pixels.view_of(), fx, fy, dw, dh, reveal, eff_a, linear_light)
+    } else {
+        blit_rgba(mut c, sp.width, sp.height, sp.pixels.view_of(), fx, fy, dw, dh, eff_a, linear_light)
+    }
+    true
+}

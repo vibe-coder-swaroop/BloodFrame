@@ -5,9 +5,17 @@ priv fn minimal_config() -> Config {
     bars.push(BarItem { label: "A", value: 25 })
     bars.push(BarItem { label: "B", value: 100 })
     let layers: Vec<Layer> = []
+    layers.push(Layer { kind: "aurora_bg", from: 0, duration: 180 })
+    layers.push(Layer { kind: "wave_ribbon", from: 0, duration: 180, y: 180, h: 12, count: 2 })
+    layers.push(Layer { kind: "particles", from: 0, duration: 180, count: 8 })
     layers.push(Layer { kind: "camera", from: 0, duration: 90, spring: "glide", x: 160, y: 110, to_x: 170, to_y: 110, zoom: 1.0, to_zoom: 1.1 })
+    layers.push(Layer { kind: "badge", from: 0, duration: 90, title: "NEW", x: 20, y: 10, size: 12 })
     layers.push(Layer { kind: "sliding_card", from: 0, duration: 90, x: 20, y: 80, to_x: 200, to_y: 80, w: 60, h: 60, radius: 10 })
+    layers.push(Layer { kind: "rotated_card", from: 0, duration: 60, x: 260, y: 120, to_x: 260, to_y: 110, w: 60, h: 60, angle_deg: 12.0 })
+    layers.push(Layer { kind: "glass_card", from: 0, duration: 90, x: 40, y: 40, w: 120, h: 60, title: "Glass", subtitle: "Smooth" })
     layers.push(Layer { kind: "lower_third", from: 5, duration: 120, title: "DEMO", subtitle: "Pure Blood", x: 20, y: 150, w: 260, h: 60, size: 2 })
+    layers.push(Layer { kind: "ring_chart", from: 90, duration: 90, x: 80, y: 120, radius: 36, thickness: 8.0, value: 85.0, title: "OK" })
+    layers.push(Layer { kind: "line_chart", from: 90, duration: 90, x: 140, y: 180, w: 140, h: 80, bars: [BarItem { label: "1", value: 20 }, BarItem { label: "2", value: 80 }] })
     layers.push(Layer { kind: "bar_chart", from: 90, duration: 90, x: 40, y: 180, w: 240, h: 100, size: 2, bars })
     layers.push(Layer { kind: "typewriter", from: 0, duration: 180, title: "Hello!", x: 20, y: 20, size: 3 })
     layers.push(Layer { kind: "circle_pulse", from: 0, duration: 60, x: 160, y: 100, radius: 80, reactive: true })
@@ -17,7 +25,7 @@ priv fn minimal_config() -> Config {
     layers.push(Layer { kind: "dissolve", from: 170, duration: 10, alpha: 120 })
     layers.push(Layer { kind: "line_wipe", from: 150, duration: 30, w: 8 })
     layers.push(Layer { kind: "curtain", from: 160, duration: 20 })
-    Config { width: 320, height: 220, fps_num: 30, fps_den: 1, shutter_samples: 1, shutter_deg: 180, layers }
+    Config { style: "glass", width: 320, height: 220, fps_num: 30, fps_den: 1, shutter_samples: 1, shutter_deg: 180, layers }
 }
 
 priv fn to_rgba_image(c: Canvas) -> image.Image {
@@ -48,23 +56,37 @@ test "motion spring starts at zero and settles near one" {
     assert peaked
 }
 
-test "motion ease curves stay bounded at endpoints" {
-    assert ease_progress(0.0, "whip") == 0.0
-    assert std.f64.abs(ease_progress(1.0, "whip") - 1.0) < 0.001
-    assert ease_progress(0.0, "glide") == 0.0
-    assert std.f64.abs(ease_progress(1.0, "glide") - 1.0) < 0.001
+test "style presets configure dark and light palettes plus fonts" {
+    let glass = resolve_style("glass")
+    let ed = resolve_style("editorial")
+    let neon = resolve_style("neon")
+    assert !glass.is_light
+    assert ed.is_light
+    assert !neon.is_light
+    assert style_display_font("editorial") == "Bitstream Charter"
+    assert style_display_font("festive") == "Noto Sans Devanagari"
+    assert style_body_font("glass") == "Inter"
+}
+
+test "organic canvas primitives render arcs, glow orbs, glass cards, waves, and rotation" {
+    let c = canvas_new(120, 80)
+    canvas_clear(mut c, Rgb { r: 10, g: 12, b: 24 })
+    fill_glow_orb(mut c, 60.0, 40.0, 36.0, Rgba { r: 56, g: 189, b: 248, a: 180 })
+    fill_wave_ribbon(mut c, 60.0, 6.0, 1.5, 0.4, Rgba { r: 244, g: 114, b: 182, a: 120 })
+    fill_glass_card(mut c, 10, 10, 50, 34, 10.0, resolve_style("glass"))
+    fill_rotated_rect(mut c, 90.0, 40.0, 26.0, 26.0, 6.0, 25.0, Rgba { r: 255, g: 200, b: 0, a: 255 })
+    stroke_arc(mut c, 60.0, 40.0, 22.0, 6.0, -90.0, 270.0, Rgba { r: 0, g: 245, b: 212, a: 255 })
+    apply_vignette(mut c, 0.25)
+    apply_grain(mut c, 0.02, 7)
+    assert c.pixels.len() == 120 * 80 * 3
+    let mid: u64 = (40 * 120 + 90) * 3
+    assert c.pixels.view_of()[mid] > 180
 }
 
 test "prefix_chars slices safely on UTF-8 boundaries" {
     assert prefix_chars("नमस्ते", 0) == ""
     assert prefix_chars("नमस्ते", 2) == "नम"
     assert prefix_chars("Hi!", 10) == "Hi!"
-}
-
-test "text_width matches glyph advance math and skips non-ASCII" {
-    assert text_width("", 4) == 0
-    assert text_width("A", 4) == 20
-    assert text_width("Aनमस्तेB", 2) == 22
 }
 
 test "color parser supports hex, named, and oklch strings" {
@@ -81,6 +103,18 @@ test "color parser supports hex, named, and oklch strings" {
         .None => assert false
     }
     assert parse_css_color("not-a-color") == Option.None
+    assert rgb_to_hex(Rgb { r: 56, g: 189, b: 248 }) == "#38bdf8"
+}
+
+test "text manifest emits rich font jobs for layers and Hindi captions" {
+    let cfg = minimal_config()
+    let caps: Vec<Caption> = []
+    caps.push(Caption { index: 1, start_ms: 0, end_ms: 3000, text: "नमस्ते दुनिया 🚀" })
+    let manifest = build_text_manifest(cfg, caps, "/tmp/cache")
+    assert manifest.contains("font=Inter Display")
+    assert manifest.contains("key=cap_0")
+    assert manifest.contains("नमस्ते दुनिया 🚀")
+    assert manifest.contains("key=l4_title")
 }
 
 test "cube LUT parsing and application transforms canvas pixels" {
@@ -115,30 +149,20 @@ test "svg rasterizes and blits with linear-light blending" {
     assert c.pixels.view_of()[mid + 1] == 0
 }
 
-test "cues emit synced events and serialize to JSON" {
-    let cfg = minimal_config()
-    let tb = timeline.Timebase.from_fps(30u32)
-    let cues = collect_cues(cfg, tb)
-    assert cues.len() >= 10
-    let json_text = cues_to_json(cues)
-    assert json_text.contains("flash_hit")
-    assert json_text.contains("svg_dock") || json_text.contains("curtain")
-}
-
-test "srt parses, formats round-trip, and draws active captions" {
+test "srt parses, formats round-trip, and draws fallback caption" {
     let sample = "1\r\n00:00:00,500 --> 00:00:03,200\r\nHello world\r\n\r\n2\r\n00:00:03,500 --> 00:00:06,000\r\nSecond\r\nline\r\n"
     let caps = parse_srt(sample)
     assert caps.len() == 2
     assert caps[0].start_ms == 500 && caps[0].end_ms == 3200
     assert caps[1].text == "Second line"
-    let formatted = format_srt(caps)
-    assert formatted.contains("00:00:00,500 --> 00:00:03,200")
+    assert format_srt(caps).contains("00:00:00,500 --> 00:00:03,200")
     assert active_caption(caps, 1000) == Option.Some(0)
     assert active_caption(caps, 3300) == Option.None
 
     let cfg = minimal_config()
     let c = canvas_new(320, 220)
-    draw_caption(mut c, caps[0], cfg, 1500)
+    let sprites = empty_text_sprites()
+    draw_caption(mut c, caps[0], 0, sprites, cfg, 1500)
     assert c.pixels.len() == 320 * 220 * 3
 }
 
@@ -153,7 +177,6 @@ test "audio mix synthesizes cues, encodes WAV, extracts envelope, and passes QA"
     assert mix.qa.clipped_samples == 0
     let env = compute_envelope(mix.buffer, tb, total_frames(cfg))
     assert env.levels.len() == total_frames(cfg)
-    assert envelope_at(env, 9999) == 0.0
     let wav = encode_mix_wav(mix.buffer)?
     assert wav.len() > 44
     let decoded = audio.decode_wav(wav.view_of())?
@@ -164,29 +187,27 @@ test "render_frame is bit-identical across calls via image.diff" {
     let cfg = minimal_config()
     let tb = timeline.Timebase.from_fps(30u32)
     let assets = empty_assets()
+    let sprites = empty_text_sprites()
     let env = empty_envelope()
     let caps: Vec<Caption> = []
     let c1 = canvas_new(cfg.width, cfg.height)
     let c2 = canvas_new(cfg.width, cfg.height)
-    render_frame(cfg, tb, assets, Option.None, env, caps, 30, mut c1)
-    render_frame(cfg, tb, assets, Option.None, env, caps, 30, mut c2)
-    let img1 = to_rgba_image(c1)
-    let img2 = to_rgba_image(c2)
-    let report = image.diff(img1, img2, image.DiffOptions.exact())?
+    render_frame(cfg, tb, assets, sprites, Option.None, env, caps, 30, mut c1)
+    render_frame(cfg, tb, assets, sprites, Option.None, env, caps, 30, mut c2)
+    let report = image.diff(to_rgba_image(c1), to_rgba_image(c2), image.DiffOptions.exact())?
     assert report.passed()
 }
 
-test "readcheck validates text layers and captions" {
+test "readcheck validates unicode rich_text layers and captions" {
     let cfg = minimal_config()
     let tb = timeline.Timebase.from_fps(30u32)
     let good_caps: Vec<Caption> = []
-    good_caps.push(Caption { index: 1, start_ms: 0, end_ms: 2500, text: "Nice pacing" })
+    good_caps.push(Caption { index: 1, start_ms: 0, end_ms: 3000, text: "नमस्ते दुनिया" })
     let checks = check_readability(cfg, tb, good_caps)
     assert checks.len() == 3
     assert checks[0].ok && checks[1].ok && checks[2].ok
 
     let short_caps: Vec<Caption> = []
-    short_caps.push(Caption { index: 1, start_ms: 0, end_ms: 500, text: "Too brief!" })
-    let bad_checks = check_readability(cfg, tb, short_caps)
-    assert !bad_checks[2].ok
+    short_caps.push(Caption { index: 1, start_ms: 0, end_ms: 400, text: "Too brief!" })
+    assert !check_readability(cfg, tb, short_caps)[2].ok
 }

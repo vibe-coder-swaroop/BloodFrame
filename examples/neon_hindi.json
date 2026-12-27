@@ -1,0 +1,62 @@
+{
+  "style": "neon",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": false,
+  "captions_burn_in": false,
+  "layers": [
+    { "kind": "aurora_bg", "from": 0, "duration": 120 },
+    { "kind": "wave_ribbon", "from": 0, "duration": 120, "y": 560, "h": 34, "count": 3, "alpha": 170 },
+    { "kind": "particles", "from": 0, "duration": 120, "count": 30, "alpha": 200 },
+    { "kind": "badge", "from": 0, "duration": 120, "title": "HINDI + NEON HUD", "x": 90, "y": 86, "size": 14 },
+    {
+      "kind": "rich_text",
+      "from": 0,
+      "duration": 120,
+      "font": "Noto Sans Devanagari",
+      "weight": 800,
+      "size": 76,
+      "title": "नमस्ते क्रिएटर्स! 🔥",
+      "subtitle": "अब हिंदी, इंग्लिश और इमोजी — सब कुछ बिल्कुल स्मूथ!",
+      "x": 90,
+      "y": 172,
+      "color_hex": "#00f5d4",
+      "grad_end_hex": "#ff2e97",
+      "shadow_hex": "#00f5d466",
+      "shadow_blur": 14,
+      "anim": "fade"
+    },
+    {
+      "kind": "glass_card",
+      "from": 0,
+      "duration": 120,
+      "x": 90,
+      "y": 400,
+      "w": 520,
+      "h": 150,
+      "radius": 24,
+      "font": "Noto Mono",
+      "title": "fps=30  style=neon",
+      "subtitle": "HarfBuzz + Pango + Cairo shaping"
+    },
+    {
+      "kind": "bar_chart",
+      "from": 0,
+      "duration": 120,
+      "x": 700,
+      "y": 562,
+      "w": 480,
+      "h": 175,
+      "size": 18,
+      "radius": 12,
+      "bars": [
+        { "label": "EN", "value": 95 },
+        { "label": "हिं", "value": 100 },
+        { "label": "عر", "value": 90 },
+        { "label": "日", "value": 92 }
+      ]
+    }
+  ]
+}

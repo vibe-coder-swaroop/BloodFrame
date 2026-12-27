@@ -1,0 +1,195 @@
+namespace engine
+
+/// Complete visual design preset controlling palette, ambient glow orbs, glass styling,
+/// default font families, vignette, and subtle procedural film/paper grain.
+@derive(Copy)
+pub struct StyleTheme {
+    pub bg_top: Rgb
+    pub bg_bottom: Rgb
+    pub orb1: Rgb
+    pub orb2: Rgb
+    pub orb3: Rgb
+    pub accent: Rgb
+    pub secondary: Rgb
+    pub text_color: Rgb
+    pub muted_text: Rgb
+    pub card_bg: Rgb
+    pub card_alpha: u8
+    pub card_border: Rgb
+    pub card_border_alpha: u8
+    pub vignette: f64
+    pub grain: f64
+    pub is_light: bool
+}
+
+/// Resolves a named style preset (`keynote`, `glass`, `editorial`, `neon`, `sunset`,
+/// `minimal`, `bauhaus`, `festive`). Unknown names fall back to `keynote`.
+pub fn resolve_style(name: str) -> StyleTheme {
+    match name {
+        "glass" => StyleTheme {
+            bg_top: Rgb { r: 11, g: 12, b: 30 },
+            bg_bottom: Rgb { r: 24, g: 16, b: 50 },
+            orb1: Rgb { r: 124, g: 58, b: 237 },
+            orb2: Rgb { r: 14, g: 165, b: 233 },
+            orb3: Rgb { r: 236, g: 72, b: 153 },
+            accent: Rgb { r: 56, g: 189, b: 248 },
+            secondary: Rgb { r: 244, g: 114, b: 182 },
+            text_color: Rgb { r: 248, g: 250, b: 252 },
+            muted_text: Rgb { r: 186, g: 196, b: 222 },
+            card_bg: Rgb { r: 255, g: 255, b: 255 },
+            card_alpha: 26,
+            card_border: Rgb { r: 255, g: 255, b: 255 },
+            card_border_alpha: 78,
+            vignette: 0.28,
+            grain: 0.015,
+            is_light: false,
+        }
+        "editorial" => StyleTheme {
+            bg_top: Rgb { r: 248, g: 243, b: 233 },
+            bg_bottom: Rgb { r: 238, g: 230, b: 214 },
+            orb1: Rgb { r: 232, g: 196, b: 168 },
+            orb2: Rgb { r: 205, g: 218, b: 206 },
+            orb3: Rgb { r: 244, g: 222, b: 180 },
+            accent: Rgb { r: 194, g: 65, b: 12 },
+            secondary: Rgb { r: 29, g: 78, b: 74 },
+            text_color: Rgb { r: 28, g: 25, b: 23 },
+            muted_text: Rgb { r: 87, g: 83, b: 78 },
+            card_bg: Rgb { r: 255, g: 252, b: 246 },
+            card_alpha: 215,
+            card_border: Rgb { r: 28, g: 25, b: 23 },
+            card_border_alpha: 42,
+            vignette: 0.14,
+            grain: 0.028,
+            is_light: true,
+        }
+        "neon" => StyleTheme {
+            bg_top: Rgb { r: 6, g: 8, b: 18 },
+            bg_bottom: Rgb { r: 12, g: 6, b: 24 },
+            orb1: Rgb { r: 0, g: 229, b: 255 },
+            orb2: Rgb { r: 255, g: 0, b: 128 },
+            orb3: Rgb { r: 120, g: 40, b: 255 },
+            accent: Rgb { r: 0, g: 245, b: 212 },
+            secondary: Rgb { r: 255, g: 46, b: 151 },
+            text_color: Rgb { r: 240, g: 253, b: 255 },
+            muted_text: Rgb { r: 148, g: 184, b: 212 },
+            card_bg: Rgb { r: 16, g: 24, b: 48 },
+            card_alpha: 145,
+            card_border: Rgb { r: 0, g: 245, b: 212 },
+            card_border_alpha: 135,
+            vignette: 0.35,
+            grain: 0.02,
+            is_light: false,
+        }
+        "sunset" => StyleTheme {
+            bg_top: Rgb { r: 44, g: 16, b: 56 },
+            bg_bottom: Rgb { r: 136, g: 34, b: 68 },
+            orb1: Rgb { r: 251, g: 146, b: 60 },
+            orb2: Rgb { r: 244, g: 63, b: 94 },
+            orb3: Rgb { r: 253, g: 224, b: 71 },
+            accent: Rgb { r: 253, g: 224, b: 71 },
+            secondary: Rgb { r: 251, g: 113, b: 133 },
+            text_color: Rgb { r: 255, g: 251, b: 235 },
+            muted_text: Rgb { r: 254, g: 215, b: 170 },
+            card_bg: Rgb { r: 255, g: 245, b: 235 },
+            card_alpha: 30,
+            card_border: Rgb { r: 254, g: 215, b: 170 },
+            card_border_alpha: 88,
+            vignette: 0.25,
+            grain: 0.018,
+            is_light: false,
+        }
+        "minimal" => StyleTheme {
+            bg_top: Rgb { r: 250, g: 251, b: 253 },
+            bg_bottom: Rgb { r: 238, g: 242, b: 248 },
+            orb1: Rgb { r: 219, g: 234, b: 254 },
+            orb2: Rgb { r: 224, g: 231, b: 255 },
+            orb3: Rgb { r: 226, g: 232, b: 240 },
+            accent: Rgb { r: 37, g: 99, b: 235 },
+            secondary: Rgb { r: 16, g: 185, b: 129 },
+            text_color: Rgb { r: 15, g: 23, b: 42 },
+            muted_text: Rgb { r: 100, g: 116, b: 139 },
+            card_bg: Rgb { r: 255, g: 255, b: 255 },
+            card_alpha: 230,
+            card_border: Rgb { r: 15, g: 23, b: 42 },
+            card_border_alpha: 26,
+            vignette: 0.06,
+            grain: 0.008,
+            is_light: true,
+        }
+        "bauhaus" => StyleTheme {
+            bg_top: Rgb { r: 245, g: 238, b: 220 },
+            bg_bottom: Rgb { r: 238, g: 229, b: 205 },
+            orb1: Rgb { r: 245, g: 183, b: 0 },
+            orb2: Rgb { r: 217, g: 56, b: 41 },
+            orb3: Rgb { r: 29, g: 78, b: 216 },
+            accent: Rgb { r: 217, g: 56, b: 41 },
+            secondary: Rgb { r: 29, g: 78, b: 216 },
+            text_color: Rgb { r: 17, g: 17, b: 17 },
+            muted_text: Rgb { r: 64, g: 64, b: 64 },
+            card_bg: Rgb { r: 255, g: 252, b: 244 },
+            card_alpha: 235,
+            card_border: Rgb { r: 17, g: 17, b: 17 },
+            card_border_alpha: 220,
+            vignette: 0.08,
+            grain: 0.022,
+            is_light: true,
+        }
+        "festive" => StyleTheme {
+            bg_top: Rgb { r: 58, g: 12, b: 36 },
+            bg_bottom: Rgb { r: 112, g: 28, b: 22 },
+            orb1: Rgb { r: 255, g: 153, b: 51 },
+            orb2: Rgb { r: 250, g: 204, b: 21 },
+            orb3: Rgb { r: 225, g: 29, b: 72 },
+            accent: Rgb { r: 251, g: 191, b: 36 },
+            secondary: Rgb { r: 249, g: 115, b: 22 },
+            text_color: Rgb { r: 255, g: 251, b: 235 },
+            muted_text: Rgb { r: 254, g: 240, b: 138 },
+            card_bg: Rgb { r: 255, g: 240, b: 210 },
+            card_alpha: 28,
+            card_border: Rgb { r: 251, g: 191, b: 36 },
+            card_border_alpha: 110,
+            vignette: 0.28,
+            grain: 0.018,
+            is_light: false,
+        }
+        _ => StyleTheme {
+            bg_top: Rgb { r: 12, g: 14, b: 28 },
+            bg_bottom: Rgb { r: 22, g: 20, b: 42 },
+            orb1: Rgb { r: 99, g: 102, b: 241 },
+            orb2: Rgb { r: 230, g: 57, b: 70 },
+            orb3: Rgb { r: 56, g: 189, b: 248 },
+            accent: Rgb { r: 230, g: 57, b: 70 },
+            secondary: Rgb { r: 69, g: 180, b: 160 },
+            text_color: Rgb { r: 248, g: 250, b: 252 },
+            muted_text: Rgb { r: 170, g: 180, b: 205 },
+            card_bg: Rgb { r: 255, g: 255, b: 255 },
+            card_alpha: 24,
+            card_border: Rgb { r: 255, g: 255, b: 255 },
+            card_border_alpha: 64,
+            vignette: 0.26,
+            grain: 0.014,
+            is_light: false,
+        }
+    }
+}
+
+/// Default display font family matching the chosen visual style.
+pub fn style_display_font(name: str) -> str {
+    match name {
+        "editorial" => "Bitstream Charter"
+        "neon" => "Noto Mono"
+        "festive" => "Noto Sans Devanagari"
+        "minimal" => "Inter"
+        _ => "Inter Display"
+    }
+}
+
+/// Default body font family matching the chosen visual style.
+pub fn style_body_font(name: str) -> str {
+    match name {
+        "editorial" => "Bitstream Charter"
+        "neon" => "Inter"
+        "festive" => "Noto Sans Devanagari"
+        _ => "Inter"
+    }
+}

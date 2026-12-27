@@ -1,6 +1,6 @@
 namespace engine
 
-/// One bar entry for a `bar_chart` layer.
+/// One bar entry for a `bar_chart` or `line_chart` layer.
 @derive(std.Json)
 pub struct BarItem {
     pub label: str
@@ -33,19 +33,39 @@ pub struct Layer {
     pub from: u64 = 0
     pub duration: u64 = 60
     pub spring: str = "pop"
+    pub anim: str = "slide_up"
     pub title: str = ""
     pub subtitle: str = ""
     pub src: str = ""
     pub fit: str = "contain"
+    pub font: str = ""
+    pub weight: u64 = 0
+    pub font_style: str = "normal"
+    pub letter_spacing: f64 = 0.0
+    pub line_height: f64 = 1.18
+    pub max_width: u64 = 0
+    pub align: str = "left"
+    pub grad_end_hex: str = ""
+    pub grad_angle: f64 = 0.0
+    pub stroke_hex: str = ""
+    pub stroke_width: f64 = 0.0
+    pub shadow_hex: str = ""
+    pub shadow_blur: u64 = 0
+    pub shadow_x: i64 = 0
+    pub shadow_y: i64 = 0
     pub x: i64 = 0
     pub y: i64 = 0
     pub to_x: i64 = 0
     pub to_y: i64 = 0
     pub w: i64 = 0
     pub h: i64 = 0
-    pub size: u64 = 4
-    pub radius: u64 = 12
+    pub size: u64 = 0
+    pub radius: u64 = 16
     pub alpha: u8 = 255
+    pub angle_deg: f64 = 0.0
+    pub thickness: f64 = 0.0
+    pub value: f64 = 0.0
+    pub count: u64 = 0
     pub zoom: f64 = 1.0
     pub to_zoom: f64 = 1.0
     pub screen_space: bool = false
@@ -59,15 +79,19 @@ pub struct Layer {
 /// Full declarative configuration loaded from `video.json`.
 @derive(std.Json)
 pub struct Config {
-    pub width: u64 = 960
-    pub height: u64 = 540
+    pub style: str = "keynote"
+    pub font_family: str = ""
+    pub width: u64 = 1280
+    pub height: u64 = 720
     pub fps_num: u64 = 30
     pub fps_den: u64 = 1
     pub shutter_samples: u8 = 1
     pub shutter_deg: u16 = 180
-    pub fade_in_ms: u64 = 400
-    pub fade_out_ms: u64 = 400
+    pub fade_in_ms: u64 = 300
+    pub fade_out_ms: u64 = 350
     pub linear_blend: bool = true
+    pub vignette: f64 = -1.0
+    pub grain: f64 = -1.0
     pub lut_path: str = ""
     pub lut_strength: f64 = 1.0
     pub audio_enabled: bool = true
@@ -78,11 +102,11 @@ pub struct Config {
     pub srt_path: str = ""
     pub captions: Vec<CaptionItem> = []
     pub captions_burn_in: bool = true
-    pub bg_top: Rgb = Rgb { r: 16, g: 18, b: 36 }
-    pub bg_bottom: Rgb = Rgb { r: 28, g: 22, b: 48 }
-    pub accent: Rgb = Rgb { r: 230, g: 57, b: 70 }
-    pub secondary: Rgb = Rgb { r: 69, g: 180, b: 160 }
-    pub text_color: Rgb = Rgb { r: 245, g: 247, b: 252 }
+    pub bg_top: Option<Rgb> = Option.None
+    pub bg_bottom: Option<Rgb> = Option.None
+    pub accent: Option<Rgb> = Option.None
+    pub secondary: Option<Rgb> = Option.None
+    pub text_color: Option<Rgb> = Option.None
     pub bg_top_hex: str = ""
     pub bg_bottom_hex: str = ""
     pub accent_hex: str = ""
@@ -169,22 +193,55 @@ pub fn layer_color(layer: Layer, fallback: Rgb) -> Rgb {
     }
 }
 
+priv fn resolve_opt_rgb(hex_spec: str, opt: Option<Rgb>, preset: Rgb) -> Rgb {
+    if !hex_spec.is_empty() {
+        match parse_css_color(hex_spec) {
+            .Some(c) => return c
+            .None => {}
+        }
+    }
+    match opt {
+        .Some(c) => c
+        .None => preset
+    }
+}
+
+pub fn cfg_theme(cfg: Config) -> StyleTheme {
+    resolve_style(cfg.style)
+}
+
 pub fn cfg_bg_top(cfg: Config) -> Rgb {
-    pick_css_color(cfg.bg_top_hex, cfg.bg_top)
+    resolve_opt_rgb(cfg.bg_top_hex, cfg.bg_top, cfg_theme(cfg).bg_top)
 }
 
 pub fn cfg_bg_bottom(cfg: Config) -> Rgb {
-    pick_css_color(cfg.bg_bottom_hex, cfg.bg_bottom)
+    resolve_opt_rgb(cfg.bg_bottom_hex, cfg.bg_bottom, cfg_theme(cfg).bg_bottom)
 }
 
 pub fn cfg_accent(cfg: Config) -> Rgb {
-    pick_css_color(cfg.accent_hex, cfg.accent)
+    resolve_opt_rgb(cfg.accent_hex, cfg.accent, cfg_theme(cfg).accent)
 }
 
 pub fn cfg_secondary(cfg: Config) -> Rgb {
-    pick_css_color(cfg.secondary_hex, cfg.secondary)
+    resolve_opt_rgb(cfg.secondary_hex, cfg.secondary, cfg_theme(cfg).secondary)
 }
 
 pub fn cfg_text_color(cfg: Config) -> Rgb {
-    pick_css_color(cfg.text_hex, cfg.text_color)
+    resolve_opt_rgb(cfg.text_hex, cfg.text_color, cfg_theme(cfg).text_color)
+}
+
+pub fn cfg_vignette(cfg: Config) -> f64 {
+    if cfg.vignette >= 0.0 { cfg.vignette } else { cfg_theme(cfg).vignette }
+}
+
+pub fn cfg_grain(cfg: Config) -> f64 {
+    if cfg.grain >= 0.0 { cfg.grain } else { cfg_theme(cfg).grain }
+}
+
+pub fn cfg_display_font(cfg: Config) -> str {
+    if !cfg.font_family.is_empty() { cfg.font_family } else { style_display_font(cfg.style) }
+}
+
+pub fn cfg_body_font(cfg: Config) -> str {
+    if !cfg.font_family.is_empty() { cfg.font_family } else { style_body_font(cfg.style) }
 }

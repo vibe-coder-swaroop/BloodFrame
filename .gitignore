@@ -1,5 +1,6 @@
 # Build artifacts & rendered media
 engine-bin
+tools/text_bridge
 *.mp4
 *.mov
 *.mkv

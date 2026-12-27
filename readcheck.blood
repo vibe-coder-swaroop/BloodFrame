@@ -10,34 +10,45 @@ pub struct ReadCheck {
     pub ok: bool
 }
 
-/// Checks text layers against Lemo-Opuscar's readability rule (`letters / 15 + 1.5s`)
-/// and captions against the subtitle minimum (`max(1.8s, letters / 15 + 0.6s)`).
+priv fn unicode_char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for _c in s.chars() {
+        n = n + 1
+    }
+    n
+}
+
+/// Checks text layers against Lemo-Opuscar's readability rule (`chars / 15 + 1.5s`)
+/// and captions against the subtitle minimum (`max(1.8s, chars / 15 + 0.6s)`).
 pub fn check_readability(cfg: Config, tb: timeline.Timebase, caps: Vec<Caption>) -> Vec<ReadCheck> {
     let results: Vec<ReadCheck> = []
     for i in 0..cfg.layers.len() {
         let layer = cfg.layers[i]
-        let is_text = layer.kind == "typewriter" || layer.kind == "lower_third" || layer.kind == "text"
+        let is_text = layer.kind == "typewriter"
+            || layer.kind == "lower_third"
+            || layer.kind == "text"
+            || layer.kind == "rich_text"
         if !is_text {
             continue
         }
-        let content = if layer.kind == "lower_third" {
-            "${layer.title} ${layer.subtitle}"
+        let content = if layer.kind == "lower_third" || !layer.subtitle.is_empty() {
+            "${layer.title} ${layer.subtitle}".trim().clone()
         } else {
-            layer.title
+            layer.title.clone()
         }
-        let letters = ascii_char_count(content).to_f64()
-        let required_s = letters / 15.0 + 1.5
+        let chars = unicode_char_count(content).to_f64()
+        let required_s = chars / 15.0 + 1.5
         let dur_s = ns_to_s(tb.frame_to_ns(layer.from + layer.duration) - tb.frame_to_ns(layer.from))
         let reveal_s = match layer.kind {
-            "typewriter" => ascii_char_count(layer.title).to_f64() / 18.0
+            "typewriter" => std.f64.min(1.4, chars / 18.0)
             "lower_third" => 0.45
-            _ => 0.0
+            _ => if layer.anim == "typewriter" { 1.0 } else { 0.35 }
         }
         let hold_s = std.f64.max(0.0, dur_s - reveal_s)
         results.push(ReadCheck {
             layer_index: i,
             kind: layer.kind.clone(),
-            text: content.clone(),
+            text: content,
             hold_s,
             required_s,
             ok: hold_s + 0.001 >= required_s,
@@ -45,8 +56,8 @@ pub fn check_readability(cfg: Config, tb: timeline.Timebase, caps: Vec<Caption>)
     }
     for j in 0..caps.len() {
         let cap = caps[j]
-        let letters = ascii_char_count(cap.text).to_f64()
-        let required_s = std.f64.max(1.8, letters / 15.0 + 0.6)
+        let chars = unicode_char_count(cap.text).to_f64()
+        let required_s = std.f64.max(1.8, chars / 15.0 + 0.6)
         let hold_s = (cap.end_ms - cap.start_ms).to_f64() / 1000.0
         results.push(ReadCheck {
             layer_index: j + 1,

@@ -1,0 +1,44 @@
+{
+  "style": "editorial",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": false,
+  "captions_burn_in": false,
+  "layers": [
+    { "kind": "aurora_bg", "from": 0, "duration": 120 },
+    { "kind": "badge", "from": 0, "duration": 120, "title": "EDITORIAL ISSUE 06", "x": 96, "y": 90, "size": 14 },
+    {
+      "kind": "rich_text",
+      "from": 0,
+      "duration": 120,
+      "font": "Bitstream Charter",
+      "font_style": "italic",
+      "weight": 700,
+      "size": 78,
+      "title": "Typography That\nActually Breathes.",
+      "subtitle": "Warm paper texture, serif italics & surgical terracotta accents.",
+      "x": 96,
+      "y": 170,
+      "line_height": 1.12,
+      "max_width": 680,
+      "color_hex": "#1c1917",
+      "anim": "fade"
+    },
+    { "kind": "rect", "from": 0, "duration": 120, "x": 96, "y": 562, "w": 120, "h": 5, "radius": 2, "color_hex": "#c2410c" },
+    {
+      "kind": "ring_chart",
+      "from": 0,
+      "duration": 120,
+      "x": 1000,
+      "y": 360,
+      "radius": 115,
+      "thickness": 20,
+      "value": 92.0,
+      "title": "CLARITY",
+      "color_hex": "#c2410c",
+      "size": 52
+    }
+  ]
+}

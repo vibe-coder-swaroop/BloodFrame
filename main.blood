@@ -89,11 +89,11 @@ priv fn needs_audio_envelope(cfg: Config) -> bool {
 
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [--config PATH] [--info | --events | --audio OUT.wav | --audio-qa | --srt OUT.srt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
+        "usage: engine-bin [--config PATH] [--text-cache DIR] [--info | --text-manifest OUT | --events | --audio OUT.wav | --audio-qa | --srt OUT.srt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
     )?
 }
 
-/// Streams raw RGB24 frames to stdout; `render.sh` muxes video + Blood-generated WAV audio.
+/// Streams raw RGB24 frames to stdout; `render.sh` runs text_bridge and muxes audio.
 pub fn main() fails {
     std.sys.IoError,
     std.Malformed,
@@ -108,6 +108,7 @@ pub fn main() fails {
     provide { std.sys.Host } {
         let args = std.os.args()
         let config_path = "video.json"
+        let text_cache = ""
         let mode = "all"
         let out_path = ""
         let single_frame: u64 = 0
@@ -121,6 +122,13 @@ pub fn main() fails {
                 return
             } else if a == "--config" && i + 1 < args.len() {
                 config_path = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--text-cache" && i + 1 < args.len() {
+                text_cache = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--text-manifest" && i + 1 < args.len() {
+                mode = "text_manifest"
+                out_path = args[i + 1].clone()
                 i = i + 2
             } else if a == "--info" {
                 mode = "info"
@@ -170,13 +178,19 @@ pub fn main() fails {
             return
         }
 
+        let caps = load_captions(cfg)?
+        if mode == "text_manifest" {
+            let dir = if !text_cache.is_empty() { text_cache } else { "out/.text_cache" }
+            std.sys.write_text(out_path, build_text_manifest(cfg, caps, dir))?
+            return
+        }
+
         let cues = collect_cues(cfg, tb)
         if mode == "events" {
             std.sys.Stdio.write_out("${cues_to_json(cues)}\n")?
             return
         }
 
-        let caps = load_captions(cfg)?
         if mode == "srt" {
             std.sys.write_text(out_path, format_srt(caps))?
             return
@@ -213,8 +227,9 @@ pub fn main() fails {
             return
         }
 
-        // Preload assets, optional LUT, and optional per-frame audio-reactive envelope once.
+        // Preload assets, rich text sprites, optional LUT, and audio-reactive envelope once.
         let assets = preload_assets(cfg)?
+        let sprites = load_text_sprites(text_cache)?
         let lut_opt = preload_lut(cfg)?
         let env = if needs_audio_envelope(cfg) {
             let wavs = preload_wavs(cfg)?
@@ -229,7 +244,7 @@ pub fn main() fails {
             if single_frame >= total {
                 fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
             }
-            render_frame(cfg, tb, assets, lut_opt, env, caps, single_frame, mut canvas)
+            render_frame(cfg, tb, assets, sprites, lut_opt, env, caps, single_frame, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
             return
         }
@@ -239,7 +254,7 @@ pub fn main() fails {
             let end = std.num.min(spec.end, total)
             let n = spec.start
             while n < end {
-                render_frame(cfg, tb, assets, lut_opt, env, caps, n, mut canvas)
+                render_frame(cfg, tb, assets, sprites, lut_opt, env, caps, n, mut canvas)
                 std.sys.Stdio.write_out(canvas.pixels.view_of())?
                 n = n + spec.step
             }
@@ -247,7 +262,7 @@ pub fn main() fails {
         }
 
         for n in 0..total {
-            render_frame(cfg, tb, assets, lut_opt, env, caps, n, mut canvas)
+            render_frame(cfg, tb, assets, sprites, lut_opt, env, caps, n, mut canvas)
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
         }
     }

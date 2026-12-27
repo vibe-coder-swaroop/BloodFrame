@@ -64,7 +64,6 @@ pub fn parse_srt(source: str) -> Vec<Caption> {
             i = i + 1
             continue
         }
-        // Optional numeric index line before timestamp line.
         let time_line = if line.contains("-->") {
             line
         } else if i + 1 < lines.len() && lines[i + 1].contains("-->") {
@@ -131,10 +130,14 @@ pub fn active_caption(caps: Vec<Caption>, t_ms: u64) -> Option<u64> {
     Option.None
 }
 
-/// Draws a styled bottom-centered caption pill with word-level accent highlight.
+/// Draws a sleek bottom-centered frosted caption pill.
+/// Uses pre-rendered Pango/HarfBuzz/Cairo sprites when available (supporting Hindi, emoji,
+/// italics, and smooth AA), falling back cleanly to the built-in 5x7 font otherwise.
 pub fn draw_caption(
     mut c: Canvas,
     cap: Caption,
+    cap_ix: u64,
+    sprites: TextSprites,
     cfg: Config,
     t_ms: u64,
 ) {
@@ -142,6 +145,40 @@ pub fn draw_caption(
     if txt.is_empty() {
         return
     }
+    let dur = std.num.max(cap.end_ms - cap.start_ms, 1)
+    let elapsed = if t_ms > cap.start_ms { std.num.min(t_ms - cap.start_ms, dur) } else { 0 }
+    let frac = elapsed.to_f64() / dur.to_f64()
+    let accent = cfg_accent(cfg)
+    let key = "cap_${cap_ix}"
+
+    match find_sprite(sprites, key) {
+        .Some(si) => {
+            let sp = sprites.items[si]
+            let vis_w = if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }
+            let vis_h = if sp.height > sp.pad * 2 { sp.height - sp.pad * 2 } else { sp.height }
+            let pad_x: i64 = 28
+            let pad_y: i64 = 13
+            let pill_w = vis_w.to_i64() + pad_x * 2
+            let pill_h = vis_h.to_i64() + pad_y * 2 + 5
+            let px = (c.width.to_i64() - pill_w) / 2
+            let py = c.height.to_i64() - pill_h - 26
+            let r = pill_h.to_f64() * 0.45
+
+            fill_drop_shadow(mut c, px + 2, py + 6, pill_w, pill_h, r, 14.0, Rgba { r: 4, g: 6, b: 14, a: 130 })
+            fill_rounded_rect(mut c, px, py, pill_w, pill_h, r, Rgba { r: 10, g: 12, b: 24, a: 205 })
+            stroke_rounded_rect(mut c, px, py, pill_w, pill_h, r, 1.2, Rgba { r: 255, g: 255, b: 255, a: 52 })
+            let line_w = std.f64.round((pill_w - 44).to_f64() * frac).to_i64()
+            fill_rounded_rect(mut c, px + 22, py + pill_h - 6, line_w, 3, 1.5, rgba(accent, 235))
+            let _ok = draw_text_sprite(
+                mut c, sprites, key, c.width.to_i64() / 2, py + pad_y, "center", "fade",
+                elapsed.to_f64() / 1000.0, dur.to_f64() / 1000.0, 255, cfg.linear_blend,
+            )
+            return
+        }
+        .None => {}
+    }
+
+    // Fallback: built-in 5x7 font with word-level highlight.
     let words = txt.split(" ")
     if words.len() == 0 {
         return
@@ -154,20 +191,11 @@ pub fn draw_caption(
     let pill_h = (size * 7).to_i64() + pad_y * 2 + 6
     let px = (c.width.to_i64() - pill_w) / 2
     let py = c.height.to_i64() - pill_h - 24
-
-    let accent = cfg_accent(cfg)
     let text_col = cfg_text_color(cfg)
     fill_drop_shadow(mut c, px + 2, py + 4, pill_w, pill_h, 12.0, 10.0, Rgba { r: 4, g: 4, b: 12, a: 140 })
     fill_rounded_rect(mut c, px, py, pill_w, pill_h, 12.0, Rgba { r: 12, g: 14, b: 28, a: 222 })
-
-    // Progress accent underline across the caption pill.
-    let dur = std.num.max(cap.end_ms - cap.start_ms, 1)
-    let elapsed = if t_ms > cap.start_ms { std.num.min(t_ms - cap.start_ms, dur) } else { 0 }
-    let frac = elapsed.to_f64() / dur.to_f64()
     let line_w = std.f64.round((pill_w - 24).to_f64() * frac).to_i64()
     fill_rounded_rect(mut c, px + 12, py + pill_h - 7, line_w, 3, 2.0, rgba(accent, 235))
-
-    // Word-by-word highlight matching progress through the cue.
     let active_word = std.num.min(std.f64.floor(frac * words.len().to_f64()).to_u64(), words.len() - 1)
     let cur_x = px + pad_x
     let text_y = py + pad_y

@@ -1,28 +1,37 @@
 # blood-video-engine
 
-Code-to-video engine written in [Blood](https://github.com/anomalyco/blood) (`v0.0.25+`), designed as a deterministic, native, zero-FFI alternative to Remotion.
+Code-to-video engine written in [Blood](https://github.com/anomalyco/blood) (`v0.0.25+`), designed as a deterministic, native alternative to Remotion — with **real multi-font/multi-script typography** (English, Hindi/Devanagari, Arabic, CJK, Color Emoji, custom `.ttf`/`.otf`) and **8 rich anti-boxy visual style presets**.
 
-See [BUILD_PLAN.md](BUILD_PLAN.md) for the complete architecture, reference analysis (Remotion & [lemo-opuscar](https://github.com/lemomo-ai/lemo-opuscar)), Blood standard package roadmap, and FFmpeg-free export strategy. See [CONTEXT.md](CONTEXT.md) for a compact technical summary.
+See [BUILD_PLAN.md](BUILD_PLAN.md) for the full architecture and roadmap, and [CONTEXT.md](CONTEXT.md) for a concise summary.
 
-## Features (`v0.5.0`)
+## Features (`v0.6.0`)
 
-- **Pure, deterministic frame graph:** `render_scene_at_ns` declares no services (`needs {}`) or errors (`fails {}`). Assets, LUTs, captions, and the per-frame audio-reactive RMS envelope are prepared once in `main` before rendering begins.
-- **Powered by Blood's pure standard packages (zero C FFI):**
-  - `pkg/motion` — closed-form designer spring tokens & analytic ease curves.
-  - `pkg/timeline` — canonical rational frame rates (`24/1`, `30/1`, `60/1`, `24000/1001`, `30000/1001`, `60000/1001`) and optional Hann-weighted shutter blur (`shutter_samples: 1..=16`).
-  - `pkg/image` — decodes & Lanczos3-resizes PNG, JPEG, WebP, GIF, BMP, QOI, and PPM layers, plus bit-exact `image.diff` regression testing.
-  - `pkg/svg` — pure-Blood analytic anti-aliased SVG 1.1 rasterizer (`assets/logo.svg`, vector icons, pre-rendered multilingual/emoji overlays).
-  - `pkg/color` — CSS hex/OKLCH/rgb/named color parsing, linear-light alpha blending, and tetrahedral Adobe `.cube` 3D LUT grading (`assets/look.cube`).
-  - `pkg/audio` & `pkg/audio.sfx` — procedural studio bed & calibrated foley (`whoosh`, `verify_chime`, `cascade_tick`, `key_press`, `proof_stamp`, risers, cinema impacts), WAV track decode/trim/mix, `-14.0 LUFS` / `-1.0 dBTP` mastering, 48 kHz 16-bit PCM WAV export, and BS.1770-4 loudness QA.
-- **Unified timeline cues & audio-reactive motion:** `collect_cues` aligns sound hits at 0 ms offset with visual transitions (`--events`), and `compute_envelope` feeds deterministic RMS levels into `"audio_meter"` equalizer bars and `"reactive": true` `circle_pulse` layers.
-- **SRT captions & readability QA:** Parse/export standard `.srt` files (`--srt`), burn in styled word-highlighted caption pills, and verify text + subtitle hold times with `--readcheck`.
-- **Unified `world -> screen` camera rig (`camera.blood`):** Animate `pan`/`zoom`/`push`/`pull` via `"camera"` layers while pinning HUD layers (`lower_third`, `typewriter`, `audio_meter`) via `"screen_space": true`.
-- **Declarative JSON layers (`video.json`):** `camera`, `sliding_card`, `image`, `svg`, `circle_pulse`, `audio_meter`, `lower_third`, `bar_chart`, `iris`, `dissolve`, `flash`, `line_wipe`, `curtain`, `typewriter`, `text`, and `rect`.
+- **All fonts, all scripts, zero blocky pixels ([tools/text_bridge.c](tools/text_bridge.c), [text_manifest.blood](text_manifest.blood)):**
+  - Powered by **Pango + HarfBuzz + Cairo + Fontconfig** as a clean standalone boundary tool (mirroring `render.sh` for FFmpeg, so the Blood engine itself stays 100% pure zero-FFI!).
+  - Supports **every installed system font** (`Inter Display`, `Inter`, `Bitstream Charter`, `Noto Sans Devanagari`, `Lohit Devanagari`, `Noto Mono`, `Noto Serif`, `Noto Color Emoji`, etc.) **plus custom `.ttf`/`.otf`/`.ttc` files dropped into `fonts/`**.
+  - Shapes complex scripts natively (**Hindi/Devanagari**, Marathi, Tamil, Bengali, Arabic RTL, CJK) and preserves **full-color Emoji**.
+  - Supports weights (`100–900`), italics/oblique, letter-spacing, line-height, word-wrap, multi-line alignment, **linear-gradient text**, **outer strokes**, and **soft Gaussian-approximated drop shadows / neon glows** with grayscale alpha antialiasing (zero LCD color fringes).
+  - Animation reveals: `slide_up`, `fade`, `pop`/`bounce`, `wipe_left`, `typewriter` (smooth feathered reveal), `none`.
+  - Automatically falls back to the built-in 5×7 font if `tools/text_bridge` isn't available.
+- **8 curated visual style presets (`"style"` in `video.json`, [styles.blood](styles.blood)):**
+  - `glass` — aurora mesh orbs, frosted glassmorphism cards with specular rims, cyan/pink gradients
+  - `keynote` — dark obsidian Apple-style minimal gradient, indigo/crimson/sky glow
+  - `editorial` — warm cream paper, `Bitstream Charter` italic serif, terracotta accents, tactile paper grain
+  - `neon` — deep cyber slate, cyan/magenta halos, glowing wave ribbons, monospace HUD
+  - `sunset` — warm plum→coral→amber gradient mesh, layered waves
+  - `minimal` — Swiss daylight studio, crisp charcoal typography, cobalt accent
+  - `bauhaus` — primary modernist cream/vermilion/ultramarine/mustard palette
+  - `festive` — saffron/gold/maroon festive mesh paired with `Noto Sans Devanagari`
+- **Anti-boxy organic primitives & FX ([canvas.blood](canvas.blood)):**
+  - Drifting radial glow orbs (`aurora_bg`), organic sine wave ribbons (`wave_ribbon`), deterministic bokeh particle fields (`particles`), frosted glass cards (`glass_card`), pill badges with glowing live dots (`badge`), tilted/rotated cards (`rotated_card`), radial arc/donut progress rings (`ring_chart`), glowing spline/area line charts (`line_chart`), soft rounded bars (`bar_chart`), subtle vignette, and frame-seeded film/paper grain.
+- **Audio, captions & QA (retained from `v0.5.0`):**
+  - Pure-Blood `pkg/audio` & `pkg/audio.sfx` procedural studio bed + calibrated foley, `-14.0 LUFS` / `-1.0 dBTP` mastering, 48 kHz WAV export, BS.1770-4 loudness QA, `.srt` import/export, frosted burned-in caption pills (now with Hindi & emoji support!), audio-reactive equalizer bars (`audio_meter`), unified `world → screen` camera rig, and Unicode-aware `--readcheck`.
 
 ## Requirements
 
 - [Blood compiler](https://github.com/anomalyco/blood) `0.0.25+` (with Clang 16+)
 - `ffmpeg` (temporary encoder/muxer boundary in `render.sh`)
+- Optional (recommended for rich typography): `libpango1.0-dev`, `libcairo2-dev`, `fonts-inter`, `fonts-noto-core`, `fonts-noto-color-emoji`
 
 ## Quick Start
 
@@ -30,44 +39,27 @@ See [BUILD_PLAN.md](BUILD_PLAN.md) for the complete architecture, reference anal
 blood check
 blood test
 blood lint
-bash render.sh                       # renders video.json + mastered audio -> out.mp4
-bash render.sh out/demo.mp4          # custom output path
-bash render.sh out/alt.mp4 alt.json  # custom output + config
 
-# CLI inspection & QA
-./engine-bin --info
-./engine-bin --events
-./engine-bin --audio-qa
-./engine-bin --audio out/mix.wav
-./engine-bin --srt out/subs.srt
-./engine-bin --readcheck
-./engine-bin --range 15:255:42 | ffmpeg -y -loglevel error \
-  -f rawvideo -pix_fmt rgb24 -s 960x540 -i - \
-  -vf "scale=480:270,tile=3x2" -frames:v 1 out/sheet.png
+# Default 1280x720 glassmorphism showcase (English + Hindi + Emoji + -14 LUFS audio)
+bash render.sh out/glass.mp4 video.json
+
+# Try other style showcases:
+bash render.sh out/editorial.mp4 examples/editorial.json
+bash render.sh out/neon_hindi.mp4 examples/neon_hindi.json
 ```
 
-## Module Layout
+Drop any custom `.ttf` / `.otf` / `.ttc` font file into `fonts/` and reference its family name in `"font"` inside `video.json` — `tools/text_bridge` loads it automatically!
 
-| File | Responsibility |
-| --- | --- |
-| `package.blood` / `package.lock` | Manifest (`engine` `0.5.0`) locking `motion`, `timeline`, `color`, `image`, `svg` (`xml`), `audio`, `audio.sfx` |
-| `font.blood` | 5×7 ASCII bitmap font, UTF-8-safe `prefix_chars`, `text_width` |
-| `color_util.blood` | CSS hex/OKLCH/rgb/named parsing & tetrahedral `.cube` 3D LUT grading |
-| `camera.blood` | Unified `world -> screen` `Camera` transform |
-| `assets.blood` | Startup preloader for `image`, `svg`, and `.cube` LUT files |
-| `canvas.blood` | RGB24/RGBA alpha-blended & linear-light canvas, SDF shapes, `blit_rgba`, `fill_iris_mask`, `canvas_tint` |
-| `cues.blood` | Unified timeline sound/timing event emitter & JSON serializer |
-| `captions.blood` | `.srt` parser/formatter & styled word-highlighted caption pill renderer |
-| `audio_mix.blood` | Procedural SFX synthesis, WAV trim/mix, `-14 LUFS` mastering, QA, & RMS envelope extraction |
-| `schema.blood` | `@derive(std.Json)` config, audio track, caption, and layer schema |
-| `scene.blood` | Pure scene renderer with camera projection, transitions, `audio_meter`, and burned-in captions |
-| `readcheck.blood` | On-screen text & subtitle hold-duration checker |
-| `main.blood` | Zero-FFI CLI wrapper |
-| `engine_tests.blood` | 13 unit tests (incl. `image.diff`, SRT round-trip, audio synthesis/WAV/QA) |
-| `assets/` | Demo emblem (`logo.svg`) and subtle 3D LUT (`look.cube`) |
-| `render.sh` | Single FFmpeg boundary streaming RGB24 video and muxing Blood-mastered WAV audio |
+## CLI Modes
 
-## Current Limits
-
-- Built-in bitmap font covers uppercase ASCII, digits, and basic punctuation. Blood `v0.0.25` does not yet ship a pure-Blood TrueType/HarfBuzz shaper; use pre-rendered `svg` or transparent `png` overlays for Hindi/Devanagari and emoji.
-- External FFmpeg is still used for H.264/AAC encoding/muxing in `render.sh` until Phase 5 native exporters (GIF → MJPEG AVI → FFV1 → MP4).
+```sh
+./engine-bin --config video.json --info
+./engine-bin --config video.json --text-manifest out/m.txt --text-cache out/tc
+./engine-bin --config video.json --text-cache out/tc --frame 60 > frame.rgb
+./engine-bin --config video.json --text-cache out/tc --range 18:264:44 > strip.rgb
+./engine-bin --config video.json --events
+./engine-bin --config video.json --audio out/mix.wav
+./engine-bin --config video.json --audio-qa
+./engine-bin --config video.json --srt out/subs.srt
+./engine-bin --config video.json --readcheck
+```

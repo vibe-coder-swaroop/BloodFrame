@@ -68,16 +68,23 @@ Completed milestones from prototype through `v0.3.0`:
 - [x] Integrate `pkg/image` for PNG/JPEG/WebP/GIF/BMP/QOI/PPM image layers, `cover`/`contain`/`stretch` fitting, Lanczos3 resizing, and `image.diff` deterministic regression testing.
 - [x] Integrate `pkg/svg` for crisp analytic anti-aliased vector logos, icons, and illustrations (`assets/logo.svg`).
 - [x] Integrate `pkg/color` for CSS hex/OKLCH/rgb/named color parsing, linear-light alpha compositing, and tetrahedral Adobe `.cube` 3D LUT grading (`assets/look.cube`).
-- [ ] Pure-Blood TrueType/OpenType font rasterization & HarfBuzz-style shaping for **Hindi/Devanagari**, CJK, Arabic, and color emoji. *(Confirmed `anomalyco/blood` v0.0.25 does not yet ship a pure-Blood TTF/HarfBuzz shaper; `pkg/ui/linux/text_linux.c` wraps Pango/HarfBuzz via C. Until a pure-Blood shaper exists, multilingual text & emoji can already be composited via pre-rendered `svg` or transparent `png` overlays in `v0.4.0`.)*
+- [x] Real TrueType/OpenType font rasterization & HarfBuzz shaping for **Hindi/Devanagari**, Arabic RTL, CJK, and color emoji via swappable `tools/text_bridge.c` (`Pango + HarfBuzz + Cairo + Fontconfig` + custom `fonts/*.ttf/.otf`, keeping the Blood core 100% zero-FFI until a pure-Blood shaper exists).
 - [x] Camera rig (`camera.blood` `world -> screen` transform): pan, push, pull, zoom, keeping tracked effects like `iris` locked to world coordinates.
 - [x] Transitions grammar: `curtain`, `line_wipe`, `iris` (open/close), `dissolve`, and `flash`.
 
 ### Phase 3 — Audio, Captions & Beat Sync (`v0.5.0`) ✅
 - [x] Unified cue/event export (`cues.blood`, `--events` JSON array aligned at 0 ms with every visual transition, hit, bar pop, SVG dock, and typewriter keypress).
 - [x] Integrate `pkg/audio` and `pkg/audio.sfx` (`audio_mix.blood`) to decode/trim/gain-adjust/mix WAV tracks, synthesize procedural studio bed + foley SFX, master to `-14.0 LUFS` / `-1.0 dBTP`, and export 48 kHz 16-bit PCM WAV (`--audio OUT.wav`).
-- [x] Subtitle engine (`captions.blood`): `.srt` import/export (`--srt OUT.srt`), styled burned-in caption pills with word-by-word accent highlight, and subtitle hold-time checks in `--readcheck`.
+- [x] Subtitle engine (`captions.blood`): `.srt` import/export (`--srt OUT.srt`), styled burned-in caption pills (now using HarfBuzz/Pango sprites for Hindi/emoji in `v0.6.0`), and subtitle hold-time checks in `--readcheck`.
 - [x] Audio-reactive animation: deterministic per-frame RMS `AudioEnvelope` computed once from the mastered buffer so `audio_meter` bars and `reactive: true` `circle_pulse` layers remain capability-free.
 - [x] Automated loudness QA (`--audio-qa` via `audio.analyze_qa`, verified against `ffmpeg -af ebur128` at `-14.0 LUFS` / `0` clipped / `0` clicks) and `blackdetect`.
+
+### Phase 3.5 — Anti-Boxy Studio Styles & Multi-Font Engine (`v0.6.0`) ✅
+- [x] Standalone `tools/text_bridge.c` boundary (grayscale AA, gradients, strokes, soft Gaussian shadows/glows, all system + `fonts/` fonts, Hindi/Devanagari/Arabic/CJK/Color Emoji) wired through `text_manifest.blood` & `render.sh`.
+- [x] 8 built-in style presets (`styles.blood`: `keynote`, `glass`, `editorial`, `neon`, `sunset`, `minimal`, `bauhaus`, `festive`).
+- [x] Organic primitives & FX (`aurora_bg`, `wave_ribbon`, `particles`, `glass_card`, `badge`, `rotated_card`, `ring_chart`, `line_chart`, `stroke_rounded_rect`, `stroke_arc`, `fill_glow_orb`, `apply_vignette`, `apply_grain`).
+- [x] Dynamic sprite-metric layout preventing overlap on multi-line headlines and radial ring charts.
+- [x] Showcase presets: `video.json` (`1280x720` `glass`), `examples/editorial.json`, and `examples/neon_hindi.json`.
 
 ### Phase 4 — Speed: Parallelism & Incremental Caching (`v0.6.0`)
 - [ ] Because `scene(config, frame)` declares no services, fan out frame chunks across CPU cores using Blood's structured concurrency (`PoolTasks`) and reorder packets for streaming output.

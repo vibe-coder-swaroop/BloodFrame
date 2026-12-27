@@ -20,7 +20,6 @@ pub fn resolve_spring(name: str) -> motion.Spring {
 }
 
 /// Closed-form `pkg/motion` spring progress from 0.0 toward 1.0 at elapsed seconds `t_s`.
-/// Pure function of `(t_s, name)` so sub-frame shutter blur evaluates seamlessly.
 pub fn spring_progress(t_s: f64, name: str) -> f64 {
     if t_s <= 0.0 {
         return 0.0
@@ -93,13 +92,21 @@ priv fn proj_len(cam: Camera, screen_space: bool, len: f64) -> f64 {
     if screen_space { len } else { world_to_screen_len(cam, len) }
 }
 
+/// Pure deterministic hash for floating particle positions.
+priv fn hash_unit(seed: u64) -> f64 {
+    let h = (seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)) >> 33
+    (h % 10000).to_f64() / 10000.0
+}
+
 /// Pure layer renderer evaluated at exact local time `local_ns` within `dur_ns`.
 /// Lists no services and no errors.
 pub fn draw_layer(
     cfg: Config,
     layer: Layer,
+    layer_ix: u64,
     cam: Camera,
-    assets: view AssetStore,
+    assets: AssetStore,
+    sprites: TextSprites,
     env_level: f64,
     local_ns: u64,
     dur_ns: u64,
@@ -108,6 +115,7 @@ pub fn draw_layer(
     let local_s = ns_to_s(local_ns)
     let dur_s = std.f64.max(ns_to_s(dur_ns), 0.0001)
     let u = std.f64.clamp(local_s / dur_s, 0.0, 1.0)
+    let theme = cfg_theme(cfg)
     let accent = cfg_accent(cfg)
     let secondary = cfg_secondary(cfg)
     let text_col = cfg_text_color(cfg)
@@ -118,6 +126,217 @@ pub fn draw_layer(
 
     match layer.kind {
         "camera" => {}
+        "aurora_bg" => {
+            let cw_f = cw.to_f64()
+            let ch_f = ch.to_f64()
+            let min_dim = std.f64.min(cw_f, ch_f)
+            let orb_a: u8 = if theme.is_light { 110 } else { 115 }
+            let o1x = cw_f * (0.24 + 0.10 * std.f64.sin(local_s * 0.45))
+            let o1y = ch_f * (0.26 + 0.09 * std.f64.cos(local_s * 0.35))
+            let o2x = cw_f * (0.78 + 0.08 * std.f64.cos(local_s * 0.40))
+            let o2y = ch_f * (0.34 + 0.10 * std.f64.sin(local_s * 0.50))
+            let o3x = cw_f * (0.52 + 0.12 * std.f64.sin(local_s * 0.30 + 2.0))
+            let o3y = ch_f * (0.82 + 0.07 * std.f64.cos(local_s * 0.42))
+            fill_glow_orb(mut c, o1x, o1y, min_dim * 0.72, rgba(theme.orb1, orb_a))
+            fill_glow_orb(mut c, o2x, o2y, min_dim * 0.68, rgba(theme.orb2, orb_a))
+            fill_glow_orb(mut c, o3x, o3y, min_dim * 0.62, rgba(theme.orb3, (orb_a.to_u64() * 80 / 100).to_u8()))
+        }
+        "wave_ribbon" => {
+            let base = if layer.y > 0 { layer.y.to_f64() } else { ch.to_f64() * 0.80 }
+            let amp = if layer.h > 0 { layer.h.to_f64() } else { 28.0 }
+            let layers_n = if layer.count > 0 { std.num.min(layer.count, 5) } else { 3 }
+            for k in 0..layers_n {
+                let kf = k.to_f64()
+                let col = if k % 2 == 0 { primary } else { secondary }
+                let a = std.num.clamp((layer.alpha.to_i64() * (24 + k.to_i64() * 14)) / 255, 16, 120).to_u8()
+                fill_wave_ribbon(
+                    mut c,
+                    base + kf * 22.0,
+                    amp * (1.0 - kf * 0.16),
+                    1.05 + kf * 0.25,
+                    local_s * (0.8 + kf * 0.35) + kf * 1.4,
+                    rgba(col, a),
+                )
+            }
+        }
+        "particles" => {
+            let n = if layer.count > 0 { std.num.min(layer.count, 60) } else { 26 }
+            let cw_f = cw.to_f64()
+            let ch_f = ch.to_f64()
+            for p in 0..n {
+                let px0 = hash_unit(p * 17 + 3) * cw_f
+                let py0 = hash_unit(p * 31 + 11) * ch_f
+                let speed = 10.0 + hash_unit(p * 13 + 7) * 26.0
+                let drift_x = std.f64.sin(local_s * (0.5 + hash_unit(p + 5)) + p.to_f64()) * 22.0
+                let px = std.f64.rem_euclid(px0 + drift_x, cw_f)
+                let py = std.f64.rem_euclid(py0 - local_s * speed, ch_f)
+                let r = (2.5 + hash_unit(p * 23 + 19) * 14.0) * (1.0 + env_level * 0.25)
+                let twinkle = 0.45 + 0.55 * std.f64.abs(std.f64.sin(local_s * 1.8 + p.to_f64() * 1.3))
+                let a = std.f64.round(twinkle * layer.alpha.to_f64() * 0.45).to_u8()
+                let col = if p % 3 == 0 { primary } else if p % 3 == 1 { secondary } else { theme.orb3 }
+                fill_glow_orb(mut c, px, py, r * 2.2, rgba(col, a))
+                fill_circle(mut c, px, py, r * 0.28, Rgba { r: 255, g: 255, b: 255, a: (a.to_u64() * 120 / 100).to_u8() })
+            }
+        }
+        "badge" => {
+            let key = "l${layer_ix}_title"
+            let p = spring_progress(local_s, layer.spring)
+            let by = std.f64.round(layer.y.to_f64() + (1.0 - p) * 16.0).to_i64()
+            let fa = std.f64.round(std.f64.clamp(local_s / 0.25, 0.0, 1.0) * layer.alpha.to_f64()).to_u8()
+            let pill_w = match find_sprite(sprites, key) {
+                .Some(si) => {
+                    let sp = sprites.items[si]
+                    let vis_w = if sp.width > sp.pad * 2 { sp.width - sp.pad * 2 } else { sp.width }
+                    vis_w.to_i64() + 56
+                }
+                .None => if layer.w > 0 { layer.w } else { text_width(layer.title, 2).to_i64() + 44 }
+            }
+            let pill_h: i64 = if layer.h > 0 { layer.h } else { 38 }
+            let bx = if layer.align == "center" { layer.x - pill_w / 2 } else { layer.x }
+            let rad = pill_h.to_f64() * 0.5
+            fill_rounded_rect(mut c, bx, by, pill_w, pill_h, rad, rgba(theme.card_bg, (theme.card_alpha.to_u64() * 135 / 100).to_u8()))
+            stroke_rounded_rect(mut c, bx, by, pill_w, pill_h, rad, 1.5, rgba(primary, std.num.min(fa, 180)))
+            // Glowing live dot inside left side of badge.
+            fill_glow_orb(mut c, (bx + 20).to_f64(), (by + pill_h / 2).to_f64(), 12.0, rgba(primary, 130))
+            fill_circle(mut c, (bx + 20).to_f64(), (by + pill_h / 2).to_f64(), 4.5, rgba(primary, fa))
+            let drew = draw_text_sprite(
+                mut c, sprites, key, bx + 34, by + (pill_h - 19) / 2, "left", "none",
+                local_s, dur_s, fa, cfg.linear_blend,
+            )
+            if !drew {
+                draw_text(mut c, layer.title, bx + 34, by + (pill_h - 14) / 2, 2, rgba(text_col, fa))
+            }
+        }
+        "glass_card" => {
+            let p = spring_progress(local_s, layer.spring)
+            let w_base = if layer.w > 0 { layer.w } else { 360 }
+            let h_base = if layer.h > 0 { layer.h } else { 180 }
+            let y_off = std.f64.round((1.0 - p) * 28.0).to_i64()
+            let gx = std.f64.round(proj_x(cam, ss, cw, layer.x.to_f64())).to_i64()
+            let gy = std.f64.round(proj_y(cam, ss, ch, layer.y.to_f64())).to_i64() + y_off
+            let r = layer.radius.to_f64()
+            fill_glass_card(mut c, gx, gy, w_base, h_base, r, theme)
+            // Accent top pill bar.
+            fill_rounded_rect(mut c, gx + 24, gy + 22, 46, 5, 2.5, rgba(primary, 230))
+            let drew_t = draw_text_sprite(
+                mut c, sprites, "l${layer_ix}_title", gx + 24, gy + 42, "left", "fade",
+                local_s, dur_s, layer.alpha, cfg.linear_blend,
+            )
+            if !drew_t && !layer.title.is_empty() {
+                draw_text(mut c, layer.title, gx + 24, gy + 42, 3, rgb_opaque(text_col))
+            }
+            let drew_s = draw_text_sprite(
+                mut c, sprites, "l${layer_ix}_sub", gx + 24, gy + 84, "left", "fade",
+                std.f64.max(0.0, local_s - 0.12), dur_s, layer.alpha, cfg.linear_blend,
+            )
+            if !drew_s && !layer.subtitle.is_empty() {
+                draw_text(mut c, layer.subtitle, gx + 24, gy + 84, 2, rgb_opaque(theme.muted_text))
+            }
+        }
+        "rotated_card" => {
+            let p = spring_progress(local_s, layer.spring)
+            let w_base = if layer.w > 0 { layer.w.to_f64() } else { 220.0 }
+            let h_base = if layer.h > 0 { layer.h.to_f64() } else { 220.0 }
+            let cx = proj_x(cam, ss, cw, std.f64.lerp(layer.x.to_f64(), layer.to_x.to_f64(), p))
+            let cy = proj_y(cam, ss, ch, std.f64.lerp(layer.y.to_f64(), layer.to_y.to_f64(), p))
+            let ang = layer.angle_deg + std.f64.sin(local_s * 1.1) * 3.0
+            fill_rotated_rect(mut c, cx + 6.0, cy + 12.0, w_base, h_base, layer.radius.to_f64(), ang, Rgba { r: 6, g: 8, b: 18, a: 90 })
+            fill_rotated_rect(mut c, cx, cy, w_base, h_base, layer.radius.to_f64(), ang, rgba(primary, layer.alpha))
+            let _drew = draw_text_sprite(
+                mut c, sprites, "l${layer_ix}_title", cx.to_i64(), cy.to_i64() - 16, "center", "pop",
+                local_s, dur_s, 255, cfg.linear_blend,
+            )
+        }
+        "ring_chart" => {
+            let cx = proj_x(cam, ss, cw, layer.x.to_f64())
+            let cy = proj_y(cam, ss, ch, layer.y.to_f64())
+            let rad = proj_len(cam, ss, if layer.radius > 0 { layer.radius.to_f64() } else { 88.0 })
+            let thick = proj_len(cam, ss, if layer.thickness > 0.0 { layer.thickness } else { 18.0 })
+            let p = spring_progress(local_s, layer.spring)
+            let pct = std.f64.clamp(layer.value, 0.0, 100.0)
+            let sweep = std.f64.clamp(pct * 3.6 * p, 0.0, 360.0)
+
+            // Soft glow behind ring + glass track.
+            fill_glow_orb(mut c, cx, cy, rad * 1.65, rgba(primary, 65))
+            stroke_arc(mut c, cx, cy, rad, thick, 0.0, 360.0, Rgba { r: 255, g: 255, b: 255, a: if theme.is_light { 38 } else { 28 } })
+            stroke_arc(mut c, cx, cy, rad, thick, -90.0, sweep, rgba(primary, layer.alpha))
+            if sweep > 12.0 {
+                stroke_arc(mut c, cx, cy, rad, thick * 0.45, -90.0, sweep * 0.35, rgba(secondary, 190))
+            }
+            let val_key = "l${layer_ix}_val"
+            let val_h: i64 = match find_sprite(sprites, val_key) {
+                .Some(si) => {
+                    let sp = sprites.items[si]
+                    (if sp.height > sp.pad * 2 { sp.height - sp.pad * 2 } else { sp.height }).to_i64()
+                }
+                .None => 36
+            }
+            let val_y = cy.to_i64() - val_h / 2 - 12
+            let drew_v = draw_text_sprite(
+                mut c, sprites, val_key, cx.to_i64(), val_y, "center", "pop",
+                local_s, dur_s, 255, cfg.linear_blend,
+            )
+            if !drew_v {
+                let pv = "${std.f64.round(pct).to_u64()}%"
+                draw_text(mut c, pv, cx.to_i64() - text_width(pv, 3).to_i64() / 2, cy.to_i64() - 10, 3, rgb_opaque(text_col))
+            }
+            let _drew_l = draw_text_sprite(
+                mut c, sprites, "l${layer_ix}_title", cx.to_i64(), val_y + val_h + 10, "center", "fade",
+                local_s, dur_s, 255, cfg.linear_blend,
+            )
+        }
+        "line_chart" => {
+            let left = if layer.x > 0 { layer.x } else { 90 }
+            let chart_w = if layer.w > 0 { layer.w } else { cw.to_i64() - left * 2 }
+            let baseline_y = if layer.y > 0 { layer.y } else { ch.to_i64() - 140 }
+            let max_h = if layer.h > 0 { layer.h } else { 220 }
+            let count = layer.bars.len()
+            if count < 2 {
+                return
+            }
+            let max_val: u64 = 1
+            for i in 0..count {
+                if layer.bars[i].value > max_val {
+                    max_val = layer.bars[i].value
+                }
+            }
+            // Faint horizontal guide rules.
+            for step in 0..4 {
+                let gy = (baseline_y - (step.to_i64() * max_h) / 3).to_f64()
+                stroke_line(mut c, left.to_f64(), gy, (left + chart_w).to_f64(), gy, 1.0, Rgba { r: 255, g: 255, b: 255, a: if theme.is_light { 30 } else { 24 } })
+            }
+            let p = ease_progress(std.f64.clamp(local_s / std.f64.min(1.4, dur_s * 0.6), 0.0, 1.0), "glide")
+            let segs = count - 1
+            for i in 0..segs {
+                let f0 = i.to_f64() / segs.to_f64()
+                let f1 = (i + 1).to_f64() / segs.to_f64()
+                if f0 > p {
+                    break
+                }
+                let x0 = left.to_f64() + f0 * chart_w.to_f64()
+                let y0 = baseline_y.to_f64() - (layer.bars[i].value.to_f64() / max_val.to_f64()) * max_h.to_f64()
+                let x1_full = left.to_f64() + f1 * chart_w.to_f64()
+                let y1_full = baseline_y.to_f64() - (layer.bars[i + 1].value.to_f64() / max_val.to_f64()) * max_h.to_f64()
+                let local_seg = std.f64.clamp((p - f0) / (f1 - f0), 0.0, 1.0)
+                let x1 = std.f64.lerp(x0, x1_full, local_seg)
+                let y1 = std.f64.lerp(y0, y1_full, local_seg)
+                // Soft glow under the stroke.
+                stroke_line(mut c, x0, y0, x1, y1, 12.0, rgba(primary, 42))
+                stroke_line(mut c, x0, y0, x1, y1, 4.0, rgba(primary, 245))
+            }
+            for i in 0..count {
+                let fi = i.to_f64() / segs.to_f64()
+                let px = left.to_f64() + fi * chart_w.to_f64()
+                let py = baseline_y.to_f64() - (layer.bars[i].value.to_f64() / max_val.to_f64()) * max_h.to_f64()
+                if p >= fi {
+                    fill_glow_orb(mut c, px, py, 20.0, rgba(secondary, 120))
+                    fill_circle(mut c, px, py, 6.5, rgb_opaque(secondary))
+                    fill_circle(mut c, px, py, 3.0, Rgba { r: 255, g: 255, b: 255, a: 255 })
+                    let _dv = draw_text_sprite(mut c, sprites, "l${layer_ix}_bv${i}", px.to_i64(), py.to_i64() - 32, "center", "fade", local_s, dur_s, 255, cfg.linear_blend)
+                }
+                let _dl = draw_text_sprite(mut c, sprites, "l${layer_ix}_bl${i}", px.to_i64(), baseline_y + 16, "center", "none", local_s, dur_s, 255, cfg.linear_blend)
+            }
+        }
         "sliding_card" => {
             let p = spring_progress(local_s, layer.spring)
             let w_base = if layer.w > 0 { layer.w.to_f64() } else { 120.0 }
@@ -129,25 +348,14 @@ pub fn draw_layer(
             let w = std.num.max(1, std.f64.round(proj_len(cam, ss, w_base)).to_i64())
             let h = std.num.max(1, std.f64.round(proj_len(cam, ss, h_base)).to_i64())
             let r = proj_len(cam, ss, layer.radius.to_f64())
-            fill_drop_shadow(mut c, cur_x + 6, cur_y + 10, w, h, r, 18.0, Rgba { r: 6, g: 6, b: 14, a: 150 })
-            fill_rounded_rect(mut c, cur_x, cur_y, w, h, r, rgba(primary, layer.alpha))
-            let bar_w = std.num.max(w - 28, 12)
-            fill_rounded_rect(mut c, cur_x + 14, cur_y + 14, bar_w, 8, 4.0, Rgba { r: 255, g: 255, b: 255, a: 95 })
-            fill_ellipse(
-                mut c,
-                cur_x.to_f64() + w.to_f64() * 0.5,
-                cur_y.to_f64() + h.to_f64() + 14.0,
-                w.to_f64() * 0.42,
-                8.0,
-                Rgba { r: 4, g: 6, b: 14, a: 90 },
-            )
-            // Screen-locked progress bar along the bottom margin (clears caption pill when burned in).
+            fill_glow_orb(mut c, (cur_x + w / 2).to_f64(), (cur_y + h / 2).to_f64(), w.to_f64() * 1.15, rgba(primary, 80))
+            fill_glass_card(mut c, cur_x, cur_y, w, h, r, theme)
             let track_x: i64 = 60
             let track_w = std.num.max(cw.to_i64() - 120, 40)
-            let track_y = if cfg.captions_burn_in { ch.to_i64() - 96 } else { ch.to_i64() - 42 }
-            fill_rounded_rect(mut c, track_x, track_y, track_w, 8, 4.0, Rgba { r: 255, g: 255, b: 255, a: 36 })
+            let track_y = if cfg.captions_burn_in { ch.to_i64() - 104 } else { ch.to_i64() - 42 }
+            fill_rounded_rect(mut c, track_x, track_y, track_w, 6, 3.0, Rgba { r: 255, g: 255, b: 255, a: 36 })
             let fill_w = std.f64.round(track_w.to_f64() * ease_progress(u, "glide")).to_i64()
-            fill_rounded_rect(mut c, track_x, track_y, fill_w, 8, 4.0, rgba(primary, 240))
+            fill_rounded_rect(mut c, track_x, track_y, fill_w, 6, 3.0, rgba(primary, 240))
         }
         "image" | "svg" => {
             let key = asset_key(layer)
@@ -157,17 +365,15 @@ pub fn draw_layer(
             }
             let asset = assets.items[idx]
             let p = spring_progress(local_s, layer.spring)
-            let target_x = layer.x.to_f64()
-            let target_y = layer.y.to_f64()
             let wx = if layer.to_x != 0 || layer.to_y != 0 {
-                std.f64.lerp(target_x, layer.to_x.to_f64(), p)
+                std.f64.lerp(layer.x.to_f64(), layer.to_x.to_f64(), p)
             } else {
-                target_x
+                layer.x.to_f64()
             }
             let wy = if layer.to_x != 0 || layer.to_y != 0 {
-                std.f64.lerp(target_y, layer.to_y.to_f64(), p)
+                std.f64.lerp(layer.y.to_f64(), layer.to_y.to_f64(), p)
             } else {
-                target_y
+                layer.y.to_f64()
             }
             let sx = std.f64.round(proj_x(cam, ss, cw, wx)).to_i64()
             let sy = std.f64.round(proj_y(cam, ss, ch, wy)).to_i64()
@@ -185,39 +391,34 @@ pub fn draw_layer(
             let cx = proj_x(cam, ss, cw, layer.x.to_f64())
             let cy = proj_y(cam, ss, ch, layer.y.to_f64())
             let fade_a = std.f64.round((1.0 - u) * layer.alpha.to_f64()).to_u8()
-            fill_circle(mut c, cx, cy, outer_r, rgba(primary, fade_a))
+            stroke_arc(mut c, cx, cy, outer_r, 3.0, 0.0, 360.0, rgba(primary, fade_a))
             if outer_r > 24.0 {
-                let inner_a = std.f64.round((1.0 - u) * (layer.alpha.to_f64() * 0.45)).to_u8()
-                fill_circle(mut c, cx, cy, outer_r * 0.58, rgba(secondary, inner_a))
+                fill_glow_orb(mut c, cx, cy, outer_r * 0.9, rgba(secondary, (fade_a.to_u64() * 55 / 100).to_u8()))
             }
         }
         "audio_meter" => {
             let bars: u64 = if layer.size > 0 { layer.size } else { 10 }
-            let bw: i64 = if layer.w > 0 { layer.w } else { 8 }
+            let bw: i64 = if layer.w > 0 { layer.w } else { 7 }
             let gap: i64 = 5
-            let max_h: f64 = if layer.h > 0 { layer.h.to_f64() } else { 42.0 }
-            let base_x = layer.x
-            let base_y = layer.y
+            let max_h: f64 = if layer.h > 0 { layer.h.to_f64() } else { 38.0 }
             for b in 0..bars {
-                // Deterministic pseudo-harmonic profile scaled by live per-frame RMS level.
                 let phase = local_s * 7.5 + b.to_f64() * 0.85
                 let shape = 0.42 + 0.58 * std.f64.abs(std.f64.sin(phase))
-                let level = std.f64.clamp(0.14 + env_level * shape * 0.95, 0.14, 1.0)
+                let level = std.f64.clamp(0.16 + env_level * shape * 0.95, 0.16, 1.0)
                 let bh = std.num.max(6, std.f64.round(max_h * level).to_i64())
-                let bx = base_x + b.to_i64() * (bw + gap)
-                let by = base_y - bh
+                let bx = layer.x + b.to_i64() * (bw + gap)
+                let by = layer.y - bh / 2
                 let col = if b % 2 == 0 { primary } else { secondary }
-                fill_rounded_rect(mut c, bx, by, bw, bh, bw.to_f64() * 0.45, rgba(col, layer.alpha))
+                fill_rounded_rect(mut c, bx, by, bw, bh, bw.to_f64() * 0.48, rgba(col, layer.alpha))
             }
         }
         "lower_third" => {
             let w = if layer.w > 0 { layer.w } else { 490 }
-            let h = if layer.h > 0 { layer.h } else { 88 }
+            let h = if layer.h > 0 { layer.h } else { 94 }
             let target_x = layer.x
             let y = layer.y
             let enter_p = spring_progress(local_s, layer.spring)
             let enter_x = std.f64.round(std.f64.lerp(-w.to_f64() - 40.0, target_x.to_f64(), enter_p)).to_i64()
-
             let exit_dur_s = std.f64.min(0.45, dur_s * 0.30)
             let exit_start_s = std.f64.max(0.0, dur_s - exit_dur_s)
             let exit_offset = if local_s > exit_start_s && exit_dur_s > 0.001 {
@@ -228,50 +429,46 @@ pub fn draw_layer(
             }
             let x = enter_x - exit_offset
             let r = layer.radius.to_f64()
-            fill_drop_shadow(mut c, x + 4, y + 8, w, h, r, 16.0, Rgba { r: 6, g: 6, b: 14, a: 150 })
-            fill_rounded_rect(mut c, x, y, w, h, r, Rgba { r: 22, g: 24, b: 44, a: 228 })
-            fill_rounded_rect(mut c, x, y, 8, h, 4.0, rgb_opaque(primary))
-            let title_size = if layer.size > 0 { layer.size } else { 3 }
-            let sub_size = std.num.max(title_size - 1, 2)
-            draw_text(mut c, layer.title, x + 26, y + 16, title_size, rgb_opaque(primary))
-            draw_text(mut c, layer.subtitle, x + 26, y + 48, sub_size, rgb_opaque(text_col))
+            fill_glass_card(mut c, x, y, w, h, r, theme)
+            fill_rounded_rect(mut c, x + 10, y + 14, 5, h - 28, 2.5, rgb_opaque(primary))
+            let drew_t = draw_text_sprite(mut c, sprites, "l${layer_ix}_title", x + 28, y + 18, "left", "none", local_s, dur_s, 255, cfg.linear_blend)
+            let drew_s = draw_text_sprite(mut c, sprites, "l${layer_ix}_sub", x + 28, y + 50, "left", "none", local_s, dur_s, 255, cfg.linear_blend)
+            if !drew_t {
+                draw_text(mut c, layer.title, x + 28, y + 20, 3, rgb_opaque(primary))
+            }
+            if !drew_s {
+                draw_text(mut c, layer.subtitle, x + 28, y + 54, 2, rgb_opaque(text_col))
+            }
         }
         "bar_chart" => {
-            let left_w = if layer.x > 0 { layer.x.to_f64() } else { 90.0 }
+            let left_w = if layer.x > 0 { layer.x.to_f64() } else { 96.0 }
             let chart_w_base = if layer.w > 0 { layer.w.to_f64() } else { cw.to_f64() - left_w * 2.0 }
-            let baseline_base = if layer.y > 0 { layer.y.to_f64() } else { ch.to_f64() - 105.0 }
-            let max_bar_h_base = if layer.h > 0 { layer.h.to_f64() } else { std.f64.max(ch.to_f64() - 280.0, 140.0) }
+            let baseline_base = if layer.y > 0 { layer.y.to_f64() } else { ch.to_f64() - 125.0 }
+            let max_bar_h_base = if layer.h > 0 { layer.h.to_f64() } else { std.f64.max(ch.to_f64() - 320.0, 160.0) }
             let left = std.f64.round(proj_x(cam, ss, cw, left_w)).to_i64()
             let chart_w = std.num.max(40, std.f64.round(proj_len(cam, ss, chart_w_base)).to_i64())
             let baseline_y = std.f64.round(proj_y(cam, ss, ch, baseline_base)).to_i64()
             let max_bar_h = std.num.max(40, std.f64.round(proj_len(cam, ss, max_bar_h_base)).to_i64())
-            let bar_radius = if layer.radius > 0 { layer.radius.to_f64() } else { 8.0 }
+            let bar_radius = if layer.radius > 0 { layer.radius.to_f64() } else { 14.0 }
 
             for step in 0..4 {
                 let gy = (baseline_y - (step.to_i64() * max_bar_h) / 3).to_f64()
-                stroke_line(mut c, left.to_f64(), gy, (left + chart_w).to_f64(), gy, 1.5, Rgba { r: 255, g: 255, b: 255, a: 28 })
+                stroke_line(mut c, left.to_f64(), gy, (left + chart_w).to_f64(), gy, 1.0, Rgba { r: 255, g: 255, b: 255, a: if theme.is_light { 34 } else { 22 } })
             }
-            stroke_line(mut c, left.to_f64(), baseline_y.to_f64(), (left + chart_w).to_f64(), baseline_y.to_f64(), 3.0, Rgba { r: 200, g: 206, b: 228, a: 215 })
-
             let count = layer.bars.len()
             if count == 0 {
                 return
             }
-            let max_val: u64 = 0
+            let max_val: u64 = 1
             for i in 0..count {
                 if layer.bars[i].value > max_val {
                     max_val = layer.bars[i].value
                 }
             }
-            if max_val == 0 {
-                max_val = 1
-            }
-
             let slot_w = chart_w / count.to_i64()
-            let bar_w = std.num.max(20, (slot_w * 58) / 100)
-            let label_size = if layer.size > 0 { layer.size } else { 3 }
+            let bar_w = std.num.max(24, (slot_w * 54) / 100)
             for i in 0..count {
-                let delay_s = i.to_f64() * 0.16
+                let delay_s = i.to_f64() * 0.14
                 let bar_t = std.f64.max(0.0, local_s - delay_s)
                 let p = spring_progress(bar_t, layer.spring)
                 let target_h = (layer.bars[i].value.to_f64() / max_val.to_f64()) * max_bar_h.to_f64()
@@ -280,19 +477,22 @@ pub fn draw_layer(
                 let by = baseline_y - bh
                 let is_peak = layer.bars[i].value == max_val
                 let bar_col = if is_peak { primary } else { secondary }
-
                 if bh > 0 {
-                    fill_drop_shadow(mut c, bx + 3, by + 6, bar_w, bh, bar_radius, 12.0, Rgba { r: 6, g: 6, b: 14, a: 120 })
+                    fill_glow_orb(mut c, (bx + bar_w / 2).to_f64(), (by + bh / 2).to_f64(), bar_w.to_f64() * 1.15, rgba(bar_col, 48))
                     fill_rounded_rect(mut c, bx, by, bar_w, bh, bar_radius, rgb_opaque(bar_col))
+                    fill_rounded_rect(mut c, bx + 4, by + 4, std.num.max(bar_w - 8, 4), std.num.max(bh / 4, 6), bar_radius * 0.7, Rgba { r: 255, g: 255, b: 255, a: 22 })
                 }
-                let lbl = layer.bars[i].label
-                let lw = text_width(lbl, label_size).to_i64()
-                draw_text(mut c, lbl, bx + (bar_w - lw) / 2, baseline_y + 18, label_size, Rgba { r: 220, g: 225, b: 240, a: 240 })
-
+                let drew_l = draw_text_sprite(mut c, sprites, "l${layer_ix}_bl${i}", bx + bar_w / 2, baseline_y + 16, "center", "none", local_s, dur_s, 255, cfg.linear_blend)
+                if !drew_l {
+                    let lbl = layer.bars[i].label
+                    draw_text(mut c, lbl, bx + (bar_w - text_width(lbl, 2).to_i64()) / 2, baseline_y + 16, 2, rgb_opaque(theme.muted_text))
+                }
                 if bar_t >= 0.12 {
-                    let vs = u64_to_str(layer.bars[i].value)
-                    let vw = text_width(vs, label_size).to_i64()
-                    draw_text(mut c, vs, bx + (bar_w - vw) / 2, by - (label_size.to_i64() * 7 + 10), label_size, rgb_opaque(text_col))
+                    let drew_v = draw_text_sprite(mut c, sprites, "l${layer_ix}_bv${i}", bx + bar_w / 2, by - 30, "center", "fade", bar_t, dur_s, 255, cfg.linear_blend)
+                    if !drew_v {
+                        let vs = u64_to_str(layer.bars[i].value)
+                        draw_text(mut c, vs, bx + (bar_w - text_width(vs, 2).to_i64()) / 2, by - 24, 2, rgb_opaque(text_col))
+                    }
                 }
             }
         }
@@ -302,7 +502,7 @@ pub fn draw_layer(
             let max_r = std.f64.hypot(cw.to_f64(), ch.to_f64()) * 0.72
             let p = ease_progress(u, "glide")
             let r = if layer.invert { max_r * (1.0 - p) } else { max_r * p }
-            let mask_col = layer_color(layer, Rgb { r: 10, g: 12, b: 24 })
+            let mask_col = layer_color(layer, Rgb { r: 8, g: 10, b: 22 })
             fill_iris_mask(mut c, cx, cy, r, rgba(mask_col, layer.alpha))
         }
         "dissolve" => {
@@ -320,32 +520,51 @@ pub fn draw_layer(
         }
         "line_wipe" => {
             let p = ease_progress(u, "whip")
-            let x_head = std.f64.lerp(-180.0, cw.to_f64() + 180.0, p)
+            let x_head = std.f64.lerp(-200.0, cw.to_f64() + 200.0, p)
             let thick = if layer.w > 0 { layer.w.to_f64() } else { 14.0 }
-            stroke_line(mut c, x_head - 120.0, ch.to_f64() + 40.0, x_head + 120.0, -40.0, thick, rgba(primary, layer.alpha))
+            stroke_line(mut c, x_head - 140.0, ch.to_f64() + 40.0, x_head + 140.0, -40.0, thick * 2.2, rgba(primary, 60))
+            stroke_line(mut c, x_head - 140.0, ch.to_f64() + 40.0, x_head + 140.0, -40.0, thick, rgba(primary, layer.alpha))
         }
         "curtain" => {
             let p = ease_progress(u, "whip")
             let w = std.f64.round(cw.to_f64() * p).to_i64()
             fill_rect(mut c, 0, 0, w, ch.to_i64(), rgba(primary, layer.alpha))
             if w > 0 && w < cw.to_i64() {
-                stroke_line(mut c, w.to_f64(), 0.0, w.to_f64(), ch.to_f64(), 4.0, Rgba { r: 255, g: 255, b: 255, a: 170 })
+                stroke_line(mut c, w.to_f64(), 0.0, w.to_f64(), ch.to_f64(), 4.0, Rgba { r: 255, g: 255, b: 255, a: 175 })
             }
         }
-        "typewriter" => {
-            let sz = if layer.size > 0 { layer.size } else { 5 }
-            let shown = std.f64.floor(local_s * 18.0).to_u64()
-            let part = prefix_chars(layer.title, shown)
-            let col = layer_color(layer, text_col)
-            draw_text(mut c, part, layer.x + 2, layer.y + 3, sz, Rgba { r: 6, g: 6, b: 14, a: 150 })
-            draw_text(mut c, part, layer.x, layer.y, sz, rgba(col, layer.alpha))
-        }
-        "text" => {
-            let sz = if layer.size > 0 { layer.size } else { 3 }
-            let col = layer_color(layer, text_col)
+        "rich_text" | "typewriter" | "text" => {
+            let key = "l${layer_ix}_title"
+            let anim_mode = if layer.kind == "typewriter" && layer.anim == "slide_up" { "typewriter" } else { layer.anim }
             let tx = std.f64.round(proj_x(cam, ss, cw, layer.x.to_f64())).to_i64()
             let ty = std.f64.round(proj_y(cam, ss, ch, layer.y.to_f64())).to_i64()
-            draw_text(mut c, layer.title, tx, ty, sz, rgba(col, layer.alpha))
+            let drew = draw_text_sprite(
+                mut c, sprites, key, tx, ty, layer.align, anim_mode,
+                local_s, dur_s, layer.alpha, cfg.linear_blend,
+            )
+            if !layer.subtitle.is_empty() {
+                let sub_gap = match find_sprite(sprites, key) {
+                    .Some(si) => {
+                        let sp = sprites.items[si]
+                        let vis_h = if sp.height > sp.pad * 2 { sp.height - sp.pad * 2 } else { sp.height }
+                        vis_h.to_i64() + 18
+                    }
+                    .None => if layer.size > 16 { (layer.size * 125 / 100).to_i64() } else { 58 }
+                }
+                let _ds = draw_text_sprite(
+                    mut c, sprites, "l${layer_ix}_sub", tx, ty + sub_gap, layer.align, "fade",
+                    std.f64.max(0.0, local_s - 0.18), dur_s, layer.alpha, cfg.linear_blend,
+                )
+            }
+            if !drew {
+                let sz = if layer.size > 0 && layer.size <= 10 { layer.size } else { 4 }
+                let txt = if layer.kind == "typewriter" {
+                    prefix_chars(layer.title, std.f64.floor(local_s * 18.0).to_u64())
+                } else {
+                    layer.title
+                }
+                draw_text(mut c, txt, tx, ty, sz, rgba(layer_color(layer, text_col), layer.alpha))
+            }
         }
         "rect" => {
             let rx = std.f64.round(proj_x(cam, ss, cw, layer.x.to_f64())).to_i64()
@@ -383,6 +602,7 @@ pub fn render_scene_at_ns(
     cfg: Config,
     tb: timeline.Timebase,
     assets: AssetStore,
+    sprites: TextSprites,
     env: AudioEnvelope,
     caps: Vec<Caption>,
     t_ns: u64,
@@ -396,13 +616,13 @@ pub fn render_scene_at_ns(
         let start_ns = tb.frame_to_ns(cfg.layers[i].from)
         let end_ns = tb.frame_to_ns(cfg.layers[i].from + cfg.layers[i].duration)
         if t_ns >= start_ns && t_ns < end_ns {
-            draw_layer(cfg, cfg.layers[i], cam, assets, env_level, t_ns - start_ns, end_ns - start_ns, mut c)
+            draw_layer(cfg, cfg.layers[i], i, cam, assets, sprites, env_level, t_ns - start_ns, end_ns - start_ns, mut c)
         }
     }
     if cfg.captions_burn_in && caps.len() > 0 {
         let t_ms = t_ns / timeline.NS_PER_MS
         match active_caption(caps, t_ms) {
-            .Some(ci) => draw_caption(mut c, caps[ci], cfg, t_ms)
+            .Some(ci) => draw_caption(mut c, caps[ci], ci, sprites, cfg, t_ms)
             .None => {}
         }
     }
@@ -428,11 +648,12 @@ pub fn rational_subsample_ns(
     if shifted <= 0.0 { 0 } else { std.f64.round(shifted).to_u64() }
 }
 
-/// Renders output frame `frame` into `out_canvas` with optional Hann motion blur and 3D LUT grading.
+/// Renders output frame `frame` into `out_canvas` with optional shutter blur, LUT, vignette, and film grain.
 pub fn render_frame(
     cfg: Config,
     tb: timeline.Timebase,
     assets: AssetStore,
+    sprites: TextSprites,
     lut: Option<color.CubeLut>,
     env: AudioEnvelope,
     caps: Vec<Caption>,
@@ -442,7 +663,7 @@ pub fn render_frame(
     let total_ns = tb.frame_to_ns(total_frames(cfg))
     let center_ns = tb.frame_to_ns(frame)
     if cfg.shutter_samples <= 1 || cfg.shutter_deg == 0 {
-        render_scene_at_ns(cfg, tb, assets, env, caps, center_ns, mut out_canvas)
+        render_scene_at_ns(cfg, tb, assets, sprites, env, caps, center_ns, mut out_canvas)
     } else {
         let n = cfg.shutter_samples
         let samples_refined = timeline.SubSamples(n)
@@ -455,7 +676,7 @@ pub fn render_frame(
         for k in 0..n {
             let w = timeline.shutter_weight(timeline.ShutterKernel.Hann, k, samples_refined).to_f64()
             let sub_ns = rational_subsample_ns(tb, frame, k, n, cfg.shutter_deg)
-            render_scene_at_ns(cfg, tb, assets, env, caps, sub_ns, mut scratch)
+            render_scene_at_ns(cfg, tb, assets, sprites, env, caps, sub_ns, mut scratch)
             let spx = scratch.pixels.view_of()
             for i in 0..byte_count {
                 acc_view[i] = acc_view[i] + spx[i].to_f64() * w
@@ -473,5 +694,7 @@ pub fn render_frame(
         .Some(l) => apply_cube_lut(l, mut out_canvas, cfg.lut_strength)
         .None => {}
     }
+    apply_vignette(mut out_canvas, cfg_vignette(cfg))
+    apply_grain(mut out_canvas, cfg_grain(cfg), frame)
     apply_fade(cfg, center_ns, total_ns, mut out_canvas)
 }
