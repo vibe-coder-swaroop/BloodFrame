@@ -1,0 +1,49 @@
+{
+  "style": "news_package",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 85
+    },
+    {
+      "kind": "badge",
+      "from": 0,
+      "duration": 300,
+      "x": 72,
+      "y": 54,
+      "title": "ON AIR  \u2022  ARCHIVE"
+    },
+    {
+      "kind": "rich_text",
+      "from": 6,
+      "duration": 294,
+      "x": 72,
+      "y": 148,
+      "title": "News Package",
+      "subtitle": "Original blood-video-engine style",
+      "size": 62,
+      "weight": 800,
+      "font": "Inter Display",
+      "anim": "slide_up"
+    },
+    {
+      "kind": "lower_third",
+      "from": 16,
+      "duration": 270,
+      "x": 72,
+      "y": 420,
+      "title": "News Package",
+      "subtitle": "Broadcast visual identity"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "style": "microgame_rush",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "star",
+      "points": 8,
+      "from": 0,
+      "duration": 300,
+      "x": 900,
+      "y": 140,
+      "w": 240,
+      "h": 240,
+      "color_hex": "#ef4444",
+      "opacity": 0.9
+    },
+    {
+      "kind": "shape",
+      "shape": "diamond",
+      "from": 8,
+      "duration": 292,
+      "x": 935,
+      "y": 430,
+      "w": 170,
+      "h": 170,
+      "color_hex": "#2563eb"
+    },
+    {
+      "kind": "rich_text",
+      "from": 8,
+      "duration": 292,
+      "x": 76,
+      "y": 178,
+      "title": "MICROGAME RUSH",
+      "subtitle": "Original panel style pack",
+      "size": 64,
+      "weight": 900,
+      "font": "Inter Display",
+      "anim": "pop"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "underline",
+      "from": 24,
+      "duration": 276,
+      "x": 76,
+      "y": 342,
+      "w": 460,
+      "stroke_width": 6.0,
+      "color_hex": "#ef4444"
+    }
+  ]
+}

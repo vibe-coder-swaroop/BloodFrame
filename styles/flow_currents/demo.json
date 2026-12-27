@@ -1,0 +1,54 @@
+{
+  "style": "flow_currents",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 130
+    },
+    {
+      "kind": "wave_ribbon",
+      "from": 0,
+      "duration": 300,
+      "y": 490,
+      "h": 42,
+      "count": 4,
+      "alpha": 165
+    },
+    {
+      "kind": "rich_text",
+      "from": 6,
+      "duration": 294,
+      "x": 640,
+      "y": 145,
+      "align": "center",
+      "title": "Flow Currents",
+      "subtitle": "Original blood-video-engine style",
+      "size": 70,
+      "weight": 800,
+      "font": "Inter Display",
+      "anim": "fade"
+    },
+    {
+      "kind": "audio_meter",
+      "from": 0,
+      "duration": 300,
+      "x": 450,
+      "y": 378,
+      "w": 22,
+      "h": 110,
+      "size": 10,
+      "spectrum": true,
+      "color_hex": "#38bdf8"
+    }
+  ]
+}

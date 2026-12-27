@@ -1,0 +1,55 @@
+{
+  "style": "art_deco",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 125
+    },
+    {
+      "kind": "shape",
+      "shape": "circle",
+      "from": 0,
+      "duration": 300,
+      "x": 890,
+      "y": 165,
+      "w": 260,
+      "h": 260,
+      "color_hex": "#e0ba52",
+      "opacity": 0.85
+    },
+    {
+      "kind": "shape",
+      "shape": "rect",
+      "from": 0,
+      "duration": 300,
+      "x": 82,
+      "y": 548,
+      "w": 1116,
+      "h": 8,
+      "color_hex": "#2d9a8c"
+    },
+    {
+      "kind": "rich_text",
+      "from": 6,
+      "duration": 294,
+      "x": 82,
+      "y": 215,
+      "title": "Art Deco",
+      "subtitle": "Original blood-video-engine style",
+      "size": 74,
+      "weight": 800,
+      "font": "Liberation Serif",
+      "anim": "slide_up"
+    }
+  ]
+}

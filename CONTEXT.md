@@ -1,4 +1,4 @@
-# `blood-video-engine` — Project Context (`v0.10.0`)
+# `blood-video-engine` — Project Context (`v0.11.0`)
 
 Pure-Blood (`v0.0.25`) deterministic programmatic video engine with zero C FFI inside the Blood package.
 
@@ -9,12 +9,12 @@ Pure-Blood (`v0.0.25`) deterministic programmatic video engine with zero C FFI i
 - `batch.blood`: `parse_csv_rows`, `prop_row_to_json`, `canvas_fnv1a_hash`, `hash_hex16`, `compute_spectrum_bands` (10-band DFT spectral magnitude).
 - `tracks.blood`: `PropertyTrack`, `ColorTrack`, `LayerTrackState` (incl. `draw_on`), `eval_layer_tracks`, `resolve_anchor_xy`, `format_counter_value`.
 - `layer_fx.blood`: `random_seeded`, `noise_2d`, `apply_box_blur`, `apply_layer_filters`, `composite_offscreen` (blend modes/clip/mask), `build_shape_svg`, `draw_noise_bg`, `draw_gradient_rect`.
-- `remotion_sdk.blood`: `CodeComposition`, `CompositionRegistry`, `sdk_sequence`, `sdk_series`, `sdk_loop`, `sdk_freeze`, `sdk_shape`, `sdk_counter`, `sdk_gradient_rect`, `sdk_prop_track`, `sdk_color_track`, `engine_schema_json` (`"0.10.0"`).
+- `remotion_sdk.blood`: `CodeComposition`, `CompositionRegistry`, `sdk_sequence`, `sdk_series`, `sdk_loop`, `sdk_freeze`, `sdk_shape`, `sdk_counter`, `sdk_gradient_rect`, `sdk_prop_track`, `sdk_color_track`, `engine_schema_json` (`"0.11.0"`).
 - `interpolation.blood`: `interpolate_range`, `interp`, `interpolate_colors`, `lerp_rgb_linear`, `spring_custom`, `monotone_sample`, `beat_to_s`, `bar_beat_to_ns`, `nearest_beat_error_ms`, `check_cue_sync`.
-- `post_fx.blood`: `apply_color_grade`, `apply_duotone`, `apply_pixelate`, `apply_bloom`, `apply_chromatic_aberration`, `apply_halftone`, `apply_dither` (Bayer 4×4), `apply_scanlines`, `apply_grid_overlay` (`blueprint`, `swiss`, `ruled`, `dots`, `frame`, `brackets`, `terminal`, `pixel`), `apply_letterbox`.
+- `post_fx.blood`: `apply_color_grade`, `apply_duotone`, `apply_pixelate`, `apply_bloom`, `apply_chromatic_aberration`, `apply_halftone`, `apply_dither` (Bayer 4×4), `apply_scanlines`, `apply_grid_overlay` (`blueprint`, `swiss`, `ruled`, `dots`, `frame`, `brackets`, `terminal`, `pixel`, `circuit`, `transit`, `spreadsheet`, `hatch`, `radar`, `comic`), `apply_letterbox`.
 - `props.blood`: `PropEntry`, `parse_props_json`, `apply_template`, `merge_props`, `apply_props_to_config`.
 - `styles.blood`: 24 original built-in style presets + `StyleRegistry` + `CustomStyleDef` (`surface`, `transition_default`, `dither`, `bloom`, `pixelate`, `stroke_jitter`, `stroke_dash`, `frame_step`), `--init-style` generating `style.json` + `GUIDE.md` + `demo.json`.
-- `styles/`: 15 original style packs (`blueprint`, `pixel_art`, `terminal`, `bar_charts`, `neon`, `whiteboard`, `kinetic_type`, `captioned_news`, `risograph`, `silent_film`, `flat_midcentury`, `paper_cut`, `watercolour`, `thermal_camera`, `low_poly_island`), `styles/LICENSES.md`, and `styles/hashes.json` verified by `scripts/verify_styles.sh`.
+- `styles/`: **100** original MIT-licensed style packs across 15 visual categories (`styles/INDEX.md`), `styles/LICENSES.md`, and `styles/hashes.json` verified dynamically by `scripts/verify_styles.sh`.
 - `vector_font.blood`, `animations.blood`, `custom_defs.blood`, `camera.blood`, `canvas.blood`, `schema.blood`, `captions.blood`, `audio_mix.blood`, `cues.blood`, `scene.blood`, `text_manifest.blood`, `readcheck.blood`, `assets.blood`, `color_util.blood`, `font.blood`, `main.blood` (incl. recursive `scale_layer`).
 - Ready-to-use templates in `templates/` (`quote.json`, `product_promo.json`, `lower_third.json`, `bar_chart.json`), `assets/sample_lottie.json`, `examples/build_plan_showcase.json`, `examples/batch_demo.csv`.
 - External boundaries: `tools/text_bridge.c` (Pango/HarfBuzz/Cairo/Fontconfig) and `render.sh` (sole `ffmpeg` invocation, `--csv`, `--multi-aspect`, `--hashes`, `--preview`).

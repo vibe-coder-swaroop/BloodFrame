@@ -1,0 +1,128 @@
+{
+  "style": "chalkboard",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "rich_text",
+      "from": 4,
+      "duration": 296,
+      "x": 86,
+      "y": 84,
+      "title": "Chalkboard",
+      "subtitle": "Original blood-video-engine style",
+      "size": 60,
+      "weight": 800,
+      "font": "Inter",
+      "anim": "slide_up"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "underline",
+      "from": 14,
+      "duration": 286,
+      "x": 86,
+      "y": 162,
+      "w": 420,
+      "stroke_width": 5.0,
+      "color_hex": "#fcd34d",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            40
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "rect",
+      "from": 22,
+      "duration": 278,
+      "x": 110,
+      "y": 285,
+      "w": 320,
+      "h": 190,
+      "stroke_width": 4.0,
+      "color_hex": "#fcd34d",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            50
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "arrow",
+      "from": 55,
+      "duration": 245,
+      "x": 456,
+      "y": 380,
+      "w": 220,
+      "h": 0,
+      "stroke_width": 4.0,
+      "color_hex": "#f1f5f2",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            35
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "circle",
+      "from": 80,
+      "duration": 220,
+      "x": 860,
+      "y": 380,
+      "size": 210,
+      "stroke_width": 4.0,
+      "color_hex": "#93c5fd",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            55
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    }
+  ]
+}

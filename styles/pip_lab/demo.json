@@ -1,0 +1,83 @@
+{
+  "style": "pip_lab",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 100
+    },
+    {
+      "kind": "rich_text",
+      "from": 0,
+      "duration": 300,
+      "x": 86,
+      "y": 54,
+      "title": "PIP SIMULATION",
+      "size": 28,
+      "weight": 700,
+      "font": "Noto Mono",
+      "anim": "fade"
+    },
+    {
+      "kind": "counter",
+      "from": 0,
+      "duration": 300,
+      "x": 1194,
+      "y": 54,
+      "align": "right",
+      "from_val": 0.0,
+      "to_val": 100.0,
+      "suffix": "%",
+      "size": 28,
+      "weight": 700,
+      "font": "Noto Mono",
+      "color_hex": "#38bdf8"
+    },
+    {
+      "kind": "mesh_3d",
+      "shape": "octahedron",
+      "from": 0,
+      "duration": 300,
+      "x": 640,
+      "y": 355,
+      "size": 122,
+      "color_hex": "#f97316",
+      "edge_hex": "#38bdf8",
+      "wireframe": true
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "circle",
+      "from": 10,
+      "duration": 290,
+      "x": 640,
+      "y": 355,
+      "size": 300,
+      "stroke_width": 2.0,
+      "dash_len": 12.0,
+      "gap_len": 8.0,
+      "color_hex": "#38bdf8"
+    },
+    {
+      "kind": "rich_text",
+      "from": 8,
+      "duration": 292,
+      "x": 86,
+      "y": 620,
+      "title": "STATUS: ACTIVE  \u2022  DETERMINISTIC FRAME",
+      "size": 20,
+      "weight": 600,
+      "font": "Noto Mono",
+      "anim": "fade"
+    }
+  ]
+}

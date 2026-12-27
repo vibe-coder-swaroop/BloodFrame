@@ -1,0 +1,86 @@
+{
+  "style": "hardcore_metrics",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "badge",
+      "from": 0,
+      "duration": 300,
+      "x": 86,
+      "y": 52,
+      "title": "HARDCORE METRICS"
+    },
+    {
+      "kind": "rich_text",
+      "from": 4,
+      "duration": 296,
+      "x": 86,
+      "y": 128,
+      "title": "Hardcore Metrics",
+      "subtitle": "Original blood-video-engine style",
+      "size": 52,
+      "weight": 800,
+      "font": "Noto Mono",
+      "anim": "slide_up"
+    },
+    {
+      "kind": "counter",
+      "from": 10,
+      "duration": 290,
+      "x": 1190,
+      "y": 128,
+      "align": "right",
+      "from_val": 10.0,
+      "to_val": 99.0,
+      "suffix": " IDX",
+      "size": 52,
+      "weight": 800,
+      "color_hex": "#f59e0b"
+    },
+    {
+      "kind": "bar_chart",
+      "from": 14,
+      "duration": 286,
+      "x": 86,
+      "y": 635,
+      "w": 760,
+      "h": 265,
+      "bars": [
+        {
+          "label": "A",
+          "value": 34
+        },
+        {
+          "label": "B",
+          "value": 58
+        },
+        {
+          "label": "C",
+          "value": 76
+        },
+        {
+          "label": "D",
+          "value": 96
+        }
+      ]
+    },
+    {
+      "kind": "ring_chart",
+      "from": 20,
+      "duration": 280,
+      "x": 1055,
+      "y": 495,
+      "radius": 86,
+      "thickness": 18.0,
+      "value": 99.0,
+      "color_hex": "#f59e0b"
+    }
+  ]
+}

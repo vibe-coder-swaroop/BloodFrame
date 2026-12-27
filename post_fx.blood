@@ -317,6 +317,82 @@ pub fn apply_grid_overlay(mut c: Canvas, mode: str, col: Rgb, accent: Rgb, is_li
                 y = y + step
             }
         }
+        "circuit" => {
+            let tc = rgba(accent, 72)
+            let vc = rgba(accent, 145)
+            let y: i64 = 72
+            while y < ch_i - 40 {
+                stroke_line(mut c, 36.0, y.to_f64(), 210.0, y.to_f64(), 2.0, tc)
+                stroke_line(mut c, 210.0, y.to_f64(), 258.0, (y + 34).to_f64(), 2.0, tc)
+                stroke_line(mut c, 258.0, (y + 34).to_f64(), (cw_i - 220).to_f64(), (y + 34).to_f64(), 1.5, rgba(col, 32))
+                stroke_line(mut c, (cw_i - 220).to_f64(), (y + 34).to_f64(), (cw_i - 172).to_f64(), y.to_f64(), 2.0, tc)
+                stroke_line(mut c, (cw_i - 172).to_f64(), y.to_f64(), (cw_i - 36).to_f64(), y.to_f64(), 2.0, tc)
+                fill_circle(mut c, 210.0, y.to_f64(), 5.0, vc)
+                fill_circle(mut c, (cw_i - 172).to_f64(), y.to_f64(), 5.0, vc)
+                y = y + 128
+            }
+        }
+        "transit" => {
+            let l1 = rgba(accent, 120)
+            let l2 = rgba(col, 55)
+            let w_f = cw.to_f64()
+            let h_f = ch.to_f64()
+            stroke_line(mut c, 40.0, h_f * 0.72, w_f * 0.32, h_f * 0.72, 6.0, l1)
+            stroke_line(mut c, w_f * 0.32, h_f * 0.72, w_f * 0.48, h_f * 0.48, 6.0, l1)
+            stroke_line(mut c, w_f * 0.48, h_f * 0.48, w_f - 40.0, h_f * 0.48, 6.0, l1)
+            stroke_line(mut c, w_f * 0.18, 40.0, w_f * 0.18, h_f * 0.56, 5.0, l2)
+            stroke_line(mut c, w_f * 0.18, h_f * 0.56, w_f * 0.36, h_f * 0.80, 5.0, l2)
+            stroke_line(mut c, w_f * 0.36, h_f * 0.80, w_f - 60.0, h_f * 0.80, 5.0, l2)
+            for k in 0..5 {
+                let sx = w_f * (0.14 + k.to_f64() * 0.18)
+                let sy = if k < 2 { h_f * 0.72 } else { h_f * 0.48 }
+                fill_circle(mut c, sx, sy, 8.0, rgba(col, 210))
+                fill_circle(mut c, sx, sy, 4.0, rgba(accent, 240))
+            }
+        }
+        "spreadsheet" => {
+            let gc = rgba(col, if is_light { 34 } else { 28 })
+            let hdr = rgba(accent, 34)
+            fill_rect(mut c, 0, 0, cw_i, 48, hdr)
+            fill_rect(mut c, 0, 0, 68, ch_i, hdr)
+            let x: i64 = 68
+            while x < cw_i {
+                stroke_line(mut c, x.to_f64(), 0.0, x.to_f64(), ch.to_f64(), 1.0, gc)
+                x = x + 132
+            }
+            let y: i64 = 48
+            while y < ch_i {
+                stroke_line(mut c, 0.0, y.to_f64(), cw.to_f64(), y.to_f64(), 1.0, gc)
+                y = y + 46
+            }
+            stroke_rounded_rect(mut c, 68, 94, 264, 46, 2.0, 2.5, rgba(accent, 195))
+        }
+        "hatch" => {
+            let hc = rgba(col, if is_light { 22 } else { 18 })
+            let span = cw_i + ch_i
+            let d: i64 = -ch_i
+            while d < span {
+                stroke_line(mut c, d.to_f64(), 0.0, (d + ch_i).to_f64(), ch.to_f64(), 1.0, hc)
+                d = d + 26
+            }
+        }
+        "radar" => {
+            let mx = cw.to_f64() * 0.5
+            let my = ch.to_f64() * 0.5
+            let rc = rgba(accent, 68)
+            for k in 1..5 {
+                stroke_arc(mut c, mx, my, k.to_f64() * 92.0, 1.5, 0.0, 360.0, rc)
+            }
+            stroke_line(mut c, 0.0, my, cw.to_f64(), my, 1.0, rgba(col, 42))
+            stroke_line(mut c, mx, 0.0, mx, ch.to_f64(), 1.0, rgba(col, 42))
+            stroke_line(mut c, mx, my, mx + 260.0, my - 190.0, 2.0, rgba(accent, 145))
+        }
+        "comic" => {
+            let bc = rgba(col, 220)
+            stroke_rounded_rect(mut c, 24, 24, cw_i - 48, ch_i - 48, 4.0, 6.0, bc)
+            stroke_line(mut c, (cw_i * 64 / 100).to_f64(), 24.0, (cw_i * 58 / 100).to_f64(), ch.to_f64() - 24.0, 5.0, bc)
+            stroke_line(mut c, 24.0, (ch_i * 72 / 100).to_f64(), (cw_i * 60 / 100).to_f64(), (ch_i * 72 / 100).to_f64(), 5.0, bc)
+        }
         _ => {}
     }
 }

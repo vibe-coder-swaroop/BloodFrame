@@ -1,0 +1,51 @@
+{
+  "style": "paper_popup",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 105
+    },
+    {
+      "kind": "badge",
+      "from": 0,
+      "duration": 300,
+      "x": 86,
+      "y": 64,
+      "title": "PAPER POP-UP"
+    },
+    {
+      "kind": "glass_card",
+      "from": 8,
+      "duration": 292,
+      "x": 86,
+      "y": 195,
+      "w": 520,
+      "h": 340,
+      "radius": 20,
+      "title": "Paper Pop-Up",
+      "subtitle": ""
+    },
+    {
+      "kind": "glass_card",
+      "from": 16,
+      "duration": 284,
+      "x": 674,
+      "y": 195,
+      "w": 520,
+      "h": 340,
+      "radius": 20,
+      "title": "Deterministic",
+      "subtitle": "Exact FNV-1a frame hashes"
+    }
+  ]
+}

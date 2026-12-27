@@ -1,0 +1,61 @@
+{
+  "style": "engraving_plate",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 95
+    },
+    {
+      "kind": "rich_text",
+      "from": 10,
+      "duration": 290,
+      "x": 640,
+      "y": 230,
+      "align": "center",
+      "title": "Engraving Plate",
+      "subtitle": "Original blood-video-engine style",
+      "size": 72,
+      "weight": 700,
+      "font": "Liberation Serif",
+      "font_style": "italic",
+      "anim": "fade"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "line",
+      "from": 22,
+      "duration": 278,
+      "x": 450,
+      "y": 432,
+      "w": 380,
+      "h": 0,
+      "stroke_width": 2.5,
+      "color_hex": "#1e293b",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            55
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "glide"
+        }
+      ]
+    }
+  ],
+  "grayscale": 0.35
+}

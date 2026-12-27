@@ -1,0 +1,63 @@
+{
+  "style": "ascii_crt",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "rich_text",
+      "from": 0,
+      "duration": 300,
+      "x": 116,
+      "y": 31,
+      "title": "ascii crt  \u2014  1280x720",
+      "size": 19,
+      "weight": 600,
+      "font": "Noto Mono",
+      "color_hex": "#22c55e",
+      "anim": "fade"
+    },
+    {
+      "kind": "rich_text",
+      "from": 12,
+      "duration": 288,
+      "x": 82,
+      "y": 145,
+      "title": "> style: ASCII CRT",
+      "size": 42,
+      "weight": 700,
+      "font": "Noto Mono",
+      "anim": "typewriter"
+    },
+    {
+      "kind": "rich_text",
+      "from": 55,
+      "duration": 245,
+      "x": 82,
+      "y": 235,
+      "title": "Original blood-video-engine style",
+      "size": 26,
+      "weight": 500,
+      "font": "Noto Mono",
+      "color_hex": "#eab308",
+      "anim": "typewriter"
+    },
+    {
+      "kind": "audio_meter",
+      "from": 0,
+      "duration": 300,
+      "x": 82,
+      "y": 465,
+      "w": 22,
+      "h": 120,
+      "size": 12,
+      "spectrum": true,
+      "color_hex": "#22c55e"
+    }
+  ]
+}

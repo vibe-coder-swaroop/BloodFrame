@@ -1,0 +1,71 @@
+{
+  "style": "flat_space",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 140
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "circle",
+      "from": 0,
+      "duration": 300,
+      "x": 640,
+      "y": 360,
+      "size": 430,
+      "stroke_width": 4.0,
+      "color_hex": "#5bc0be",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            75
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "circle",
+      "from": 12,
+      "duration": 288,
+      "x": 640,
+      "y": 360,
+      "size": 340,
+      "stroke_width": 3.0,
+      "dash_len": 16.0,
+      "gap_len": 10.0,
+      "color_hex": "#f59e0b"
+    },
+    {
+      "kind": "rich_text",
+      "from": 10,
+      "duration": 290,
+      "x": 640,
+      "y": 285,
+      "align": "center",
+      "title": "Flat Space",
+      "subtitle": "Original blood-video-engine style",
+      "size": 64,
+      "weight": 800,
+      "font": "Inter Display",
+      "anim": "pop"
+    }
+  ]
+}

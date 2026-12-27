@@ -1,0 +1,40 @@
+{
+  "style": "impasto_paint",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "aurora_bg",
+      "from": 0,
+      "duration": 300,
+      "alpha": 175
+    },
+    {
+      "kind": "particles",
+      "from": 0,
+      "duration": 300,
+      "count": 48,
+      "alpha": 190
+    },
+    {
+      "kind": "rich_text",
+      "from": 10,
+      "duration": 290,
+      "x": 640,
+      "y": 240,
+      "align": "center",
+      "title": "Impasto Paint",
+      "subtitle": "Original blood-video-engine style",
+      "size": 74,
+      "weight": 800,
+      "font": "Bitstream Charter",
+      "anim": "fade"
+    }
+  ]
+}

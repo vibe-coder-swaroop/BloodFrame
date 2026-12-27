@@ -1,0 +1,100 @@
+{
+  "style": "hardware_teardown",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -25.0,
+  "captions_burn_in": false,
+  "layers": [
+    {
+      "kind": "badge",
+      "from": 0,
+      "duration": 300,
+      "x": 78,
+      "y": 50,
+      "title": "HARDWARE TEARDOWN"
+    },
+    {
+      "kind": "rich_text",
+      "from": 6,
+      "duration": 294,
+      "x": 78,
+      "y": 134,
+      "title": "Hardware Teardown",
+      "subtitle": "Original blood-video-engine style",
+      "size": 54,
+      "weight": 800,
+      "font": "Inter Display",
+      "anim": "wipe_left"
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "rect",
+      "from": 12,
+      "duration": 288,
+      "x": 78,
+      "y": 288,
+      "w": 610,
+      "h": 266,
+      "stroke_width": 2.5,
+      "color_hex": "#38bdf8",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            70
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "sketch_stroke",
+      "shape": "arrow",
+      "from": 30,
+      "duration": 270,
+      "x": 118,
+      "y": 420,
+      "w": 520,
+      "h": 0,
+      "stroke_width": 2.5,
+      "dash_len": 10.0,
+      "gap_len": 7.0,
+      "color_hex": "#fb7185",
+      "tracks": [
+        {
+          "prop": "draw_on",
+          "input": [
+            0,
+            55
+          ],
+          "output": [
+            0.0,
+            1.0
+          ],
+          "ease": "ease_out"
+        }
+      ]
+    },
+    {
+      "kind": "mesh_3d",
+      "shape": "cube",
+      "from": 12,
+      "duration": 288,
+      "x": 965,
+      "y": 420,
+      "size": 125,
+      "color_hex": "#38bdf8",
+      "edge_hex": "#f8fafc",
+      "wireframe": true
+    }
+  ]
+}
