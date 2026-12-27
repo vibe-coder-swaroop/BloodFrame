@@ -125,6 +125,9 @@ pub fn build_text_manifest(
 
     for i in 0..cfg.layers.len() {
         let layer = cfg.layers[i]
+        if layer.hidden {
+            continue
+        }
         let l_font = if !layer.font.is_empty() { layer.font.clone() } else { disp_font.clone() }
         let l_body_font = if !layer.font.is_empty() { layer.font.clone() } else { body_font.clone() }
         let l_col = resolve_hex(layer.color_hex, layer_color(layer, text_col))
@@ -286,14 +289,18 @@ pub fn build_text_manifest(
     }
 
     if cfg.captions_burn_in {
+        let cs = cfg.caption_style
+        let cap_font = if !cs.font.is_empty() { cs.font.clone() } else { body_font.clone() }
+        let cap_size = if cs.size > 0 { cs.size } else { 22 }
+        let cap_color = resolve_hex(cs.color_hex, Rgb { r: 248, g: 250, b: 252 })
         for c in 0..caps.len() {
             append_job(
                 mut out, cache_dir,
                 TextJobSpec {
-                    key: "cap_${c}", text: caps[c].text.clone(), font: body_font.clone(), weight: 600,
-                    font_style: "normal", size_px: 22, letter_spacing: 0.2,
+                    key: "cap_${c}", text: caps[c].text.clone(), font: cap_font.clone(), weight: 600,
+                    font_style: "normal", size_px: cap_size, letter_spacing: 0.2,
                     line_height: 1.2, max_width: (cfg.width * 75) / 100, align: "center",
-                    color_hex: "#f8fafc", grad_end_hex: "", grad_angle: 0.0,
+                    color_hex: cap_color.clone(), grad_end_hex: "", grad_angle: 0.0,
                     stroke_hex: "", stroke_width: 0.0, shadow_hex: "#00000088", shadow_blur: 4, shadow_x: 0, shadow_y: 2,
                 },
             )

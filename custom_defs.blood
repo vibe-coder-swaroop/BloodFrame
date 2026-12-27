@@ -41,7 +41,7 @@ pub fn register_user_fonts(mut reg: FontRegistry) {
         VectorGlyph { ch: 'D', markup: "<path d=\"M10 8 L10 94 L38 94 C72 94 72 8 38 8 Z\"/>", width: 78.0 },
         VectorGlyph { ch: 'E', markup: "<path d=\"M62 8 L12 8 L12 94 L62 94 M12 50 L50 50\"/>", width: 70.0 },
         VectorGlyph { ch: 'G', markup: "<path d=\"M66 24 C50 2 12 10 12 50 C12 90 52 98 68 78 L68 54 L44 54\"/>", width: 78.0 },
-        VectorGlyph { ch: 'I', markup: "<path d=\"M20 8 L20 94\"/>", width: 40.0 },
+        VectorGlyph { ch: 'I', markup: "<path d=\"M6 8 L34 8 M20 8 L20 94 M6 94 L34 94\"/>", width: 40.0 },
         VectorGlyph { ch: 'L', markup: "<path d=\"M14 8 L14 94 L62 94\"/>", width: 68.0 },
         VectorGlyph { ch: 'M', markup: "<path d=\"M10 94 L10 10 L44 58 L78 10 L78 94\"/>", width: 88.0 },
         VectorGlyph { ch: 'N', markup: "<path d=\"M12 94 L12 10 L66 94 L66 10\"/>", width: 78.0 },
@@ -55,6 +55,7 @@ pub fn register_user_fonts(mut reg: FontRegistry) {
         VectorGlyph { ch: '0', markup: "<rect x=\"10\" y=\"8\" width=\"54\" height=\"86\" rx=\"26\"/>", width: 74.0 },
         VectorGlyph { ch: '1', markup: "<path d=\"M20 24 L38 8 L38 94 M20 94 L56 94\"/>", width: 66.0 },
         VectorGlyph { ch: '6', markup: "<path d=\"M58 18 C40 0 12 20 12 60 C12 98 64 98 64 68 C64 42 18 42 12 64\"/>", width: 74.0 },
+        VectorGlyph { ch: '7', markup: "<path d=\"M10 10 L68 10 L26 94\"/>", width: 74.0 },
         VectorGlyph { ch: '.', markup: "<circle cx=\"16\" cy=\"88\" r=\"4\"/>", width: 32.0 },
     ]
     register_vector_font(
@@ -82,9 +83,24 @@ priv fn orbit_bounce_eval(local_s: f64, _dur_s: f64) -> AnimPose {
     }
 }
 
-/// Registers both a pure-function animation (`orbit_bounce`) and a fluent keyframe animation (`hero_slam`).
+/// 4. Beat-synced Remotion-style curve animation using `interpolate_range`,
+///    `monotone_sample`, and `beat_to_s` (120 BPM pulse).
+priv fn remotion_curve_eval(local_s: f64, dur_s: f64) -> AnimPose {
+    let beat_len = std.f64.max(beat_to_s(1.0, 120.0), 0.1)
+    let t_in: Vec<f64> = [0.0, beat_len, std.f64.max(beat_len * 2.0, dur_s)]
+    let y_out: Vec<f64> = [42.0, 0.0, 0.0]
+    let dy = interpolate_range(local_s, t_in.view_of(), y_out.view_of(), "clamp", "clamp", "ease_out", 0.0)
+    let xs: Vec<f64> = [0.0, 0.4, 0.85, 1.4]
+    let ys: Vec<f64> = [0.84, 1.06, 1.0, 1.0]
+    let sc = monotone_sample(local_s, xs.view_of(), ys.view_of())
+    let op = interp(local_s, 0.0, 0.35, 0.0, 1.0, "ease_out")
+    AnimPose { dx: 0.0, dy, scale: sc, angle_deg: 0.0, opacity: op, reveal: 1.0 }
+}
+
+/// Registers code-level animations (`orbit_bounce`, `remotion_curve`) and keyframe animation (`hero_slam`).
 pub fn register_user_animations(mut reg: AnimRegistry) {
     register_code_anim(mut reg, "orbit_bounce", orbit_bounce_eval)
+    register_code_anim(mut reg, "remotion_curve", remotion_curve_eval)
 
     let slam = anim_builder("hero_slam", 1.1)
     add_key(mut slam, kf(0.0, 0.0, -70.0, 1.45, -6.0, 0.0, 1.0, "linear"))

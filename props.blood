@@ -1,0 +1,167 @@
+namespace engine
+
+// Template props / content overrides (`{{key}}` substitution) compatible with both
+// Remotion `inputProps` and flat `content_alt.json` override files.
+
+/// One key-value substitution token usable in `video.json` `props` or `--props FILE`.
+@derive(std.Json)
+pub struct PropEntry {
+    pub key: str
+    pub value: str
+}
+
+priv fn is_ws_byte(b: u8) -> bool {
+    b == 32 || b == 10 || b == 13 || b == 9
+}
+
+/// Parses either a flat JSON object (`{"title":"Hello • नमस्ते","count":42}`) or a JSON array of
+/// `PropEntry` (`[{"key":"title","value":"Hello"}]`) safely across arbitrary UTF-8 codepoints.
+pub fn parse_props_json(raw: str) -> Vec<PropEntry> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return []
+    }
+    if trimmed.starts_with("[") {
+        return try {
+            let list: Vec<PropEntry> = std.json.decode(trimmed)?
+            list
+        } catch {
+            std.json.Bad { .. } => []
+        }
+    }
+    if !trimmed.starts_with("{") || !trimmed.ends_with("}") {
+        return []
+    }
+    let out: Vec<PropEntry> = []
+    let body = trimmed[1..trimmed.len() - 1].clone()
+    let bs = std.bytes.of_str(body)
+    let bv = bs.view_of()
+    let i: u64 = 0
+    let n = bv.len()
+    while i < n {
+        while i < n && (is_ws_byte(bv[i]) || bv[i] == 44) {
+            i = i + 1
+        }
+        if i >= n || bv[i] != 34 {
+            break
+        }
+        // '"' (0x22) is pure ASCII; slicing between ASCII delimiter indices preserves UTF-8 boundaries.
+        let k_start = i + 1
+        i = k_start
+        while i < n && bv[i] != 34 {
+            if bv[i] == 92 && i + 1 < n {
+                i = i + 2
+            } else {
+                i = i + 1
+            }
+        }
+        let key = body[k_start..i].clone()
+        i = i + 1
+        while i < n && (is_ws_byte(bv[i]) || bv[i] == 58) {
+            i = i + 1
+        }
+        if i >= n {
+            break
+        }
+        let val = ""
+        if bv[i] == 34 {
+            i = i + 1
+            let seg_start = i
+            while i < n && bv[i] != 34 {
+                if bv[i] == 92 && i + 1 < n {
+                    val.push(body[seg_start..i])
+                    let esc = bv[i + 1]
+                    if esc == 110 { val.push("\n") }
+                    else if esc == 116 { val.push("\t") }
+                    else if esc == 114 { }
+                    else { val.push(body[i + 1..i + 2]) }
+                    i = i + 2
+                    seg_start = i
+                } else {
+                    i = i + 1
+                }
+            }
+            val.push(body[seg_start..i])
+            if i < n { i = i + 1 }
+        } else {
+            let v_start = i
+            while i < n && bv[i] != 44 && bv[i] != 125 {
+                i = i + 1
+            }
+            val = body[v_start..i].trim().clone()
+        }
+        if !key.is_empty() {
+            out.push(PropEntry { key, value: val })
+        }
+    }
+    out
+}
+
+/// Applies all `{{key}}` template substitutions to `input`.
+pub fn apply_template(input: str, props: [PropEntry]) -> str {
+    if props.len() == 0 || !input.contains("{{") {
+        return input.clone()
+    }
+    let out = input.clone()
+    for i in 0..props.len() {
+        let token = "{{${props[i].key}}}"
+        if out.contains(token) {
+            out = out.replace(token, props[i].value)
+        }
+    }
+    out
+}
+
+/// Merges `overrides` onto `base` (later values win for matching keys).
+pub fn merge_props(base: [PropEntry], overrides: [PropEntry]) -> Vec<PropEntry> {
+    let merged: Vec<PropEntry> = []
+    for i in 0..base.len() {
+        merged.push(PropEntry { key: base[i].key.clone(), value: base[i].value.clone() })
+    }
+    for j in 0..overrides.len() {
+        let found = for i in 0..merged.len() {
+            if merged[i].key == overrides[j].key {
+                merged[i].value = overrides[j].value.clone()
+                break true
+            }
+        } else {
+            false
+        }
+        if !found {
+            merged.push(PropEntry { key: overrides[j].key.clone(), value: overrides[j].value.clone() })
+        }
+    }
+    merged
+}
+
+/// Substitutes `{{key}}` template tokens across a `Config`'s text, paths, styles, bars, and captions.
+pub fn apply_props_to_config(mut cfg: Config, props: [PropEntry]) {
+    if props.len() == 0 {
+        return
+    }
+    cfg.style = apply_template(cfg.style, props)
+    cfg.font_family = apply_template(cfg.font_family, props)
+    cfg.lut_path = apply_template(cfg.lut_path, props)
+    cfg.srt_path = apply_template(cfg.srt_path, props)
+    cfg.accent_hex = apply_template(cfg.accent_hex, props)
+    cfg.secondary_hex = apply_template(cfg.secondary_hex, props)
+    cfg.bg_top_hex = apply_template(cfg.bg_top_hex, props)
+    cfg.bg_bottom_hex = apply_template(cfg.bg_bottom_hex, props)
+    cfg.text_hex = apply_template(cfg.text_hex, props)
+    cfg.meta.title = apply_template(cfg.meta.title, props)
+    cfg.meta.author = apply_template(cfg.meta.author, props)
+    cfg.meta.lang = apply_template(cfg.meta.lang, props)
+    for i in 0..cfg.layers.len() {
+        cfg.layers[i].title = apply_template(cfg.layers[i].title, props)
+        cfg.layers[i].subtitle = apply_template(cfg.layers[i].subtitle, props)
+        cfg.layers[i].src = apply_template(cfg.layers[i].src, props)
+        cfg.layers[i].color_hex = apply_template(cfg.layers[i].color_hex, props)
+        cfg.layers[i].font = apply_template(cfg.layers[i].font, props)
+        for b in 0..cfg.layers[i].bars.len() {
+            cfg.layers[i].bars[b].label = apply_template(cfg.layers[i].bars[b].label, props)
+        }
+    }
+    for c in 0..cfg.captions.len() {
+        cfg.captions[c].text = apply_template(cfg.captions[c].text, props)
+    }
+}

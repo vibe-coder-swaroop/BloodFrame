@@ -1,0 +1,89 @@
+{
+  "style": "art_deco",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "bpm": 120,
+  "hit_points": [2.0],
+  "fade_in_ms": 200,
+  "fade_out_ms": 300,
+  "meta": {
+    "title": "Blood Video Engine v0.7 — Full Customization Suite",
+    "author": "vibe-coder-swaroop",
+    "license": "MIT",
+    "lang": "en",
+    "credits": [
+      "Original pure-Blood engine with zero FFI",
+      "Typography shaped via Pango, HarfBuzz, Cairo & Fontconfig",
+      "Inspired by public API models of Remotion and Lemo-Opuscar"
+    ]
+  },
+  "props": [
+    { "key": "badge", "value": "ENGINE V0.7  •  24 STYLES" },
+    { "key": "headline", "value": "BLOOD V0.7" },
+    { "key": "sub", "value": "Series • Props • Springs • Post-FX • 24 Style Presets" },
+    { "key": "card1_title", "value": "Remotion Controls" },
+    { "key": "card1_sub", "value": "interpolate, spring, Series, Loop, Freeze & --props" },
+    { "key": "card2_title", "value": "Cinema Post-FX" },
+    { "key": "card2_sub", "value": "Halftone, scanlines, chromatic split, letterbox & BPM sync" }
+  ],
+  "compositions": [
+    { "id": "art_deco_hd", "style": "art_deco", "width": 1280, "height": 720, "codec": "h264", "crf": 19 },
+    { "id": "blueprint_hd", "style": "blueprint", "width": 1280, "height": 720, "codec": "h264", "crf": 19 },
+    { "id": "risograph_draft", "style": "risograph", "width": 1280, "height": 720, "scale": 0.5, "codec": "h264", "crf": 22 },
+    { "id": "crt_retro", "style": "ascii_crt", "width": 1280, "height": 720, "codec": "h264", "crf": 20 }
+  ],
+  "output": {
+    "codec": "h264",
+    "crf": 19,
+    "scale": 1.0,
+    "pixel_format": "yuv420p",
+    "every_nth_frame": 1,
+    "encode_grain": 0,
+    "bt709": true,
+    "muted": false,
+    "poster_frame": 65
+  },
+  "audio_enabled": true,
+  "audio_bed": true,
+  "audio_bed_db": -22.0,
+  "audio_duck_db": -6.0,
+  "audio_target_lufs": -14.0,
+  "audio_silences": [
+    { "start_ms": 1850, "end_ms": 1980 }
+  ],
+  "caption_style": {
+    "font": "Inter",
+    "size": 21,
+    "color_hex": "#fef3c7",
+    "accent_hex": "#e0ba52",
+    "bg_hex": "#0c1018",
+    "bg_alpha": 218,
+    "position": "bottom",
+    "radius": 18.0,
+    "show_progress": true,
+    "lang": "en"
+  },
+  "captions_burn_in": true,
+  "captions": [
+    { "start_ms": 250, "end_ms": 2650, "text": "24 original styles, Series timelines & template props" },
+    { "start_ms": 2750, "end_ms": 5700, "text": "Halftone, CRT scanlines, chromatic split & beat sync" }
+  ],
+  "layers": [
+    { "kind": "aurora_bg", "from": 0, "duration": 180, "parallax": 0.25 },
+    { "kind": "particles", "from": 0, "duration": 180, "count": 22, "alpha": 160, "parallax": 0.45 },
+    { "kind": "wave_ribbon", "from": 0, "duration": 180, "y": 600, "h": 24, "count": 3, "alpha": 140, "parallax": 0.7 },
+    { "kind": "camera", "from": 0, "duration": 180, "spring": "glide", "x": 640, "y": 360, "to_x": 665, "to_y": 352, "zoom": 1.0, "to_zoom": 1.04 },
+    { "kind": "camera", "from": 60, "duration": 18, "x": 640, "y": 360, "to_x": 640, "to_y": 360, "zoom": 1.02, "to_zoom": 1.0, "shake_amp": 7.0, "shake_freq": 22.0 },
+    { "kind": "badge", "from": 0, "duration": 175, "x": 640, "y": 76, "align": "center", "title": "{{badge}}", "anim": "remotion_curve" },
+    { "kind": "vector_text", "from": 6, "duration": 168, "x": 640, "y": 152, "align": "center", "font": "geo_brand", "title": "{{headline}}", "size": 92, "color_hex": "#e0ba52", "grad_end_hex": "#2d9a8c", "anim": "hero_slam" },
+    { "kind": "rich_text", "from": 18, "duration": 154, "x": 640, "y": 274, "align": "center", "title": "{{sub}}", "size": 24, "weight": 600, "anim": "fade" },
+    { "kind": "glass_card", "from": 24, "duration": 148, "x": 140, "y": 348, "w": 460, "h": 156, "radius": 20, "title": "{{card1_title}}", "subtitle": "{{card1_sub}}", "anim": "remotion_curve", "color_hex": "#e0ba52", "color_to_hex": "#2d9a8c" },
+    { "kind": "glass_card", "from": 34, "duration": 138, "x": 680, "y": 348, "w": 460, "h": 156, "radius": 20, "title": "{{card2_title}}", "subtitle": "{{card2_sub}}", "anim": "remotion_curve", "color_hex": "#2d9a8c", "color_to_hex": "#e0ba52" },
+    { "kind": "light_leak", "from": 45, "duration": 30, "alpha": 140, "color_hex": "#f59e0b" },
+    { "kind": "flash", "from": 60, "duration": 10, "alpha": 95, "color_hex": "#fef3c7" },
+    { "kind": "line_chart", "from": 90, "duration": 84, "x": 160, "y": 572, "w": 960, "h": 42, "hidden": true, "bars": [ { "label": "A", "value": 30 }, { "label": "B", "value": 90 } ] },
+    { "kind": "clock_wipe", "from": 165, "duration": 15, "alpha": 180, "color_hex": "#0c1018" }
+  ]
+}

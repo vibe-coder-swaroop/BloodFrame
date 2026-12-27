@@ -1,0 +1,311 @@
+namespace engine
+
+// Remotion- and cinema-inspired deterministic interpolation, custom spring physics,
+// monotone cubic curves, color ramps, and BPM beat-grid timing helpers.
+
+priv fn apply_extrap(val: f64, lo_in: f64, hi_in: f64, lo_out: f64, hi_out: f64, mode: str) -> f64 {
+    if val < lo_in {
+        match mode {
+            "identity" => val
+            "extend" => {
+                let span = std.f64.max(hi_in - lo_in, 0.000001)
+                lo_out + ((val - lo_in) / span) * (hi_out - lo_out)
+            }
+            _ => lo_out
+        }
+    } else if val > hi_in {
+        match mode {
+            "identity" => val
+            "extend" => {
+                let span = std.f64.max(hi_in - lo_in, 0.000001)
+                hi_out + ((val - hi_in) / span) * (hi_out - lo_out)
+            }
+            _ => hi_out
+        }
+    } else {
+        lo_out
+    }
+}
+
+/// Quantizes `input` onto steps of size `step` (Remotion `posterize` / animate-on-twos).
+pub fn posterize_value(input: f64, step: f64) -> f64 {
+    if step <= 0.000001 {
+        return input
+    }
+    std.f64.floor(input / step) * step
+}
+
+/// Multi-point linear/eased range mapper with `extrapolate_left` / `extrapolate_right`
+/// (`"clamp"` | `"extend"` | `"identity"`).
+pub fn interpolate_range(
+    raw_input: f64,
+    in_range: [f64],
+    out_range: [f64],
+    extrap_left: str,
+    extrap_right: str,
+    ease: str,
+    posterize_step: f64,
+) -> f64 {
+    let n = in_range.len()
+    if n == 0 || out_range.len() == 0 {
+        return raw_input
+    }
+    if n == 1 || out_range.len() == 1 {
+        return out_range[0]
+    }
+    let m = std.num.min(n, out_range.len())
+    let x = posterize_value(raw_input, posterize_step)
+    if x < in_range[0] {
+        return apply_extrap(x, in_range[0], in_range[1], out_range[0], out_range[1], extrap_left)
+    }
+    if x > in_range[m - 1] {
+        return apply_extrap(x, in_range[m - 2], in_range[m - 1], out_range[m - 2], out_range[m - 1], extrap_right)
+    }
+    for i in 0..m - 1 {
+        let a = in_range[i]
+        let b = in_range[i + 1]
+        if x <= b {
+            let span = std.f64.max(b - a, 0.000001)
+            let u = std.f64.clamp((x - a) / span, 0.0, 1.0)
+            let p = if ease.is_empty() || ease == "linear" { u } else { eval_named_ease(ease, u) }
+            return std.f64.lerp(out_range[i], out_range[i + 1], p)
+        }
+    }
+    out_range[m - 1]
+}
+
+/// Simple 2-point clamped interpolation helper for concise Blood code-level animations.
+pub fn interp(x: f64, in_lo: f64, in_hi: f64, out_lo: f64, out_hi: f64, ease: str) -> f64 {
+    let ins: Vec<f64> = [in_lo, in_hi]
+    let outs: Vec<f64> = [out_lo, out_hi]
+    interpolate_range(x, ins.view_of(), outs.view_of(), "clamp", "clamp", ease, 0.0)
+}
+
+priv fn srgb_to_lin_ch(v: u8) -> f64 {
+    std.f64.pow(v.to_f64() / 255.0, 2.2)
+}
+
+priv fn lin_to_srgb_ch(v: f64) -> u8 {
+    let c = std.f64.clamp(v, 0.0, 1.0)
+    std.f64.round(std.f64.pow(c, 1.0 / 2.2) * 255.0).to_u8()
+}
+
+/// Linear-light color interpolation between two `Rgb` stops.
+pub fn lerp_rgb_linear(a: Rgb, b: Rgb, p: f64) -> Rgb {
+    let t = std.f64.clamp(p, 0.0, 1.0)
+    Rgb {
+        r: lin_to_srgb_ch(std.f64.lerp(srgb_to_lin_ch(a.r), srgb_to_lin_ch(b.r), t)),
+        g: lin_to_srgb_ch(std.f64.lerp(srgb_to_lin_ch(a.g), srgb_to_lin_ch(b.g), t)),
+        b: lin_to_srgb_ch(std.f64.lerp(srgb_to_lin_ch(a.b), srgb_to_lin_ch(b.b), t)),
+    }
+}
+
+/// Multi-stop perceptual color ramp interpolation across `in_range` and `colors`.
+pub fn interpolate_colors(
+    raw_input: f64,
+    in_range: [f64],
+    colors: [Rgb],
+    ease: str,
+    posterize_step: f64,
+) -> Rgb {
+    let m = std.num.min(in_range.len(), colors.len())
+    if m == 0 {
+        return Rgb { r: 255, g: 255, b: 255 }
+    }
+    if m == 1 {
+        return colors[0]
+    }
+    let x = posterize_value(raw_input, posterize_step)
+    if x <= in_range[0] {
+        return colors[0]
+    }
+    if x >= in_range[m - 1] {
+        return colors[m - 1]
+    }
+    for i in 0..m - 1 {
+        let a = in_range[i]
+        let b = in_range[i + 1]
+        if x <= b {
+            let span = std.f64.max(b - a, 0.000001)
+            let u = std.f64.clamp((x - a) / span, 0.0, 1.0)
+            let p = if ease.is_empty() || ease == "linear" { u } else { eval_named_ease(ease, u) }
+            return lerp_rgb_linear(colors[i], colors[i + 1], p)
+        }
+    }
+    colors[m - 1]
+}
+
+/// Closed-form damped harmonic spring (`mass`, `stiffness`, `damping`, `overshoot_clamping`,
+/// optional time-stretch `duration_s`, `reverse`, and `delay_s`).
+pub fn spring_custom(
+    t_s: f64,
+    mass: f64,
+    stiffness: f64,
+    damping: f64,
+    overshoot_clamping: bool,
+    duration_s: f64,
+    reverse: bool,
+    delay_s: f64,
+) -> f64 {
+    let delayed = t_s - std.f64.max(delay_s, 0.0)
+    if delayed <= 0.0 {
+        return if reverse { 1.0 } else { 0.0 }
+    }
+    let m = std.f64.max(mass, 0.01)
+    let k = std.f64.max(stiffness, 0.1)
+    let c = std.f64.max(damping, 0.0)
+
+    let eval_t = if duration_s > 0.001 {
+        // Stretch natural ~1.0s settle window onto requested duration.
+        (delayed / duration_s) * 1.15
+    } else {
+        delayed
+    }
+    let w0 = std.f64.sqrt(k / m)
+    let zeta = c / (2.0 * std.f64.sqrt(k * m))
+    let raw = if zeta < 0.9999 {
+        let wd = w0 * std.f64.sqrt(1.0 - zeta * zeta)
+        let env = std.f64.exp(-zeta * w0 * eval_t)
+        1.0 - env * (std.f64.cos(wd * eval_t) + (zeta * w0 / wd) * std.f64.sin(wd * eval_t))
+    } else if zeta <= 1.0001 {
+        let env = std.f64.exp(-w0 * eval_t)
+        1.0 - env * (1.0 + w0 * eval_t)
+    } else {
+        let s = std.f64.sqrt(zeta * zeta - 1.0)
+        let r1 = -w0 * (zeta - s)
+        let r2 = -w0 * (zeta + s)
+        let a = r2 / (r2 - r1)
+        let b = -r1 / (r2 - r1)
+        1.0 - (a * std.f64.exp(r1 * eval_t) + b * std.f64.exp(r2 * eval_t))
+    }
+    let clamped = if overshoot_clamping { std.f64.clamp(raw, 0.0, 1.0) } else { raw }
+    if reverse { 1.0 - clamped } else { clamped }
+}
+
+/// Evaluates a smooth Fritsch-Carlson monotone cubic Hermite spline (never overshoots peaks).
+pub fn monotone_sample(t: f64, xs: [f64], ys: [f64]) -> f64 {
+    let n = std.num.min(xs.len(), ys.len())
+    if n == 0 {
+        return 0.0
+    }
+    if n == 1 || t <= xs[0] {
+        return ys[0]
+    }
+    if t >= xs[n - 1] {
+        return ys[n - 1]
+    }
+    let d: Vec<f64> = Vec.with_capacity(n - 1)
+    for i in 0..n - 1 {
+        let h = std.f64.max(xs[i + 1] - xs[i], 0.000001)
+        d.push((ys[i + 1] - ys[i]) / h)
+    }
+    let m: Vec<f64> = Vec.filled(n, 0.0)
+    m[0] = d[0]
+    m[n - 1] = d[n - 2]
+    for i in 1..n - 1 {
+        if d[i - 1] * d[i] > 0.0 {
+            m[i] = (d[i - 1] + d[i]) * 0.5
+        }
+    }
+    for i in 0..n - 1 {
+        if std.f64.abs(d[i]) < 0.0000001 {
+            m[i] = 0.0
+            m[i + 1] = 0.0
+        } else {
+            let a = m[i] / d[i]
+            let b = m[i + 1] / d[i]
+            let s = a * a + b * b
+            if s > 9.0 {
+                let k = 3.0 / std.f64.sqrt(s)
+                m[i] = k * a * d[i]
+                m[i + 1] = k * b * d[i]
+            }
+        }
+    }
+    let idx: u64 = 0
+    while idx + 1 < n - 1 && t > xs[idx + 1] {
+        idx = idx + 1
+    }
+    let h = std.f64.max(xs[idx + 1] - xs[idx], 0.000001)
+    let u = (t - xs[idx]) / h
+    let u2 = u * u
+    let u3 = u2 * u
+    (2.0 * u3 - 3.0 * u2 + 1.0) * ys[idx]
+        + (u3 - 2.0 * u2 + u) * h * m[idx]
+        + (-2.0 * u3 + 3.0 * u2) * ys[idx + 1]
+        + (u3 - u2) * h * m[idx + 1]
+}
+
+// --- Beat / BPM grid helpers ---
+
+/// Converts a beat index (`0.0`-based) at `bpm` into seconds.
+pub fn beat_to_s(beat: f64, bpm: f64) -> f64 {
+    if bpm <= 0.0 {
+        return 0.0
+    }
+    beat * 60.0 / bpm
+}
+
+/// Converts a `(bar, beat)` coordinate into nanoseconds.
+pub fn bar_beat_to_ns(bar: u64, beat: f64, bpm: f64, beats_per_bar: u64) -> u64 {
+    let bpb = if beats_per_bar > 0 { beats_per_bar } else { 4 }
+    let s = beat_to_s((bar * bpb).to_f64() + beat, bpm)
+    if s <= 0.0 { 0 } else { std.f64.round(s * timeline.NS_PER_S.to_f64()).to_u64() }
+}
+
+/// Signed distance in milliseconds from `t_s` to the nearest beat on a `bpm` grid.
+pub fn nearest_beat_error_ms(t_s: f64, bpm: f64) -> f64 {
+    if bpm <= 0.0 {
+        return 0.0
+    }
+    let beat_s = 60.0 / bpm
+    let nearest = std.f64.round(t_s / beat_s) * beat_s
+    (t_s - nearest) * 1000.0
+}
+
+/// One sync check entry produced by `--cuecheck`.
+pub struct CueCheck {
+    pub label: str
+    pub t_s: f64
+    pub target_s: f64
+    pub err_ms: f64
+    pub ok: bool
+}
+
+/// Verifies visual cues / hit points align within `tolerance_ms` of the BPM grid or explicit `hit_points`.
+pub fn check_cue_sync(cues: Vec<Cue>, bpm: f64, hit_points: [f64], tolerance_ms: f64) -> Vec<CueCheck> {
+    let out: Vec<CueCheck> = []
+    let tol = if tolerance_ms > 0.0 { tolerance_ms } else { 65.0 }
+    if hit_points.len() > 0 {
+        for h in 0..hit_points.len() {
+            let hp = hit_points[h]
+            let best_err: f64 = 999999.0
+            let best_t: f64 = 0.0
+            let best_lbl = "none"
+            for i in 0..cues.len() {
+                let ct = ns_to_s(cues[i].t_ns)
+                let err = std.f64.abs(ct - hp) * 1000.0
+                if err < best_err {
+                    best_err = err
+                    best_t = ct
+                    best_lbl = cues[i].label.clone()
+                }
+            }
+            out.push(CueCheck { label: "hit[${h}]:${best_lbl}", t_s: best_t, target_s: hp, err_ms: best_err, ok: best_err <= tol })
+        }
+    }
+    if bpm > 0.0 {
+        for i in 0..cues.len() {
+            let c = cues[i]
+            if c.kind == "key" || c.kind == "tick" || c.kind == "riser" {
+                continue
+            }
+            let ct = ns_to_s(c.t_ns)
+            let err = std.f64.abs(nearest_beat_error_ms(ct, bpm))
+            let beat_s = 60.0 / bpm
+            let nearest = std.f64.round(ct / beat_s) * beat_s
+            out.push(CueCheck { label: "${c.kind}:${c.label}", t_s: ct, target_s: nearest, err_ms: err, ok: err <= tol })
+        }
+    }
+    out
+}

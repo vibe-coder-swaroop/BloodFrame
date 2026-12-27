@@ -7,14 +7,28 @@ pub struct BarItem {
     pub value: u64
 }
 
-/// Optional external WAV track mixed onto the master soundtrack.
+/// Optional external WAV track mixed onto the master soundtrack (with Remotion trim/speed/loop
+/// and cinema J-cut/L-cut `lead_ms` offset).
 @derive(std.Json)
 pub struct AudioTrack {
     pub src: str
     pub start_ms: u64 = 0
+    pub lead_ms: i64 = 0
     pub gain_db: f32 = 0.0
     pub trim_start_ms: u64 = 0
     pub trim_end_ms: u64 = 0
+    pub fade_in_ms: u64 = 0
+    pub fade_out_ms: u64 = 0
+    pub playback_rate: f64 = 1.0
+    pub looped: bool = false
+    pub muted: bool = false
+}
+
+/// Intentional silence window (`start_ms..end_ms`) for dramatic pacing.
+@derive(Copy, std.Json)
+pub struct SilenceWindow {
+    pub start_ms: u64 = 0
+    pub end_ms: u64 = 0
 }
 
 /// Inline subtitle entry in `video.json` (in addition to or instead of `srt_path`).
@@ -25,13 +39,88 @@ pub struct CaptionItem {
     pub text: str = ""
 }
 
+/// Burned-in caption styling customization (`position`: `"bottom" | "top" | "middle"`).
+@derive(std.Json)
+pub struct CaptionStyle {
+    pub font: str = ""
+    pub size: u64 = 22
+    pub color_hex: str = "#f8fafc"
+    pub accent_hex: str = ""
+    pub bg_hex: str = "#0a0c18"
+    pub bg_alpha: u8 = 205
+    pub position: str = "bottom"
+    pub radius: f64 = -1.0
+    pub show_progress: bool = true
+    pub lang: str = ""
+}
+
+/// Project metadata and credits printed by `--credits`.
+@derive(std.Json)
+pub struct VideoMeta {
+    pub title: str = ""
+    pub author: str = ""
+    pub license: str = "MIT"
+    pub lang: str = "en"
+    pub credits: Vec<str> = []
+}
+
+/// Render/encode defaults overridable via `render.sh` or `engine-bin` CLI flags.
+@derive(std.Json)
+pub struct OutputConfig {
+    pub codec: str = "h264"
+    pub crf: u64 = 19
+    pub scale: f64 = 1.0
+    pub pixel_format: str = "yuv420p"
+    pub every_nth_frame: u64 = 1
+    pub encode_grain: u64 = 0
+    pub bt709: bool = false
+    pub muted: bool = false
+    pub poster_frame: i64 = -1
+}
+
+/// Named composition preset inside one `video.json` (`--composition ID`, `--list-compositions`).
+@derive(std.Json)
+pub struct CompositionPreset {
+    pub id: str
+    pub style: str = ""
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub fps_num: u64 = 0
+    pub fps_den: u64 = 0
+    pub scale: f64 = 0.0
+    pub codec: str = ""
+    pub crf: i64 = -1
+    pub has_captions_burn_in: bool = false
+    pub captions_burn_in: bool = true
+    pub lang: str = ""
+    pub props: Vec<PropEntry> = []
+}
+
 /// One declarative layer on the timeline (`video.json` -> `layers`).
 @derive(std.Json)
 pub struct Layer {
     pub kind: str
+    pub name: str = ""
+    pub hidden: bool = false
     pub from: u64 = 0
     pub duration: u64 = 60
+    pub series: bool = false
+    pub series_offset: i64 = 0
+    pub trim_before: u64 = 0
+    pub looped: bool = false
+    pub loop_frames: u64 = 0
+    pub freeze_frame: i64 = -1
+    pub playback_rate: f64 = 1.0
+    pub reverse: bool = false
+    pub delay_frames: u64 = 0
+    pub posterize_frames: u64 = 0
+    pub animate_on_twos: bool = false
+    pub parallax: f64 = 1.0
     pub spring: str = "pop"
+    pub spring_mass: f64 = 0.0
+    pub spring_stiffness: f64 = 0.0
+    pub spring_damping: f64 = 0.0
+    pub spring_clamp: bool = false
     pub anim: str = "slide_up"
     pub title: str = ""
     pub subtitle: str = ""
@@ -67,11 +156,17 @@ pub struct Layer {
     pub count: u64 = 0
     pub zoom: f64 = 1.0
     pub to_zoom: f64 = 1.0
+    pub shake_amp: f64 = 0.0
+    pub shake_freq: f64 = 24.0
+    pub direction: str = "right"
+    pub flip_x: bool = false
+    pub flip_y: bool = false
     pub screen_space: bool = false
     pub invert: bool = false
     pub reactive: bool = false
     pub color: Option<Rgb> = Option.None
     pub color_hex: str = ""
+    pub color_to_hex: str = ""
     pub bars: Vec<BarItem> = []
 }
 
@@ -80,9 +175,17 @@ pub struct Layer {
 pub struct Config {
     pub style: str = "keynote"
     pub style_file: str = ""
+    pub style_dir: str = "styles"
     pub custom_styles: Vec<CustomStyleDef> = []
     pub custom_fonts: Vec<FontDef> = []
     pub custom_animations: Vec<CustomAnimDef> = []
+    pub props: Vec<PropEntry> = []
+    pub compositions: Vec<CompositionPreset> = []
+    pub meta: VideoMeta = VideoMeta { title: "", author: "", license: "MIT", lang: "en", credits: [] }
+    pub output: OutputConfig = OutputConfig {
+        codec: "h264", crf: 19, scale: 1.0, pixel_format: "yuv420p",
+        every_nth_frame: 1, encode_grain: 0, bt709: false, muted: false, poster_frame: -1,
+    }
     pub font_family: str = ""
     pub width: u64 = 1280
     pub height: u64 = 720
@@ -95,16 +198,43 @@ pub struct Config {
     pub linear_blend: bool = true
     pub vignette: f64 = -1.0
     pub grain: f64 = -1.0
+    pub halftone: f64 = -1.0
+    pub halftone_cell: u64 = 8
+    pub scanlines: f64 = -1.0
+    pub chromatic: f64 = -1.0
+    pub letterbox: f64 = -1.0
+    pub sepia: f64 = -1.0
+    pub grayscale: f64 = 0.0
+    pub exposure: f64 = -1.0
+    pub contrast: f64 = -1.0
+    pub saturation: f64 = -1.0
+    pub temperature: f64 = -9.0
+    pub invert_colors: f64 = 0.0
+    pub duotone_dark_hex: str = ""
+    pub duotone_light_hex: str = ""
+    pub duotone_strength: f64 = 0.0
+    pub grid_mode: str = ""
+    pub has_twos: bool = false
+    pub animate_on_twos: bool = false
     pub lut_path: str = ""
     pub lut_strength: f64 = 1.0
+    pub bpm: f64 = 0.0
+    pub beats_per_bar: u64 = 4
+    pub hit_points: Vec<f64> = []
     pub audio_enabled: bool = true
     pub audio_bed: bool = true
     pub audio_bed_db: f32 = -24.0
+    pub audio_duck_db: f32 = 0.0
     pub audio_target_lufs: f32 = -14.0
     pub audio_tracks: Vec<AudioTrack> = []
+    pub audio_silences: Vec<SilenceWindow> = []
     pub srt_path: str = ""
     pub captions: Vec<CaptionItem> = []
     pub captions_burn_in: bool = true
+    pub caption_style: CaptionStyle = CaptionStyle {
+        font: "", size: 22, color_hex: "#f8fafc", accent_hex: "", bg_hex: "#0a0c18",
+        bg_alpha: 205, position: "bottom", radius: -1.0, show_progress: true, lang: "",
+    }
     pub bg_top: Option<Rgb> = Option.None
     pub bg_bottom: Option<Rgb> = Option.None
     pub accent: Option<Rgb> = Option.None
@@ -116,6 +246,49 @@ pub struct Config {
     pub secondary_hex: str = ""
     pub text_hex: str = ""
     pub layers: Vec<Layer> = []
+}
+
+/// Resolves sequential `series: true` layers (`series_offset` creates gaps or overlapping
+/// transitions like Remotion `<TransitionSeries>`).
+pub fn resolve_series_layers(mut cfg: Config) {
+    let cursor: i64 = 0
+    for i in 0..cfg.layers.len() {
+        if cfg.layers[i].series {
+            let start = std.num.max(0, cursor + cfg.layers[i].series_offset).to_u64()
+            cfg.layers[i].from = start
+        }
+        let end = (cfg.layers[i].from + cfg.layers[i].duration).to_i64()
+        if end > cursor {
+            cursor = end
+        }
+    }
+}
+
+/// Applies a named `CompositionPreset` override onto `cfg`. Returns `true` if found.
+pub fn apply_composition(mut cfg: Config, comp_id: str) -> bool {
+    for i in 0..cfg.compositions.len() {
+        if cfg.compositions[i].id == comp_id {
+            let p = cfg.compositions[i]
+            if !p.style.is_empty() { cfg.style = p.style.clone() }
+            if p.width > 0 { cfg.width = p.width }
+            if p.height > 0 { cfg.height = p.height }
+            if p.fps_num > 0 { cfg.fps_num = p.fps_num }
+            if p.fps_den > 0 { cfg.fps_den = p.fps_den }
+            if p.scale > 0.0 { cfg.output.scale = p.scale }
+            if !p.codec.is_empty() { cfg.output.codec = p.codec.clone() }
+            if p.crf >= 0 { cfg.output.crf = p.crf.to_u64() }
+            if p.has_captions_burn_in { cfg.captions_burn_in = p.captions_burn_in }
+            if !p.lang.is_empty() {
+                cfg.meta.lang = p.lang.clone()
+                cfg.caption_style.lang = p.lang.clone()
+            }
+            if p.props.len() > 0 {
+                cfg.props = merge_props(cfg.props.view_of(), p.props.view_of())
+            }
+            return true
+        }
+    }
+    false
 }
 
 /// Builds and validates a canonical rational `timeline.Timebase` from `cfg`.
@@ -152,6 +325,12 @@ pub fn validate_config(cfg: Config) -> str {
     if cfg.lut_strength < 0.0 || cfg.lut_strength > 1.0 {
         return "lut_strength must be between 0.0 and 1.0"
     }
+    if cfg.output.scale <= 0.0 || cfg.output.scale > 4.0 {
+        return "output.scale must be in (0.0, 4.0]"
+    }
+    if cfg.output.every_nth_frame == 0 {
+        return "output.every_nth_frame must be >= 1"
+    }
     for f in 0..cfg.custom_fonts.len() {
         if cfg.custom_fonts[f].name.is_empty() || cfg.custom_fonts[f].src.is_empty() {
             return "every custom_fonts entry requires non-empty name and src"
@@ -163,8 +342,8 @@ pub fn validate_config(cfg: Config) -> str {
         }
     }
     for s in 0..cfg.custom_styles.len() {
-        if cfg.custom_styles[s].name.is_empty() {
-            return "every custom_styles entry requires a non-empty name"
+        if cfg.custom_styles[s].name.is_empty() && cfg.custom_styles[s].slug.is_empty() {
+            return "every custom_styles entry requires a non-empty name or slug"
         }
     }
     if cfg.layers.len() == 0 {
@@ -174,6 +353,9 @@ pub fn validate_config(cfg: Config) -> str {
         let layer = cfg.layers[i]
         if layer.duration == 0 {
             return "every layer must have duration >= 1"
+        }
+        if layer.playback_rate <= 0.0 {
+            return "layer playback_rate must be > 0.0"
         }
         if (layer.kind == "image" || layer.kind == "svg") && layer.src.is_empty() {
             return "image and svg layers require a non-empty src path"
@@ -185,13 +367,24 @@ pub fn validate_config(cfg: Config) -> str {
     ""
 }
 
-/// Total video length in frames: max `(from + duration)` across all layers.
+/// Total video length in frames: max `(from + duration)` across visible layers (or all layers if none visible).
 pub fn total_frames(cfg: Config) -> u64 {
     let total: u64 = 0
     for i in 0..cfg.layers.len() {
+        if cfg.layers[i].hidden {
+            continue
+        }
         let end = cfg.layers[i].from + cfg.layers[i].duration
         if end > total {
             total = end
+        }
+    }
+    if total == 0 {
+        for i in 0..cfg.layers.len() {
+            let end = cfg.layers[i].from + cfg.layers[i].duration
+            if end > total {
+                total = end
+            }
         }
     }
     total
@@ -209,6 +402,18 @@ pub fn layer_color(layer: Layer, fallback: Rgb) -> Rgb {
         .Some(c) => c
         .None => fallback
     }
+}
+
+/// Resolves a layer's effective color at normalized progress `u`, interpolating toward `color_to_hex` if set.
+pub fn layer_color_at(layer: Layer, fallback: Rgb, u: f64) -> Rgb {
+    let start = layer_color(layer, fallback)
+    if layer.color_to_hex.is_empty() {
+        return start
+    }
+    let target = pick_css_color(layer.color_to_hex, start)
+    let ts: Vec<f64> = [0.0, 1.0]
+    let cols: Vec<Rgb> = [start, target]
+    interpolate_colors(u, ts.view_of(), cols.view_of(), "linear", 0.0)
 }
 
 priv fn resolve_opt_rgb(hex_spec: str, opt: Option<Rgb>, preset: Rgb) -> Rgb {
@@ -260,10 +465,51 @@ pub fn cfg_grain(cfg: Config, styles: StyleRegistry) -> f64 {
     if cfg.grain >= 0.0 { cfg.grain } else { cfg_theme(cfg, styles).grain }
 }
 
+pub fn cfg_halftone(cfg: Config, styles: StyleRegistry) -> f64 {
+    if cfg.halftone >= 0.0 { cfg.halftone } else { cfg_theme(cfg, styles).halftone }
+}
+
+pub fn cfg_scanlines(cfg: Config, styles: StyleRegistry) -> f64 {
+    if cfg.scanlines >= 0.0 { cfg.scanlines } else { cfg_theme(cfg, styles).scanlines }
+}
+
+pub fn cfg_chromatic(cfg: Config, styles: StyleRegistry) -> f64 {
+    if cfg.chromatic >= 0.0 { cfg.chromatic } else { cfg_theme(cfg, styles).chromatic }
+}
+
+pub fn cfg_letterbox(cfg: Config, styles: StyleRegistry) -> f64 {
+    if cfg.letterbox >= 0.0 { cfg.letterbox } else { cfg_theme(cfg, styles).letterbox }
+}
+
+pub fn cfg_grade(cfg: Config, styles: StyleRegistry) -> ColorGradeParams {
+    let t = cfg_theme(cfg, styles)
+    ColorGradeParams {
+        exposure: if cfg.exposure >= 0.0 { cfg.exposure } else { t.exposure },
+        contrast: if cfg.contrast >= 0.0 { cfg.contrast } else { t.contrast },
+        saturation: if cfg.saturation >= 0.0 { cfg.saturation } else { t.saturation },
+        temperature: if cfg.temperature > -5.0 { cfg.temperature } else { t.temperature },
+        sepia: if cfg.sepia >= 0.0 { cfg.sepia } else { t.sepia },
+        grayscale: cfg.grayscale,
+        invert: cfg.invert_colors,
+    }
+}
+
+pub fn cfg_grid_mode(cfg: Config, styles: StyleRegistry) -> str {
+    if !cfg.grid_mode.is_empty() { cfg.grid_mode.clone() } else { cfg_named_style(cfg, styles).grid_mode }
+}
+
+pub fn cfg_twos(cfg: Config, styles: StyleRegistry) -> bool {
+    if cfg.has_twos { cfg.animate_on_twos } else { cfg_theme(cfg, styles).animate_on_twos }
+}
+
 pub fn cfg_display_font(cfg: Config, styles: StyleRegistry) -> str {
     if !cfg.font_family.is_empty() { cfg.font_family.clone() } else { cfg_named_style(cfg, styles).display_font }
 }
 
 pub fn cfg_body_font(cfg: Config, styles: StyleRegistry) -> str {
     if !cfg.font_family.is_empty() { cfg.font_family.clone() } else { cfg_named_style(cfg, styles).body_font }
+}
+
+pub fn cfg_mono_font(cfg: Config, styles: StyleRegistry) -> str {
+    cfg_named_style(cfg, styles).mono_font
 }

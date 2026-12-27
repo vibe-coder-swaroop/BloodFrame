@@ -84,7 +84,7 @@ test "custom style registry supports code-level builders and JSON definitions" {
     assert mp.theme.is_light
     assert mp.theme.accent.r == 13 && mp.theme.accent.g == 148
     assert mp.display_font == "Inter Display"
-    assert list_styles(reg).len() == 10
+    assert list_styles(reg).len() == 26
 }
 
 test "custom vector font geo_brand rasterizes crisp RGBA sprites via pkg/svg" {
@@ -241,3 +241,94 @@ test "readcheck validates unicode rich_text layers and captions" {
     short_caps.push(Caption { index: 1, start_ms: 0, end_ms: 400, text: "Too brief!" })
     assert !check_readability(cfg, tb, short_caps)[2].ok
 }
+
+test "interpolate_range, color ramps, custom spring, monotone curve, and beat grid" {
+    let ins: Vec<f64> = [0.0, 10.0, 20.0]
+    let outs: Vec<f64> = [0.0, 100.0, 50.0]
+    assert interpolate_range(-5.0, ins.view_of(), outs.view_of(), "clamp", "clamp", "linear", 0.0) == 0.0
+    assert interpolate_range(-5.0, ins.view_of(), outs.view_of(), "extend", "clamp", "linear", 0.0) == -50.0
+    assert interpolate_range(25.0, ins.view_of(), outs.view_of(), "clamp", "identity", "linear", 0.0) == 25.0
+    assert std.f64.abs(interpolate_range(5.0, ins.view_of(), outs.view_of(), "clamp", "clamp", "linear", 0.0) - 50.0) < 0.01
+    // Posterize steps every 5 units -> 7.9 quantizes to 5.0
+    assert std.f64.abs(interpolate_range(7.9, ins.view_of(), outs.view_of(), "clamp", "clamp", "linear", 5.0) - 50.0) < 0.01
+
+    let stops: Vec<Rgb> = [Rgb { r: 0, g: 0, b: 0 }, Rgb { r: 255, g: 255, b: 255 }]
+    let t2: Vec<f64> = [0.0, 1.0]
+    let mid = interpolate_colors(0.5, t2.view_of(), stops.view_of(), "linear", 0.0)
+    assert mid.r > 150 && mid.r < 210
+
+    let clamped = spring_custom(0.4, 1.0, 320.0, 10.0, true, 0.0, false, 0.0)
+    assert clamped >= 0.0 && clamped <= 1.0
+    assert spring_custom(0.05, 1.0, 220.0, 16.0, false, 0.0, false, 0.2) == 0.0
+    assert spring_custom(0.05, 1.0, 220.0, 16.0, false, 0.0, true, 0.2) == 1.0
+
+    let xs: Vec<f64> = [0.0, 1.0, 2.0]
+    let ys: Vec<f64> = [0.0, 1.0, 0.5]
+    let mv = monotone_sample(1.0, xs.view_of(), ys.view_of())
+    assert std.f64.abs(mv - 1.0) < 0.001
+
+    assert std.f64.abs(beat_to_s(4.0, 120.0) - 2.0) < 0.001
+    assert std.f64.abs(nearest_beat_error_ms(1.0, 120.0)) < 0.01
+    let cues: Vec<Cue> = [Cue { t_ns: timeline.ms(1000), kind: "impact", label: "hit", pan: 0.0, step: 0 }]
+    let hps: Vec<f64> = [1.0]
+    let checks = check_cue_sync(cues, 120.0, hps.view_of(), 50.0)
+    assert checks.len() == 2 && checks[0].ok && checks[1].ok
+}
+
+test "series chaining, time remapping, props substitution, and compositions" {
+    let cfg = minimal_config()
+    cfg.layers = [
+        Layer { kind: "rect", from: 0, duration: 40, series: false },
+        Layer { kind: "rect", from: 0, duration: 50, series: true, series_offset: -10 },
+        Layer { kind: "rich_text", from: 0, duration: 30, series: true, title: "{{headline}}" },
+    ]
+    resolve_series_layers(mut cfg)
+    assert cfg.layers[1].from == 30
+    assert cfg.layers[2].from == 80
+
+    let flat = parse_props_json("{\"headline\":\"Studio • v0.7 नमस्ते\",\"accent\":\"#f59e0b\"}")
+    assert flat.len() == 2
+    apply_props_to_config(mut cfg, flat.view_of())
+    assert cfg.layers[2].title == "Studio • v0.7 नमस्ते"
+
+    cfg.compositions = [CompositionPreset { id: "reel", style: "blueprint", width: 720, height: 1280 }]
+    assert apply_composition(mut cfg, "reel")
+    assert cfg.style == "blueprint" && cfg.width == 720 && cfg.height == 1280
+
+    let tb = timeline.Timebase.from_fps(30u32)
+    let styles = test_styles()
+    let freeze_l = Layer { kind: "rect", from: 0, duration: 60, freeze_frame: 12 }
+    assert remap_layer_time_ns(cfg, styles, freeze_l, tb, timeline.ms(900), timeline.ms(2000)) == tb.frame_to_ns(12)
+    let loop_l = Layer { kind: "rect", from: 0, duration: 120, looped: true, loop_frames: 30 }
+    assert remap_layer_time_ns(cfg, styles, loop_l, tb, tb.frame_to_ns(45), tb.frame_to_ns(120)) == tb.frame_to_ns(15)
+    let rev_l = Layer { kind: "rect", from: 0, duration: 60, reverse: true }
+    assert remap_layer_time_ns(cfg, styles, rev_l, tb, timeline.ms(500), timeline.ms(2000)) == timeline.ms(1500)
+}
+
+test "post_fx passes, clock_wipe, and flip blit execute cleanly" {
+    let c = canvas_new(96, 64)
+    canvas_clear(mut c, Rgb { r: 20, g: 60, b: 120 })
+    apply_grid_overlay(mut c, "blueprint", Rgb { r: 230, g: 240, b: 255 }, Rgb { r: 250, g: 204, b: 21 }, false)
+    apply_color_grade(mut c, ColorGradeParams { exposure: 1.05, contrast: 1.1, saturation: 0.9, temperature: 0.2, sepia: 0.15, grayscale: 0.0, invert: 0.0 })
+    apply_duotone(mut c, Rgb { r: 10, g: 12, b: 28 }, Rgb { r: 248, g: 240, b: 220 }, 0.3)
+    apply_chromatic_aberration(mut c, 1.0)
+    apply_halftone(mut c, 0.4, 6, false)
+    apply_scanlines(mut c, 0.35)
+    fill_clock_wipe(mut c, 0.25, Rgba { r: 200, g: 60, b: 40, a: 140 })
+    apply_letterbox(mut c, 0.1, Rgb { r: 4, g: 4, b: 6 })
+    // Top letterbox pixel must be dark bar color.
+    assert c.pixels.view_of()[0] == 4 && c.pixels.view_of()[1] == 4
+}
+
+test "audio silence windows mute target span and srt sidecar uses language tag" {
+    let cfg = minimal_config()
+    cfg.audio_silences = [SilenceWindow { start_ms: 500, end_ms: 900 }]
+    cfg.caption_style.lang = "hi"
+    assert default_srt_filename(cfg) == "subtitles_hi.srt"
+    let tb = timeline.Timebase.from_fps(30u32)
+    let mix = build_mix(cfg, tb, [], [])
+    let mid_f = audio.ns_to_frame(timeline.ms(700), AUDIO_SR)
+    assert std.f32.abs(mix.buffer.samples[mid_f * 2]) < 0.0001
+    assert std.f32.abs(mix.buffer.samples[mid_f * 2 + 1]) < 0.0001
+}
+

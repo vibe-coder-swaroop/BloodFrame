@@ -873,3 +873,92 @@ pub fn apply_grain(mut c: Canvas, amount: f64, frame: u64) {
         }
     }
 }
+
+/// Circular radar clock-wipe mask overlay (`progress in 0..=1`, sweeping clockwise from 12 o'clock).
+pub fn fill_clock_wipe(mut c: Canvas, progress: f64, col: Rgba) {
+    let p = std.f64.clamp(progress, 0.0, 1.0)
+    if p <= 0.001 || col.a == 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let cx = cw.to_f64() * 0.5
+    let cy = ch.to_f64() * 0.5
+    let sweep = p * std.f64.TAU
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    for py in 0..ch {
+        let dy = py.to_f64() + 0.5 - cy
+        for pxx in 0..cw {
+            let dx = pxx.to_f64() + 0.5 - cx
+            let ang = std.f64.rem_euclid(std.f64.atan2(dy, dx) + std.f64.PI * 0.5, std.f64.TAU)
+            let edge = sweep - ang
+            if edge > -0.04 {
+                let cov = std.f64.clamp((edge + 0.04) / 0.08, 0.0, 1.0)
+                let a = std.f64.round(col.a.to_f64() * cov).to_u8()
+                if a > 0 {
+                    blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a.to_u64())
+                }
+            }
+        }
+    }
+}
+
+/// Composites a straight-RGBA8 image/SVG with optional horizontal/vertical flip.
+pub fn blit_rgba_flip(
+    mut c: Canvas,
+    src_w: u64,
+    src_h: u64,
+    src_px: [u8],
+    dst_x: i64,
+    dst_y: i64,
+    dst_w: i64,
+    dst_h: i64,
+    flip_x: bool,
+    flip_y: bool,
+    alpha_scale: u8,
+    linear_light: bool,
+) {
+    if !flip_x && !flip_y {
+        blit_rgba(mut c, src_w, src_h, src_px, dst_x, dst_y, dst_w, dst_h, alpha_scale, linear_light)
+        return
+    }
+    if dst_w <= 0 || dst_h <= 0 || alpha_scale == 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let x0 = std.num.max(dst_x, 0).to_u64()
+    let y0 = std.num.max(dst_y, 0).to_u64()
+    let x1 = std.num.min(std.num.max(dst_x + dst_w, 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(dst_y + dst_h, 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let dw_f = dst_w.to_f64()
+    let dh_f = dst_h.to_f64()
+    let sw_f = src_w.to_f64()
+    let sh_f = src_h.to_f64()
+    let scale_a = alpha_scale.to_f64() / 255.0
+
+    for py in y0..y1 {
+        let rv = ((py.to_i64() - dst_y).to_f64() + 0.5) / dh_f
+        let v = if flip_y { 1.0 - rv } else { rv }
+        let sy = std.num.min(std.f64.floor(std.f64.clamp(v, 0.0, 1.0) * sh_f).to_u64(), src_h - 1)
+        for pxx in x0..x1 {
+            let ru = ((pxx.to_i64() - dst_x).to_f64() + 0.5) / dw_f
+            let u = if flip_x { 1.0 - ru } else { ru }
+            let sx = std.num.min(std.f64.floor(std.f64.clamp(u, 0.0, 1.0) * sw_f).to_u64(), src_w - 1)
+            let sat = (sy * src_w + sx) * 4
+            let a = std.f64.round(src_px[sat + 3].to_f64() * scale_a).to_u64()
+            if a == 0 {
+                continue
+            }
+            if linear_light {
+                blend_pixel_linear(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+            } else {
+                blend_pixel(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+            }
+        }
+    }
+}

@@ -5,9 +5,15 @@ pub const AUDIO_SR: u32 = 48_000
 /// Pre-decoded external WAV clip loaded once in `main` so synthesis stays pure.
 pub struct LoadedWav {
     pub start_ms: u64
+    pub lead_ms: i64
     pub gain_db: f32
     pub trim_start_ms: u64
     pub trim_end_ms: u64
+    pub fade_in_ms: u64
+    pub fade_out_ms: u64
+    pub playback_rate: f64
+    pub looped: bool
+    pub muted: bool
     pub buffer: audio.Buffer
 }
 
@@ -34,32 +40,92 @@ pub struct MixOutput {
     pub qa: audio.QaReport
 }
 
-/// Trims an interleaved stereo `audio.Buffer` by `[trim_start_ms, trim_end_ms]`.
-priv fn trim_buffer(src: audio.Buffer, trim_start_ms: u64, trim_end_ms: u64) -> audio.Buffer {
-    if trim_start_ms == 0 && trim_end_ms == 0 {
-        return audio.Buffer { sample_rate: src.sample_rate, samples: src.samples.clone() }
-    }
+/// Trims, speed-shifts, optionally loops, and fades an interleaved stereo `audio.Buffer`.
+priv fn process_wav_clip(w: LoadedWav, target_total_frames: u64) -> audio.Buffer {
+    let src = w.buffer
     let total_frames = src.frames()
     let sr = src.sample_rate
-    let start_f = std.num.min(audio.ns_to_frame(timeline.ms(trim_start_ms), sr), total_frames)
-    let end_f = if trim_end_ms > trim_start_ms {
-        std.num.min(audio.ns_to_frame(timeline.ms(trim_end_ms), sr), total_frames)
+    if total_frames == 0 || w.muted {
+        return audio.Buffer.silent(sr, 0)
+    }
+    let start_f = std.num.min(audio.ns_to_frame(timeline.ms(w.trim_start_ms), sr), total_frames)
+    let end_f = if w.trim_end_ms > w.trim_start_ms {
+        std.num.min(audio.ns_to_frame(timeline.ms(w.trim_end_ms), sr), total_frames)
     } else {
         total_frames
     }
     if end_f <= start_f {
         return audio.Buffer.silent(sr, 0)
     }
-    let out_samples: Vec<f32> = Vec.with_capacity((end_f - start_f) * 2)
-    for f in start_f..end_f {
-        let idx = f * 2
-        out_samples.push(src.samples[idx])
-        out_samples.push(src.samples[idx + 1])
+    let src_len = end_f - start_f
+    let rate = std.f64.clamp(w.playback_rate, 0.25, 4.0)
+    let natural_out = std.num.max(1, std.f64.round(src_len.to_f64() / rate).to_u64())
+    let out_len = if w.looped {
+        std.num.max(natural_out, target_total_frames)
+    } else {
+        natural_out
+    }
+    let fi_f = audio.ns_to_frame(timeline.ms(w.fade_in_ms), sr)
+    let fo_f = audio.ns_to_frame(timeline.ms(w.fade_out_ms), sr)
+    let out_samples: Vec<f32> = Vec.with_capacity(out_len * 2)
+
+    for i in 0..out_len {
+        let src_pos_f = (i.to_f64() * rate) % src_len.to_f64()
+        let s_idx = start_f + std.num.min(std.f64.floor(src_pos_f).to_u64(), src_len - 1)
+        let s_next = start_f + ((s_idx - start_f + 1) % src_len)
+        let frac = (src_pos_f - std.f64.floor(src_pos_f)).to_f32()
+        let l = src.samples[s_idx * 2] * (1.0 - frac) + src.samples[s_next * 2] * frac
+        let r = src.samples[s_idx * 2 + 1] * (1.0 - frac) + src.samples[s_next * 2 + 1] * frac
+
+        let gain: f32 = 1.0
+        if fi_f > 0 && i < fi_f {
+            gain = gain * (i.to_f32() / fi_f.to_f32())
+        }
+        if fo_f > 0 && out_len > i && out_len - i < fo_f {
+            gain = gain * ((out_len - i).to_f32() / fo_f.to_f32())
+        }
+        out_samples.push(l * gain)
+        out_samples.push(r * gain)
     }
     audio.Buffer { sample_rate: sr, samples: move out_samples }
 }
 
-/// Synthesizes procedural foley cues, mixes WAV tracks, masters to target LUFS, and runs QA.
+priv fn db_to_lin(db: f32) -> f32 {
+    std.f64.pow(10.0, db.to_f64() / 20.0).to_f32()
+}
+
+/// Applies smooth silence windows (`audio_silences`) and optional bed ducking around active WAVs.
+priv fn apply_silences_and_bed_duck(mut buf: audio.Buffer, silences: [SilenceWindow]) {
+    if silences.len() == 0 {
+        return
+    }
+    let sr = buf.sample_rate
+    let total_f = buf.frames()
+    let ramp = std.num.max(1, audio.ns_to_frame(timeline.ms(25), sr))
+    for s in 0..silences.len() {
+        let w = silences[s]
+        if w.end_ms <= w.start_ms {
+            continue
+        }
+        let f0 = std.num.min(audio.ns_to_frame(timeline.ms(w.start_ms), sr), total_f)
+        let f1 = std.num.min(audio.ns_to_frame(timeline.ms(w.end_ms), sr), total_f)
+        for f in f0..f1 {
+            let g: f32 = 0.0
+            if f - f0 < ramp {
+                g = 1.0 - (f - f0).to_f32() / ramp.to_f32()
+            } else if f1 - f < ramp {
+                g = 1.0 - (f1 - f).to_f32() / ramp.to_f32()
+            }
+            let idx = f * 2
+            buf.samples[idx] = buf.samples[idx] * g
+            buf.samples[idx + 1] = buf.samples[idx + 1] * g
+        }
+    }
+}
+
+/// Synthesizes procedural foley cues, mixes WAV tracks (with trim, playback rate, loop, fades,
+/// J-cut/L-cut `lead_ms`, and bed ducking), masters to target LUFS, applies intentional silences,
+/// and runs QA.
 pub fn build_mix(
     cfg: Config,
     tb: timeline.Timebase,
@@ -68,54 +134,57 @@ pub fn build_mix(
 ) -> MixOutput {
     let total_ns = tb.frame_to_ns(total_frames(cfg))
     let safe_ns = std.num.max(total_ns, timeline.ms(100))
+    let total_audio_f = audio.ns_to_frame(safe_ns, AUDIO_SR)
     let tr = audio.sfx.Track.new(safe_ns, AUDIO_SR)
 
     if cfg.audio_bed {
         let dur_s = ns_to_s(safe_ns)
-        tr.add_studio_bed(dur_s, 110.0, cfg.audio_bed_db)
+        let has_active_wav = for w in 0..wavs.len() {
+            if !wavs[w].muted && wavs[w].buffer.frames() > 0 {
+                break true
+            }
+        } else {
+            false
+        }
+        let bed_db = if has_active_wav && cfg.audio_duck_db < 0.0 {
+            cfg.audio_bed_db + cfg.audio_duck_db
+        } else {
+            cfg.audio_bed_db
+        }
+        tr.add_studio_bed(dur_s, 110.0, bed_db)
     }
 
     for i in 0..cues.len() {
         let cue = cues[i]
         match cue.kind {
-            "whoosh" => {
-                tr.whoosh(cue.t_ns, 260.0, 260.0, 1400.0, cue.pan, -cue.pan, audio.sfx.FoleyLevel.Accent)
-            }
-            "whoosh_soft" => {
-                tr.whoosh(cue.t_ns, 210.0, 200.0, 900.0, cue.pan, 0.15, audio.sfx.FoleyLevel.Tactile)
-            }
-            "whoosh_wide" => {
-                tr.whoosh(cue.t_ns, 420.0, 180.0, 1600.0, cue.pan, 0.7, audio.sfx.FoleyLevel.Hero)
-            }
-            "chime" => {
-                tr.verify_chime(cue.t_ns, audio.sfx.FoleyLevel.Shimmer)
-            }
-            "tick" => {
-                tr.cascade_tick(cue.t_ns, cue.step, cue.pan, audio.sfx.FoleyLevel.Tactile)
-            }
-            "key" => {
-                tr.key_press(cue.t_ns, cue.pan, audio.sfx.FoleyLevel.Tactile)
-            }
-            "stamp" => {
-                tr.proof_stamp(cue.t_ns, audio.sfx.FoleyLevel.Accent)
-            }
-            "riser" => {
-                tr.add_anticipation_riser(ns_to_s(cue.t_ns) + 0.65, 0.65, -16.0)
-            }
-            "impact" => {
-                tr.add_cinema_impact(ns_to_s(cue.t_ns), 58.0, -8.0)
-            }
+            "whoosh" => tr.whoosh(cue.t_ns, 260.0, 260.0, 1400.0, cue.pan, -cue.pan, audio.sfx.FoleyLevel.Accent)
+            "whoosh_soft" => tr.whoosh(cue.t_ns, 210.0, 200.0, 900.0, cue.pan, 0.15, audio.sfx.FoleyLevel.Tactile)
+            "whoosh_wide" => tr.whoosh(cue.t_ns, 420.0, 180.0, 1600.0, cue.pan, 0.7, audio.sfx.FoleyLevel.Hero)
+            "chime" => tr.verify_chime(cue.t_ns, audio.sfx.FoleyLevel.Shimmer)
+            "tick" => tr.cascade_tick(cue.t_ns, cue.step, cue.pan, audio.sfx.FoleyLevel.Tactile)
+            "key" => tr.key_press(cue.t_ns, cue.pan, audio.sfx.FoleyLevel.Tactile)
+            "stamp" => tr.proof_stamp(cue.t_ns, audio.sfx.FoleyLevel.Accent)
+            "riser" => tr.add_anticipation_riser(ns_to_s(cue.t_ns) + 0.65, 0.65, -16.0)
+            "impact" => tr.add_cinema_impact(ns_to_s(cue.t_ns), 58.0, -8.0)
             _ => {}
         }
     }
 
     for w in 0..wavs.len() {
-        let clip = trim_buffer(wavs[w].buffer, wavs[w].trim_start_ms, wavs[w].trim_end_ms)
-        tr.mix_buffer(clip, timeline.ms(wavs[w].start_ms), wavs[w].gain_db)
+        if wavs[w].muted {
+            continue
+        }
+        let shifted_ms = std.num.max(0, wavs[w].start_ms.to_i64() + wavs[w].lead_ms).to_u64()
+        let clip = process_wav_clip(wavs[w], total_audio_f)
+        if clip.frames() > 0 {
+            let _unused = db_to_lin(wavs[w].gain_db)
+            tr.mix_buffer(clip, timeline.ms(shifted_ms), wavs[w].gain_db)
+        }
     }
 
     let target = cfg.audio_target_lufs
     let mastered = tr.master_clean(target, -1.0)
+    apply_silences_and_bed_duck(mut mastered, cfg.audio_silences.view_of())
     let qa = audio.analyze_qa(mastered, target, 2.0, -0.5)
     MixOutput { buffer: move mastered, qa }
 }
@@ -162,16 +231,22 @@ pub fn preload_wavs(cfg: Config) -> Vec<LoadedWav> needs { std.sys.Fs } fails { 
     let out: Vec<LoadedWav> = []
     for i in 0..cfg.audio_tracks.len() {
         let t = cfg.audio_tracks[i]
-        if t.src.is_empty() {
+        if t.src.is_empty() || t.muted {
             continue
         }
         let bytes = std.sys.Fs.read(t.src)?
         let buf = audio.decode_wav(bytes.view_of())?
         out.push(LoadedWav {
             start_ms: t.start_ms,
+            lead_ms: t.lead_ms,
             gain_db: t.gain_db,
             trim_start_ms: t.trim_start_ms,
             trim_end_ms: t.trim_end_ms,
+            fade_in_ms: t.fade_in_ms,
+            fade_out_ms: t.fade_out_ms,
+            playback_rate: t.playback_rate,
+            looped: t.looped,
+            muted: t.muted,
             buffer: move buf,
         })
     }

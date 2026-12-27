@@ -1,0 +1,23 @@
+{
+  "style": "blueprint",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": false,
+  "captions_burn_in": false,
+  "layers": [
+    { "kind": "aurora_bg", "from": 0, "duration": 120, "alpha": 120 },
+    { "kind": "badge", "from": 0, "duration": 120, "x": 86, "y": 56, "title": "SPEC SHEET  •  REV 07" },
+    { "kind": "rich_text", "from": 4, "duration": 116, "x": 86, "y": 122, "title": "Blueprint Drafting Style", "subtitle": "Cyanotype grid overlay • Noto Mono • Pure Blood vector geometry", "size": 46, "weight": 800, "anim": "fade" },
+    { "kind": "ring_chart", "from": 10, "duration": 110, "x": 270, "y": 420, "radius": 104, "thickness": 18.0, "value": 94.0, "title": "DETERMINISM", "color_hex": "#7dd3fc", "spring_stiffness": 240.0, "spring_damping": 18.0 },
+    { "kind": "line_chart", "from": 10, "duration": 110, "x": 470, "y": 510, "w": 710, "h": 190, "color_hex": "#facc15", "bars": [
+      { "label": "v0.3", "value": 28 },
+      { "label": "v0.4", "value": 46 },
+      { "label": "v0.5", "value": 64 },
+      { "label": "v0.6", "value": 82 },
+      { "label": "v0.7", "value": 100 }
+    ] },
+    { "kind": "lower_third", "from": 12, "duration": 100, "x": 86, "y": 592, "w": 520, "h": 76, "title": "BLUEPRINT PRESET", "subtitle": "Grid + mono fonts + custom spring physics" }
+  ]
+}

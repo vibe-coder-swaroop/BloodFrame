@@ -130,9 +130,24 @@ pub fn active_caption(caps: Vec<Caption>, t_ms: u64) -> Option<u64> {
     Option.None
 }
 
-/// Draws a sleek bottom-centered frosted caption pill.
-/// Uses pre-rendered Pango/HarfBuzz/Cairo sprites when available (supporting Hindi, emoji,
-/// italics, and smooth AA), falling back cleanly to the built-in 5x7 font otherwise.
+/// Resolves sidecar subtitle filename (`subtitles_<lang>.srt` when burned in with a language tag).
+pub fn default_srt_filename(cfg: Config) -> str {
+    let lang = if !cfg.caption_style.lang.is_empty() {
+        cfg.caption_style.lang.clone()
+    } else if !cfg.meta.lang.is_empty() {
+        cfg.meta.lang.clone()
+    } else {
+        "en"
+    }
+    if cfg.captions_burn_in {
+        "subtitles_${lang}.srt"
+    } else {
+        "subtitles.srt"
+    }
+}
+
+/// Draws a customizable caption pill honoring `cfg.caption_style` (`position`, `bg_hex`,
+/// `bg_alpha`, `accent_hex`, `radius`, `show_progress`, `font`, `size`, `color_hex`).
 pub fn draw_caption(
     mut c: Canvas,
     cap: Caption,
@@ -150,7 +165,10 @@ pub fn draw_caption(
     let dur = std.num.max(cap.end_ms - cap.start_ms, 1)
     let elapsed = if t_ms > cap.start_ms { std.num.min(t_ms - cap.start_ms, dur) } else { 0 }
     let frac = elapsed.to_f64() / dur.to_f64()
-    let accent = cfg_accent(cfg, styles)
+    let cs = cfg.caption_style
+    let accent = pick_css_color(cs.accent_hex, cfg_accent(cfg, styles))
+    let bg_col = pick_css_color(cs.bg_hex, Rgb { r: 10, g: 12, b: 24 })
+    let lb_pad = std.f64.round(c.height.to_f64() * cfg_letterbox(cfg, styles)).to_i64()
     let key = "cap_${cap_ix}"
 
     match find_sprite(sprites, key) {
@@ -161,16 +179,22 @@ pub fn draw_caption(
             let pad_x: i64 = 28
             let pad_y: i64 = 13
             let pill_w = vis_w.to_i64() + pad_x * 2
-            let pill_h = vis_h.to_i64() + pad_y * 2 + 5
+            let pill_h = vis_h.to_i64() + pad_y * 2 + (if cs.show_progress { 5 } else { 0 })
             let px = (c.width.to_i64() - pill_w) / 2
-            let py = c.height.to_i64() - pill_h - 26
-            let r = pill_h.to_f64() * 0.45
+            let py = match cs.position {
+                "top" => lb_pad + 26
+                "middle" | "center" => (c.height.to_i64() - pill_h) / 2
+                _ => c.height.to_i64() - pill_h - lb_pad - 26
+            }
+            let r = if cs.radius >= 0.0 { cs.radius } else { pill_h.to_f64() * 0.45 }
 
             fill_drop_shadow(mut c, px + 2, py + 6, pill_w, pill_h, r, 14.0, Rgba { r: 4, g: 6, b: 14, a: 130 })
-            fill_rounded_rect(mut c, px, py, pill_w, pill_h, r, Rgba { r: 10, g: 12, b: 24, a: 205 })
+            fill_rounded_rect(mut c, px, py, pill_w, pill_h, r, rgba(bg_col, cs.bg_alpha))
             stroke_rounded_rect(mut c, px, py, pill_w, pill_h, r, 1.2, Rgba { r: 255, g: 255, b: 255, a: 52 })
-            let line_w = std.f64.round((pill_w - 44).to_f64() * frac).to_i64()
-            fill_rounded_rect(mut c, px + 22, py + pill_h - 6, line_w, 3, 1.5, rgba(accent, 235))
+            if cs.show_progress {
+                let line_w = std.f64.round((pill_w - 44).to_f64() * frac).to_i64()
+                fill_rounded_rect(mut c, px + 22, py + pill_h - 6, line_w, 3, 1.5, rgba(accent, 235))
+            }
             let _ok = draw_text_sprite(
                 mut c, sprites, anims, key, c.width.to_i64() / 2, py + pad_y, "center", "fade",
                 elapsed.to_f64() / 1000.0, dur.to_f64() / 1000.0, 255, cfg.linear_blend,
@@ -192,12 +216,19 @@ pub fn draw_caption(
     let pill_w = total_w + pad_x * 2
     let pill_h = (size * 7).to_i64() + pad_y * 2 + 6
     let px = (c.width.to_i64() - pill_w) / 2
-    let py = c.height.to_i64() - pill_h - 24
-    let text_col = cfg_text_color(cfg, styles)
-    fill_drop_shadow(mut c, px + 2, py + 4, pill_w, pill_h, 12.0, 10.0, Rgba { r: 4, g: 4, b: 12, a: 140 })
-    fill_rounded_rect(mut c, px, py, pill_w, pill_h, 12.0, Rgba { r: 12, g: 14, b: 28, a: 222 })
-    let line_w = std.f64.round((pill_w - 24).to_f64() * frac).to_i64()
-    fill_rounded_rect(mut c, px + 12, py + pill_h - 7, line_w, 3, 2.0, rgba(accent, 235))
+    let py = match cs.position {
+        "top" => lb_pad + 24
+        "middle" | "center" => (c.height.to_i64() - pill_h) / 2
+        _ => c.height.to_i64() - pill_h - lb_pad - 24
+    }
+    let text_col = pick_css_color(cs.color_hex, cfg_text_color(cfg, styles))
+    let r = if cs.radius >= 0.0 { cs.radius } else { 12.0 }
+    fill_drop_shadow(mut c, px + 2, py + 4, pill_w, pill_h, r, 10.0, Rgba { r: 4, g: 4, b: 12, a: 140 })
+    fill_rounded_rect(mut c, px, py, pill_w, pill_h, r, rgba(bg_col, cs.bg_alpha))
+    if cs.show_progress {
+        let line_w = std.f64.round((pill_w - 24).to_f64() * frac).to_i64()
+        fill_rounded_rect(mut c, px + 12, py + pill_h - 7, line_w, 3, 2.0, rgba(accent, 235))
+    }
     let active_word = std.num.min(std.f64.floor(frac * words.len().to_f64()).to_u64(), words.len() - 1)
     let cur_x = px + pad_x
     let text_y = py + pad_y

@@ -15,13 +15,22 @@ pub fn collect_cues(cfg: Config, tb: timeline.Timebase) -> Vec<Cue> {
     let cues: Vec<Cue> = []
     for i in 0..cfg.layers.len() {
         let layer = cfg.layers[i]
+        if layer.hidden {
+            continue
+        }
         let start_ns = tb.frame_to_ns(layer.from)
         let end_ns = tb.frame_to_ns(layer.from + layer.duration)
         let dur_ns = end_ns - start_ns
 
         match layer.kind {
-            "iris" => {
-                cues.push(Cue { t_ns: start_ns, kind: "whoosh_soft", label: "iris", pan: 0.0, step: i })
+            "iris" | "clock_wipe" | "dip_to_color" => {
+                cues.push(Cue { t_ns: start_ns, kind: "whoosh_soft", label: layer.kind.clone(), pan: 0.0, step: i })
+            }
+            "slide_wipe" => {
+                cues.push(Cue { t_ns: start_ns, kind: "whoosh", label: "slide_wipe", pan: -0.5, step: i })
+            }
+            "light_leak" => {
+                cues.push(Cue { t_ns: start_ns, kind: "chime", label: "light_leak", pan: 0.25, step: i })
             }
             "sliding_card" => {
                 cues.push(Cue { t_ns: start_ns, kind: "whoosh", label: "sliding_card", pan: -0.5, step: i })

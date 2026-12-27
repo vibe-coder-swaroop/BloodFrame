@@ -1,13 +1,19 @@
-# Project Context: blood-video-engine
+# `blood-video-engine` — Project Context (`v0.7.0`)
 
-> Concise repository context designed for Context7 indexing and AI coding agents.
+Pure-Blood (`v0.0.25`) deterministic programmatic video engine with zero C FFI inside the Blood package.
 
-- **Repository:** `vibe-coder-swaroop/blood-video-engine`
-- **Version:** `0.6.0` (Blood `v0.0.25+`, pure zero-FFI core + standalone `tools/text_bridge.c` + `render.sh` FFmpeg boundary).
-- **Dependencies (`package.lock`):** `motion`, `timeline`, `color`, `image`, `svg` (`xml`), `audio`, `audio.sfx`.
-- **Typography:** `tools/text_bridge.c` (Pango + HarfBuzz + Cairo + Fontconfig) renders any installed font or `fonts/*.ttf|.otf|.ttc` across Latin, Hindi/Devanagari, Arabic RTL, CJK, and Color Emoji with grayscale AA, weights 100–900, italics, gradients, strokes, and soft Gaussian shadows. Falls back to built-in 5x7 font if unavailable.
-- **Custom Fonts (`vector_font.blood`, `custom_defs.blood`):** Drop `.ttf`/`.otf`/`.ttc` into `fonts/`, pass `custom_fonts` (`font_file=` in `tools/text_bridge`), OR create pure-Blood code-level SVG/Bezier vector fonts (`VectorFont`, `VectorGlyph`, rendered via `"vector_text"`).
-- **Custom Styles (`styles.blood`, `custom_defs.blood`):** 8 built-in presets (`keynote`, `glass`, `editorial`, `neon`, `sunset`, `minimal`, `bauhaus`, `festive`) + reusable `style_file` + inline `custom_styles` + fluent code-level builders (`named_style_from_base`, `style_with_palette`, `style_with_orbs`, `style_with_glass`, `style_with_fonts`, `style_with_fx`, `register_style`). Example code style: `aurora_gold`.
-- **Custom Animations (`animations.blood`, `custom_defs.blood`):** 14 built-in presets + JSON `custom_animations` keyframes (`linear`, `ease_in`, `ease_out`, `ease_in_out`, `back_out`, `elastic`, `bounce`, `spring`, `bezier(x1,y1,x2,y2)`, `repeat`, `yoyo`) + code-level `AnimRegistry` supporting stored pure Blood functions (`fn(f64, f64) -> AnimPose`, e.g. `orbit_bounce`) and fluent keyframe builders (`hero_slam`).
-- **Examples & Guide:** `video.json`, `examples/editorial.json`, `examples/neon_hindi.json`, `examples/brand_style.json`, `examples/custom_studio.json`, `CUSTOMIZATION.md`.
-- **CLI Inspection:** `--list-styles`, `--list-fonts`, `--list-anims`, `--info`, `--events`, `--audio`, `--audio-qa`, `--srt`, `--readcheck`, `--frame`, `--range`.
+## Modules
+- `interpolation.blood`: `interpolate_range`, `interp`, `interpolate_colors`, `lerp_rgb_linear`, `spring_custom`, `monotone_sample`, `beat_to_s`, `bar_beat_to_ns`, `nearest_beat_error_ms`, `check_cue_sync`.
+- `post_fx.blood`: `apply_color_grade`, `apply_duotone`, `apply_chromatic_aberration`, `apply_halftone`, `apply_scanlines`, `apply_grid_overlay`, `apply_letterbox`.
+- `props.blood`: `PropEntry`, `parse_props_json` (flat JSON object or `PropEntry[]`), `apply_template`, `merge_props`, `apply_props_to_config`.
+- `styles.blood`: 24 original built-in style presets across 7 categories (`modern`, `graphic`, `diagram`, `board`, `print`, `craft`, `retro`), `StyleRegistry`, `CustomStyleDef`, fluent builders, and `styles/<slug>/style.json` pack templates.
+- `vector_font.blood`: pure-Blood procedural SVG/Bézier vector fonts (`pkg/svg`).
+- `animations.blood`: `AnimPose`, `Keyframe`, `CustomAnimDef`, `CodeAnim`, `AnimRegistry`, `eval_named_ease` (`bezier(...)`, `elastic`, `bounce`, `back_out`, etc.), repeat/yoyo.
+- `custom_defs.blood`: code-level user style (`aurora_gold`), vector font (`geo_brand`), code animations (`orbit_bounce`, `remotion_curve`), keyframe animation (`hero_slam`).
+- `camera.blood`: unified `world -> screen` camera with parallax depth and deterministic impact shake.
+- `canvas.blood`: anti-aliased SDF RGB24/RGBA primitives, `fill_clock_wipe`, `blit_rgba_flip`, vignette, grain.
+- `schema.blood`: declarative `Config`, `Layer` (series, trim_before, looped, freeze_frame, playback_rate, reverse, parallax, custom spring, color ramp, flip), `CompositionPreset`, `OutputConfig`, `CaptionStyle`, `SilenceWindow`, `VideoMeta`.
+- `captions.blood`: `.srt` parse/format, styled burned-in pills (`top|middle|bottom`, letterbox-aware), `subtitles_<lang>.srt`.
+- `audio_mix.blood` & `cues.blood`: 0 ms cue emitter, WAV trim/speed/loop/fade/J-L-cut `lead_ms`, bed ducking, silence windows, `-14.0 LUFS` mastering, RMS envelope.
+- `scene.blood`, `text_manifest.blood`, `readcheck.blood`, `assets.blood`, `color_util.blood`, `font.blood`, `main.blood`.
+- External boundaries: `tools/text_bridge.c` (Pango/HarfBuzz/Cairo/Fontconfig) and `render.sh` (sole `ffmpeg` invocation).

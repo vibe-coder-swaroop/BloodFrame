@@ -24,6 +24,9 @@ pub fn check_readability(cfg: Config, tb: timeline.Timebase, caps: Vec<Caption>)
     let results: Vec<ReadCheck> = []
     for i in 0..cfg.layers.len() {
         let layer = cfg.layers[i]
+        if layer.hidden {
+            continue
+        }
         let is_text = layer.kind == "typewriter"
             || layer.kind == "lower_third"
             || layer.kind == "text"

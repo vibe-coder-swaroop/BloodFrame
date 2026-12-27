@@ -1,0 +1,21 @@
+{
+  "style": "ascii_crt",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 30,
+  "fps_den": 1,
+  "audio_enabled": false,
+  "captions_burn_in": false,
+  "layers": [
+    { "kind": "aurora_bg", "from": 0, "duration": 120, "alpha": 90 },
+    { "kind": "badge", "from": 0, "duration": 120, "x": 84, "y": 64, "title": "CRT TERMINAL  •  60Hz" },
+    { "kind": "typewriter", "from": 0, "duration": 120, "x": 84, "y": 146, "title": "> RENDER ENGINE READY_", "subtitle": "Phosphor scanlines • RGB aperture grille • Chromatic split", "size": 52, "weight": 800, "color_hex": "#4ade80" },
+    { "kind": "glass_card", "from": 10, "duration": 110, "x": 84, "y": 326, "w": 520, "h": 170, "radius": 14, "title": "POST-FX STACK", "subtitle": "scanlines=0.65  chromatic=1.5px  vignette=0.42", "color_hex": "#4ade80" },
+    { "kind": "bar_chart", "from": 12, "duration": 108, "x": 670, "y": 540, "w": 520, "h": 210, "radius": 6, "color_hex": "#4ade80", "bars": [
+      { "label": "FX", "value": 92 },
+      { "label": "SYNC", "value": 100 },
+      { "label": "LUT", "value": 85 },
+      { "label": "API", "value": 98 }
+    ] }
+  ]
+}

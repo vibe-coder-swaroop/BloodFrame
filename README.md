@@ -1,6 +1,14 @@
-# blood-video-engine
+# blood-video-engine (`v0.7.0`)
 
-Code-to-video engine written in [Blood](https://github.com/anomalyco/blood) (`v0.0.25+`), designed as a deterministic, native alternative to Remotion — with **real multi-font/multi-script typography** (English, Hindi/Devanagari, Arabic, CJK, Color Emoji, custom `.ttf`/`.otf`) and **8 rich anti-boxy visual style presets**.
+A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with full customization inspired by modern timeline/code video workflows:
+
+- **24 original style presets + style packs** (`styles/<slug>/style.json`, `--init-style`), code-level fluent builders, and JSON overrides.
+- **All-font & multi-script typography** via Pango/HarfBuzz/Cairo/Fontconfig (`tools/text_bridge.c`) plus pure-Blood procedural SVG/Bézier fonts (`vector_text`).
+- **Remotion-grade timing & math**: `interpolate_range`, `interpolate_colors`, `spring_custom`, `monotone_sample`, `series` chaining, `trim_before`, `looped`, `freeze_frame`, `playback_rate`, `reverse`, `compositions`, and `--props` `{{token}}` overrides.
+- **Cinema post-FX & audio**: halftone, CRT scanlines, chromatic aberration, color grading, duotone, `.cube` 3D LUTs, structural grids, letterbox bars, `animate_on_twos`, parallax camera shake, J-cut/L-cut `lead_ms`, bed ducking, silence windows, BPM `--cuecheck`, and custom caption styling.
+- **Multi-format output (`render.sh`)**: H.264, HEVC, VP9, ProRes, GIF, PNG sequence, `--still`, `--poster`, `--sheet`, `--strip`, `--scale`, `--grain`, `--bt709`.
+
+See [`CUSTOMIZATION.md`](CUSTOMIZATION.md) for the complete reference.
 
 See [BUILD_PLAN.md](BUILD_PLAN.md) for the full architecture and roadmap, [CUSTOMIZATION.md](CUSTOMIZATION.md) to create custom fonts, styles & animations (in JSON or Blood code), and [CONTEXT.md](CONTEXT.md) for a concise summary.
 

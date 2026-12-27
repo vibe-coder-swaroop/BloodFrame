@@ -1,7 +1,8 @@
 namespace engine
 
-/// Complete visual design preset controlling palette, ambient glow orbs, glass styling,
-/// vignette, and subtle procedural film/paper grain.
+/// Visual design preset controlling palette, ambient glow orbs, glass styling,
+/// post-FX (vignette, grain, halftone, scanlines, chromatic aberration, sepia,
+/// letterbox, grade), structural grid overlays, and animation cadence.
 @derive(Copy)
 pub struct StyleTheme {
     pub bg_top: Rgb
@@ -19,21 +20,37 @@ pub struct StyleTheme {
     pub card_border_alpha: u8
     pub vignette: f64
     pub grain: f64
+    pub halftone: f64
+    pub scanlines: f64
+    pub chromatic: f64
+    pub sepia: f64
+    pub letterbox: f64
+    pub exposure: f64
+    pub contrast: f64
+    pub saturation: f64
+    pub temperature: f64
+    pub animate_on_twos: bool
     pub is_light: bool
 }
 
-/// Named style entry stored inside `StyleRegistry` (code-defined, `style_file`, or JSON `custom_styles`).
+/// Named style entry stored inside `StyleRegistry` (built-in, code-defined, `style_file`, or style pack).
 pub struct NamedStyle {
     pub name: str
+    pub category: str
     pub theme: StyleTheme
     pub display_font: str
     pub body_font: str
+    pub mono_font: str
+    pub grid_mode: str
 }
 
-/// Declarative custom style definition usable in `video.json` (`custom_styles`) or standalone `style_file`.
+/// Declarative custom style definition usable in `video.json` (`custom_styles`), `style_file`,
+/// or `styles/<slug>/style.json` style packs.
 @derive(std.Json)
 pub struct CustomStyleDef {
-    pub name: str
+    pub name: str = ""
+    pub slug: str = ""
+    pub category: str = "custom"
     pub base: str = "glass"
     pub bg_top_hex: str = ""
     pub bg_bottom_hex: str = ""
@@ -50,13 +67,26 @@ pub struct CustomStyleDef {
     pub card_border_alpha: i64 = -1
     pub font_display: str = ""
     pub font_body: str = ""
+    pub font_mono: str = ""
+    pub grid_mode: str = ""
     pub vignette: f64 = -1.0
     pub grain: f64 = -1.0
+    pub halftone: f64 = -1.0
+    pub scanlines: f64 = -1.0
+    pub chromatic: f64 = -1.0
+    pub sepia: f64 = -1.0
+    pub letterbox: f64 = -1.0
+    pub exposure: f64 = -1.0
+    pub contrast: f64 = -1.0
+    pub saturation: f64 = -1.0
+    pub temperature: f64 = -9.0
+    pub has_twos: bool = false
+    pub animate_on_twos: bool = false
     pub has_is_light: bool = false
     pub is_light: bool = false
 }
 
-/// Registry holding user-defined code-level and JSON custom styles.
+/// Registry holding user-defined code-level, `style_file`, and `styles/<slug>/` custom styles.
 pub struct StyleRegistry {
     pub custom: Vec<NamedStyle>
 }
@@ -75,173 +105,351 @@ pub fn register_style(mut reg: StyleRegistry, move style: NamedStyle) {
     reg.custom.push(move style)
 }
 
-/// Resolves one of the 8 built-in style presets (`keynote`, `glass`, `editorial`, `neon`,
-/// `sunset`, `minimal`, `bauhaus`, `festive`). Unknown names fall back to `keynote`.
+priv fn base_theme(
+    bg_top: Rgb,
+    bg_bottom: Rgb,
+    orb1: Rgb,
+    orb2: Rgb,
+    orb3: Rgb,
+    accent: Rgb,
+    secondary: Rgb,
+    text_color: Rgb,
+    muted_text: Rgb,
+    card_bg: Rgb,
+    card_alpha: u8,
+    card_border: Rgb,
+    card_border_alpha: u8,
+    vignette: f64,
+    grain: f64,
+    is_light: bool,
+) -> StyleTheme {
+    StyleTheme {
+        bg_top, bg_bottom, orb1, orb2, orb3, accent, secondary, text_color, muted_text,
+        card_bg, card_alpha, card_border, card_border_alpha,
+        vignette, grain,
+        halftone: 0.0,
+        scanlines: 0.0,
+        chromatic: 0.0,
+        sepia: 0.0,
+        letterbox: 0.0,
+        exposure: 1.0,
+        contrast: 1.0,
+        saturation: 1.0,
+        temperature: 0.0,
+        animate_on_twos: false,
+        is_light,
+    }
+}
+
+/// Resolves one of 24 original built-in style presets spanning modern UI, printmaking,
+/// sketch/board, traditional crafts, technical line diagrams, graphic design, and retro cinema.
 pub fn resolve_style(name: str) -> StyleTheme {
     match name {
-        "glass" => StyleTheme {
-            bg_top: Rgb { r: 11, g: 12, b: 30 },
-            bg_bottom: Rgb { r: 24, g: 16, b: 50 },
-            orb1: Rgb { r: 124, g: 58, b: 237 },
-            orb2: Rgb { r: 14, g: 165, b: 233 },
-            orb3: Rgb { r: 236, g: 72, b: 153 },
-            accent: Rgb { r: 56, g: 189, b: 248 },
-            secondary: Rgb { r: 244, g: 114, b: 182 },
-            text_color: Rgb { r: 248, g: 250, b: 252 },
-            muted_text: Rgb { r: 186, g: 196, b: 222 },
-            card_bg: Rgb { r: 255, g: 255, b: 255 },
-            card_alpha: 26,
-            card_border: Rgb { r: 255, g: 255, b: 255 },
-            card_border_alpha: 78,
-            vignette: 0.28,
-            grain: 0.015,
-            is_light: false,
+        "glass" => base_theme(
+            Rgb { r: 11, g: 12, b: 30 }, Rgb { r: 24, g: 16, b: 50 },
+            Rgb { r: 124, g: 58, b: 237 }, Rgb { r: 14, g: 165, b: 233 }, Rgb { r: 236, g: 72, b: 153 },
+            Rgb { r: 56, g: 189, b: 248 }, Rgb { r: 244, g: 114, b: 182 },
+            Rgb { r: 248, g: 250, b: 252 }, Rgb { r: 186, g: 196, b: 222 },
+            Rgb { r: 255, g: 255, b: 255 }, 26, Rgb { r: 255, g: 255, b: 255 }, 78,
+            0.28, 0.015, false,
+        )
+        "editorial" => base_theme(
+            Rgb { r: 248, g: 243, b: 233 }, Rgb { r: 238, g: 230, b: 214 },
+            Rgb { r: 232, g: 196, b: 168 }, Rgb { r: 205, g: 218, b: 206 }, Rgb { r: 244, g: 222, b: 180 },
+            Rgb { r: 194, g: 65, b: 12 }, Rgb { r: 29, g: 78, b: 74 },
+            Rgb { r: 28, g: 25, b: 23 }, Rgb { r: 87, g: 83, b: 78 },
+            Rgb { r: 255, g: 252, b: 246 }, 215, Rgb { r: 28, g: 25, b: 23 }, 42,
+            0.14, 0.028, true,
+        )
+        "neon" => {
+            let t = base_theme(
+                Rgb { r: 6, g: 8, b: 18 }, Rgb { r: 12, g: 6, b: 24 },
+                Rgb { r: 0, g: 229, b: 255 }, Rgb { r: 255, g: 0, b: 128 }, Rgb { r: 120, g: 40, b: 255 },
+                Rgb { r: 0, g: 245, b: 212 }, Rgb { r: 255, g: 46, b: 151 },
+                Rgb { r: 240, g: 253, b: 255 }, Rgb { r: 148, g: 184, b: 212 },
+                Rgb { r: 16, g: 24, b: 48 }, 145, Rgb { r: 0, g: 245, b: 212 }, 135,
+                0.35, 0.02, false,
+            )
+            t.chromatic = 1.0
+            t
         }
-        "editorial" => StyleTheme {
-            bg_top: Rgb { r: 248, g: 243, b: 233 },
-            bg_bottom: Rgb { r: 238, g: 230, b: 214 },
-            orb1: Rgb { r: 232, g: 196, b: 168 },
-            orb2: Rgb { r: 205, g: 218, b: 206 },
-            orb3: Rgb { r: 244, g: 222, b: 180 },
-            accent: Rgb { r: 194, g: 65, b: 12 },
-            secondary: Rgb { r: 29, g: 78, b: 74 },
-            text_color: Rgb { r: 28, g: 25, b: 23 },
-            muted_text: Rgb { r: 87, g: 83, b: 78 },
-            card_bg: Rgb { r: 255, g: 252, b: 246 },
-            card_alpha: 215,
-            card_border: Rgb { r: 28, g: 25, b: 23 },
-            card_border_alpha: 42,
-            vignette: 0.14,
-            grain: 0.028,
-            is_light: true,
+        "sunset" => base_theme(
+            Rgb { r: 44, g: 16, b: 56 }, Rgb { r: 136, g: 34, b: 68 },
+            Rgb { r: 251, g: 146, b: 60 }, Rgb { r: 244, g: 63, b: 94 }, Rgb { r: 253, g: 224, b: 71 },
+            Rgb { r: 253, g: 224, b: 71 }, Rgb { r: 251, g: 113, b: 133 },
+            Rgb { r: 255, g: 251, b: 235 }, Rgb { r: 254, g: 215, b: 170 },
+            Rgb { r: 255, g: 245, b: 235 }, 30, Rgb { r: 254, g: 215, b: 170 }, 88,
+            0.25, 0.018, false,
+        )
+        "minimal" => base_theme(
+            Rgb { r: 250, g: 251, b: 253 }, Rgb { r: 238, g: 242, b: 248 },
+            Rgb { r: 219, g: 234, b: 254 }, Rgb { r: 224, g: 231, b: 255 }, Rgb { r: 226, g: 232, b: 240 },
+            Rgb { r: 37, g: 99, b: 235 }, Rgb { r: 16, g: 185, b: 129 },
+            Rgb { r: 15, g: 23, b: 42 }, Rgb { r: 100, g: 116, b: 139 },
+            Rgb { r: 255, g: 255, b: 255 }, 230, Rgb { r: 15, g: 23, b: 42 }, 26,
+            0.06, 0.008, true,
+        )
+        "bauhaus" => base_theme(
+            Rgb { r: 245, g: 238, b: 220 }, Rgb { r: 238, g: 229, b: 205 },
+            Rgb { r: 245, g: 183, b: 0 }, Rgb { r: 217, g: 56, b: 41 }, Rgb { r: 29, g: 78, b: 216 },
+            Rgb { r: 217, g: 56, b: 41 }, Rgb { r: 29, g: 78, b: 216 },
+            Rgb { r: 17, g: 17, b: 17 }, Rgb { r: 64, g: 64, b: 64 },
+            Rgb { r: 255, g: 252, b: 244 }, 235, Rgb { r: 17, g: 17, b: 17 }, 220,
+            0.08, 0.022, true,
+        )
+        "festive" => base_theme(
+            Rgb { r: 58, g: 12, b: 36 }, Rgb { r: 112, g: 28, b: 22 },
+            Rgb { r: 255, g: 153, b: 51 }, Rgb { r: 250, g: 204, b: 21 }, Rgb { r: 225, g: 29, b: 72 },
+            Rgb { r: 251, g: 191, b: 36 }, Rgb { r: 249, g: 115, b: 22 },
+            Rgb { r: 255, g: 251, b: 235 }, Rgb { r: 254, g: 240, b: 138 },
+            Rgb { r: 255, g: 240, b: 210 }, 28, Rgb { r: 251, g: 191, b: 36 }, 110,
+            0.28, 0.018, false,
+        )
+        // --- 16 new original styles spanning sketch, diagrams, print, crafts, type & retro ---
+        "blueprint" => base_theme(
+            Rgb { r: 11, g: 48, b: 96 }, Rgb { r: 8, g: 34, b: 74 },
+            Rgb { r: 30, g: 98, b: 168 }, Rgb { r: 56, g: 189, b: 248 }, Rgb { r: 15, g: 64, b: 122 },
+            Rgb { r: 125, g: 211, b: 252 }, Rgb { r: 250, g: 204, b: 21 },
+            Rgb { r: 239, g: 246, b: 255 }, Rgb { r: 186, g: 230, b: 253 },
+            Rgb { r: 14, g: 56, b: 112 }, 190, Rgb { r: 186, g: 230, b: 253 }, 185,
+            0.20, 0.012, false,
+        )
+        "chalkboard" => {
+            let t = base_theme(
+                Rgb { r: 28, g: 46, b: 38 }, Rgb { r: 18, g: 34, b: 28 },
+                Rgb { r: 52, g: 82, b: 68 }, Rgb { r: 74, g: 98, b: 84 }, Rgb { r: 42, g: 62, b: 54 },
+                Rgb { r: 252, g: 211, b: 77 }, Rgb { r: 147, g: 197, b: 253 },
+                Rgb { r: 241, g: 245, b: 242 }, Rgb { r: 198, g: 212, b: 203 },
+                Rgb { r: 36, g: 58, b: 48 }, 180, Rgb { r: 241, g: 245, b: 242 }, 140,
+                0.24, 0.042, false,
+            )
+            t.animate_on_twos = true
+            t
         }
-        "neon" => StyleTheme {
-            bg_top: Rgb { r: 6, g: 8, b: 18 },
-            bg_bottom: Rgb { r: 12, g: 6, b: 24 },
-            orb1: Rgb { r: 0, g: 229, b: 255 },
-            orb2: Rgb { r: 255, g: 0, b: 128 },
-            orb3: Rgb { r: 120, g: 40, b: 255 },
-            accent: Rgb { r: 0, g: 245, b: 212 },
-            secondary: Rgb { r: 255, g: 46, b: 151 },
-            text_color: Rgb { r: 240, g: 253, b: 255 },
-            muted_text: Rgb { r: 148, g: 184, b: 212 },
-            card_bg: Rgb { r: 16, g: 24, b: 48 },
-            card_alpha: 145,
-            card_border: Rgb { r: 0, g: 245, b: 212 },
-            card_border_alpha: 135,
-            vignette: 0.35,
-            grain: 0.02,
-            is_light: false,
+        "whiteboard" => {
+            let t = base_theme(
+                Rgb { r: 252, g: 252, b: 250 }, Rgb { r: 242, g: 244, b: 240 },
+                Rgb { r: 224, g: 242, b: 254 }, Rgb { r: 254, g: 243, b: 199 }, Rgb { r: 220, g: 252, b: 231 },
+                Rgb { r: 29, g: 78, b: 216 }, Rgb { r: 220, g: 38, b: 38 },
+                Rgb { r: 24, g: 24, b: 27 }, Rgb { r: 82, g: 82, b: 91 },
+                Rgb { r: 255, g: 255, b: 255 }, 235, Rgb { r: 24, g: 24, b: 27 }, 160,
+                0.06, 0.014, true,
+            )
+            t.animate_on_twos = true
+            t
         }
-        "sunset" => StyleTheme {
-            bg_top: Rgb { r: 44, g: 16, b: 56 },
-            bg_bottom: Rgb { r: 136, g: 34, b: 68 },
-            orb1: Rgb { r: 251, g: 146, b: 60 },
-            orb2: Rgb { r: 244, g: 63, b: 94 },
-            orb3: Rgb { r: 253, g: 224, b: 71 },
-            accent: Rgb { r: 253, g: 224, b: 71 },
-            secondary: Rgb { r: 251, g: 113, b: 133 },
-            text_color: Rgb { r: 255, g: 251, b: 235 },
-            muted_text: Rgb { r: 254, g: 215, b: 170 },
-            card_bg: Rgb { r: 255, g: 245, b: 235 },
-            card_alpha: 30,
-            card_border: Rgb { r: 254, g: 215, b: 170 },
-            card_border_alpha: 88,
-            vignette: 0.25,
-            grain: 0.018,
-            is_light: false,
+        "risograph" => {
+            let t = base_theme(
+                Rgb { r: 247, g: 242, b: 231 }, Rgb { r: 239, g: 232, b: 216 },
+                Rgb { r: 255, g: 94, b: 120 }, Rgb { r: 0, g: 168, b: 150 }, Rgb { r: 255, g: 210, b: 63 },
+                Rgb { r: 240, g: 68, b: 90 }, Rgb { r: 0, g: 145, b: 138 },
+                Rgb { r: 26, g: 42, b: 74 }, Rgb { r: 62, g: 78, b: 112 },
+                Rgb { r: 255, g: 252, b: 244 }, 220, Rgb { r: 26, g: 42, b: 74 }, 140,
+                0.10, 0.032, true,
+            )
+            t.halftone = 0.55
+            t.chromatic = 1.0
+            t
         }
-        "minimal" => StyleTheme {
-            bg_top: Rgb { r: 250, g: 251, b: 253 },
-            bg_bottom: Rgb { r: 238, g: 242, b: 248 },
-            orb1: Rgb { r: 219, g: 234, b: 254 },
-            orb2: Rgb { r: 224, g: 231, b: 255 },
-            orb3: Rgb { r: 226, g: 232, b: 240 },
-            accent: Rgb { r: 37, g: 99, b: 235 },
-            secondary: Rgb { r: 16, g: 185, b: 129 },
-            text_color: Rgb { r: 15, g: 23, b: 42 },
-            muted_text: Rgb { r: 100, g: 116, b: 139 },
-            card_bg: Rgb { r: 255, g: 255, b: 255 },
-            card_alpha: 230,
-            card_border: Rgb { r: 15, g: 23, b: 42 },
-            card_border_alpha: 26,
-            vignette: 0.06,
-            grain: 0.008,
-            is_light: true,
+        "halftone" => {
+            let t = base_theme(
+                Rgb { r: 234, g: 224, b: 204 }, Rgb { r: 218, g: 204, b: 178 },
+                Rgb { r: 190, g: 170, b: 138 }, Rgb { r: 148, g: 60, b: 48 }, Rgb { r: 64, g: 72, b: 84 },
+                Rgb { r: 185, g: 28, b: 28 }, Rgb { r: 30, g: 41, b: 59 },
+                Rgb { r: 20, g: 20, b: 22 }, Rgb { r: 72, g: 66, b: 58 },
+                Rgb { r: 248, g: 242, b: 228 }, 230, Rgb { r: 20, g: 20, b: 22 }, 190,
+                0.22, 0.036, true,
+            )
+            t.halftone = 0.72
+            t.contrast = 1.08
+            t
         }
-        "bauhaus" => StyleTheme {
-            bg_top: Rgb { r: 245, g: 238, b: 220 },
-            bg_bottom: Rgb { r: 238, g: 229, b: 205 },
-            orb1: Rgb { r: 245, g: 183, b: 0 },
-            orb2: Rgb { r: 217, g: 56, b: 41 },
-            orb3: Rgb { r: 29, g: 78, b: 216 },
-            accent: Rgb { r: 217, g: 56, b: 41 },
-            secondary: Rgb { r: 29, g: 78, b: 216 },
-            text_color: Rgb { r: 17, g: 17, b: 17 },
-            muted_text: Rgb { r: 64, g: 64, b: 64 },
-            card_bg: Rgb { r: 255, g: 252, b: 244 },
-            card_alpha: 235,
-            card_border: Rgb { r: 17, g: 17, b: 17 },
-            card_border_alpha: 220,
-            vignette: 0.08,
-            grain: 0.022,
-            is_light: true,
+        "woodcut" => {
+            let t = base_theme(
+                Rgb { r: 24, g: 20, b: 16 }, Rgb { r: 14, g: 12, b: 10 },
+                Rgb { r: 120, g: 76, b: 36 }, Rgb { r: 82, g: 52, b: 28 }, Rgb { r: 168, g: 108, b: 48 },
+                Rgb { r: 217, g: 155, b: 67 }, Rgb { r: 196, g: 82, b: 48 },
+                Rgb { r: 245, g: 234, b: 212 }, Rgb { r: 196, g: 178, b: 146 },
+                Rgb { r: 36, g: 28, b: 22 }, 220, Rgb { r: 217, g: 155, b: 67 }, 180,
+                0.36, 0.045, false,
+            )
+            t.halftone = 0.35
+            t.contrast = 1.12
+            t
         }
-        "festive" => StyleTheme {
-            bg_top: Rgb { r: 58, g: 12, b: 36 },
-            bg_bottom: Rgb { r: 112, g: 28, b: 22 },
-            orb1: Rgb { r: 255, g: 153, b: 51 },
-            orb2: Rgb { r: 250, g: 204, b: 21 },
-            orb3: Rgb { r: 225, g: 29, b: 72 },
-            accent: Rgb { r: 251, g: 191, b: 36 },
-            secondary: Rgb { r: 249, g: 115, b: 22 },
-            text_color: Rgb { r: 255, g: 251, b: 235 },
-            muted_text: Rgb { r: 254, g: 240, b: 138 },
-            card_bg: Rgb { r: 255, g: 240, b: 210 },
-            card_alpha: 28,
-            card_border: Rgb { r: 251, g: 191, b: 36 },
-            card_border_alpha: 110,
-            vignette: 0.28,
-            grain: 0.018,
-            is_light: false,
+        "ink_wash" => {
+            let t = base_theme(
+                Rgb { r: 246, g: 244, b: 236 }, Rgb { r: 228, g: 226, b: 214 },
+                Rgb { r: 180, g: 184, b: 178 }, Rgb { r: 206, g: 210, b: 204 }, Rgb { r: 164, g: 168, b: 162 },
+                Rgb { r: 186, g: 42, b: 36 }, Rgb { r: 52, g: 64, b: 68 },
+                Rgb { r: 22, g: 24, b: 26 }, Rgb { r: 86, g: 92, b: 96 },
+                Rgb { r: 252, g: 250, b: 244 }, 210, Rgb { r: 42, g: 46, b: 48 }, 64,
+                0.18, 0.030, true,
+            )
+            t.saturation = 0.85
+            t
         }
-        _ => StyleTheme {
-            bg_top: Rgb { r: 12, g: 14, b: 28 },
-            bg_bottom: Rgb { r: 22, g: 20, b: 42 },
-            orb1: Rgb { r: 99, g: 102, b: 241 },
-            orb2: Rgb { r: 230, g: 57, b: 70 },
-            orb3: Rgb { r: 56, g: 189, b: 248 },
-            accent: Rgb { r: 230, g: 57, b: 70 },
-            secondary: Rgb { r: 69, g: 180, b: 160 },
-            text_color: Rgb { r: 248, g: 250, b: 252 },
-            muted_text: Rgb { r: 170, g: 180, b: 205 },
-            card_bg: Rgb { r: 255, g: 255, b: 255 },
-            card_alpha: 24,
-            card_border: Rgb { r: 255, g: 255, b: 255 },
-            card_border_alpha: 64,
-            vignette: 0.26,
-            grain: 0.014,
-            is_light: false,
+        "ukiyoe" => {
+            let t = base_theme(
+                Rgb { r: 240, g: 230, b: 204 }, Rgb { r: 216, g: 204, b: 176 },
+                Rgb { r: 29, g: 78, b: 122 }, Rgb { r: 202, g: 68, b: 44 }, Rgb { r: 218, g: 165, b: 68 },
+                Rgb { r: 196, g: 56, b: 42 }, Rgb { r: 26, g: 76, b: 120 },
+                Rgb { r: 24, g: 28, b: 42 }, Rgb { r: 74, g: 78, b: 92 },
+                Rgb { r: 250, g: 242, b: 222 }, 224, Rgb { r: 24, g: 28, b: 42 }, 180,
+                0.18, 0.034, true,
+            )
+            t.halftone = 0.25
+            t
         }
+        "stained_glass" => base_theme(
+            Rgb { r: 14, g: 12, b: 24 }, Rgb { r: 8, g: 6, b: 18 },
+            Rgb { r: 220, g: 38, b: 38 }, Rgb { r: 37, g: 99, b: 235 }, Rgb { r: 234, g: 179, b: 8 },
+            Rgb { r: 250, g: 204, b: 21 }, Rgb { r: 56, g: 189, b: 248 },
+            Rgb { r: 255, g: 251, b: 235 }, Rgb { r: 212, g: 212, b: 232 },
+            Rgb { r: 24, g: 20, b: 40 }, 195, Rgb { r: 12, g: 10, b: 16 }, 255,
+            0.34, 0.018, false,
+        )
+        "swiss_motion" => base_theme(
+            Rgb { r: 246, g: 245, b: 242 }, Rgb { r: 238, g: 236, b: 232 },
+            Rgb { r: 230, g: 48, b: 36 }, Rgb { r: 20, g: 20, b: 20 }, Rgb { r: 220, g: 220, b: 214 },
+            Rgb { r: 230, g: 48, b: 36 }, Rgb { r: 17, g: 17, b: 17 },
+            Rgb { r: 15, g: 15, b: 15 }, Rgb { r: 88, g: 88, b: 84 },
+            Rgb { r: 255, g: 255, b: 255 }, 240, Rgb { r: 17, g: 17, b: 17 }, 210,
+            0.03, 0.008, true,
+        )
+        "art_deco" => {
+            let t = base_theme(
+                Rgb { r: 12, g: 14, b: 20 }, Rgb { r: 6, g: 8, b: 12 },
+                Rgb { r: 212, g: 175, b: 55 }, Rgb { r: 20, g: 78, b: 74 }, Rgb { r: 162, g: 126, b: 38 },
+                Rgb { r: 224, g: 186, b: 82 }, Rgb { r: 45, g: 154, b: 140 },
+                Rgb { r: 252, g: 244, b: 216 }, Rgb { r: 196, g: 178, b: 132 },
+                Rgb { r: 18, g: 22, b: 30 }, 215, Rgb { r: 224, g: 186, b: 82 }, 210,
+                0.32, 0.016, false,
+            )
+            t.letterbox = 0.06
+            t
+        }
+        "spy_titles" => {
+            let t = base_theme(
+                Rgb { r: 10, g: 10, b: 12 }, Rgb { r: 24, g: 6, b: 10 },
+                Rgb { r: 200, g: 24, b: 36 }, Rgb { r: 255, g: 255, b: 255 }, Rgb { r: 140, g: 12, b: 20 },
+                Rgb { r: 225, g: 29, b: 48 }, Rgb { r: 250, g: 245, b: 235 },
+                Rgb { r: 255, g: 252, b: 244 }, Rgb { r: 192, g: 184, b: 176 },
+                Rgb { r: 16, g: 12, b: 14 }, 210, Rgb { r: 225, g: 29, b: 48 }, 200,
+                0.38, 0.024, false,
+            )
+            t.letterbox = 0.12
+            t.contrast = 1.15
+            t
+        }
+        "ascii_crt" => {
+            let t = base_theme(
+                Rgb { r: 4, g: 14, b: 8 }, Rgb { r: 2, g: 8, b: 5 },
+                Rgb { r: 34, g: 197, b: 94 }, Rgb { r: 16, g: 185, b: 129 }, Rgb { r: 132, g: 204, b: 22 },
+                Rgb { r: 74, g: 222, b: 128 }, Rgb { r: 250, g: 204, b: 21 },
+                Rgb { r: 187, g: 247, b: 208 }, Rgb { r: 74, g: 180, b: 112 },
+                Rgb { r: 6, g: 24, b: 14 }, 195, Rgb { r: 74, g: 222, b: 128 }, 165,
+                0.42, 0.032, false,
+            )
+            t.scanlines = 0.65
+            t.chromatic = 1.5
+            t
+        }
+        "silent_film" => {
+            let t = base_theme(
+                Rgb { r: 32, g: 28, b: 22 }, Rgb { r: 18, g: 15, b: 12 },
+                Rgb { r: 120, g: 108, b: 86 }, Rgb { r: 92, g: 82, b: 64 }, Rgb { r: 150, g: 136, b: 112 },
+                Rgb { r: 232, g: 214, b: 174 }, Rgb { r: 178, g: 160, b: 126 },
+                Rgb { r: 246, g: 236, b: 212 }, Rgb { r: 198, g: 184, b: 156 },
+                Rgb { r: 28, g: 24, b: 18 }, 225, Rgb { r: 232, g: 214, b: 174 }, 195,
+                0.52, 0.068, false,
+            )
+            t.sepia = 0.85
+            t.contrast = 1.18
+            t.animate_on_twos = true
+            t
+        }
+        "hologram" => {
+            let t = base_theme(
+                Rgb { r: 4, g: 10, b: 22 }, Rgb { r: 6, g: 18, b: 38 },
+                Rgb { r: 6, g: 182, b: 212 }, Rgb { r: 59, g: 130, b: 246 }, Rgb { r: 168, g: 85, b: 247 },
+                Rgb { r: 34, g: 211, b: 238 }, Rgb { r: 129, g: 140, b: 248 },
+                Rgb { r: 224, g: 242, b: 254 }, Rgb { r: 125, g: 211, b: 252 },
+                Rgb { r: 8, g: 28, b: 56 }, 120, Rgb { r: 34, g: 211, b: 238 }, 185,
+                0.32, 0.014, false,
+            )
+            t.scanlines = 0.35
+            t.chromatic = 1.0
+            t
+        }
+        "pen_plotter" => base_theme(
+            Rgb { r: 250, g: 247, b: 240 }, Rgb { r: 244, g: 239, b: 228 },
+            Rgb { r: 212, g: 218, b: 228 }, Rgb { r: 232, g: 218, b: 204 }, Rgb { r: 208, g: 224, b: 220 },
+            Rgb { r: 30, g: 58, b: 138 }, Rgb { r: 185, g: 28, b: 28 },
+            Rgb { r: 15, g: 23, b: 42 }, Rgb { r: 71, g: 85, b: 105 },
+            Rgb { r: 255, g: 253, b: 248 }, 230, Rgb { r: 30, g: 58, b: 138 }, 150,
+            0.08, 0.018, true,
+        )
+        _ => base_theme(
+            Rgb { r: 12, g: 14, b: 28 }, Rgb { r: 22, g: 20, b: 42 },
+            Rgb { r: 99, g: 102, b: 241 }, Rgb { r: 230, g: 57, b: 70 }, Rgb { r: 56, g: 189, b: 248 },
+            Rgb { r: 230, g: 57, b: 70 }, Rgb { r: 69, g: 180, b: 160 },
+            Rgb { r: 248, g: 250, b: 252 }, Rgb { r: 170, g: 180, b: 205 },
+            Rgb { r: 255, g: 255, b: 255 }, 24, Rgb { r: 255, g: 255, b: 255 }, 64,
+            0.26, 0.014, false,
+        )
     }
 }
 
 pub fn style_display_font(name: str) -> str {
     match name {
-        "editorial" => "Bitstream Charter"
-        "neon" => "Noto Mono"
+        "editorial" | "ink_wash" | "ukiyoe" | "woodcut" | "silent_film" => "Bitstream Charter"
+        "neon" | "ascii_crt" | "blueprint" | "pen_plotter" | "hologram" => "Noto Mono"
         "festive" => "Noto Sans Devanagari"
-        "minimal" => "Inter"
+        "minimal" | "swiss_motion" | "whiteboard" => "Inter"
+        "art_deco" | "stained_glass" => "Liberation Serif"
+        "halftone" | "risograph" => "Inter Display"
         _ => "Inter Display"
     }
 }
 
 pub fn style_body_font(name: str) -> str {
     match name {
-        "editorial" => "Bitstream Charter"
-        "neon" => "Inter"
+        "editorial" | "ink_wash" | "ukiyoe" | "silent_film" => "Bitstream Charter"
+        "ascii_crt" | "blueprint" | "pen_plotter" => "Noto Mono"
         "festive" => "Noto Sans Devanagari"
         _ => "Inter"
+    }
+}
+
+pub fn style_mono_font(name: str) -> str {
+    match name {
+        _ => "Noto Mono"
+    }
+}
+
+pub fn style_grid_mode(name: str) -> str {
+    match name {
+        "blueprint" | "pen_plotter" => "blueprint"
+        "swiss_motion" | "bauhaus" => "swiss"
+        "whiteboard" => "dots"
+        "chalkboard" => "ruled"
+        "art_deco" | "silent_film" | "stained_glass" => "frame"
+        "hologram" => "blueprint"
+        _ => ""
+    }
+}
+
+pub fn style_category(name: str) -> str {
+    match name {
+        "glass" | "keynote" | "minimal" | "sunset" | "festive" => "modern"
+        "editorial" | "swiss_motion" | "bauhaus" | "art_deco" | "spy_titles" => "graphic"
+        "blueprint" | "pen_plotter" | "hologram" => "diagram"
+        "whiteboard" | "chalkboard" => "board"
+        "risograph" | "halftone" | "woodcut" => "print"
+        "ink_wash" | "ukiyoe" | "stained_glass" => "craft"
+        "neon" | "ascii_crt" | "silent_film" => "retro"
+        _ => "custom"
     }
 }
 
@@ -250,9 +458,12 @@ pub fn style_body_font(name: str) -> str {
 pub fn named_style_from_base(name: str, base: str) -> NamedStyle {
     NamedStyle {
         name: name.clone(),
+        category: style_category(base).clone(),
         theme: resolve_style(base),
         display_font: style_display_font(base).clone(),
         body_font: style_body_font(base).clone(),
+        mono_font: style_mono_font(base).clone(),
+        grid_mode: style_grid_mode(base).clone(),
     }
 }
 
@@ -291,74 +502,139 @@ pub fn style_with_fonts(mut s: NamedStyle, display_font: str, body_font: str) {
     s.body_font = body_font.clone()
 }
 
+pub fn style_with_mono_font(mut s: NamedStyle, mono_font: str) {
+    s.mono_font = mono_font.clone()
+}
+
+pub fn style_with_grid(mut s: NamedStyle, grid_mode: str) {
+    s.grid_mode = grid_mode.clone()
+}
+
 pub fn style_with_fx(mut s: NamedStyle, vignette: f64, grain: f64, is_light: bool) {
     s.theme.vignette = vignette
     s.theme.grain = grain
     s.theme.is_light = is_light
 }
 
-/// Converts a declarative `CustomStyleDef` (from `video.json` or `style_file`) into a `NamedStyle`.
+pub fn style_with_post_fx(
+    mut s: NamedStyle,
+    halftone: f64,
+    scanlines: f64,
+    chromatic: f64,
+    sepia: f64,
+    letterbox: f64,
+    animate_on_twos: bool,
+) {
+    s.theme.halftone = halftone
+    s.theme.scanlines = scanlines
+    s.theme.chromatic = chromatic
+    s.theme.sepia = sepia
+    s.theme.letterbox = letterbox
+    s.theme.animate_on_twos = animate_on_twos
+}
+
+/// Converts a declarative `CustomStyleDef` (from `video.json`, `style_file`, or `styles/<slug>/style.json`)
+/// into a `NamedStyle`.
 pub fn build_custom_style(def: CustomStyleDef) -> NamedStyle {
-    let base = named_style_from_base(def.name, def.base)
+    let resolved_name = if !def.name.is_empty() { def.name.clone() } else { def.slug.clone() }
+    let base = named_style_from_base(resolved_name, def.base)
     let t = base.theme
-    let bg_top = pick_css_color(def.bg_top_hex, t.bg_top)
-    let bg_bottom = pick_css_color(def.bg_bottom_hex, t.bg_bottom)
-    let orb1 = pick_css_color(def.orb1_hex, t.orb1)
-    let orb2 = pick_css_color(def.orb2_hex, t.orb2)
-    let orb3 = pick_css_color(def.orb3_hex, t.orb3)
-    let accent = pick_css_color(def.accent_hex, t.accent)
-    let secondary = pick_css_color(def.secondary_hex, t.secondary)
-    let text_color = pick_css_color(def.text_hex, t.text_color)
-    let muted_text = pick_css_color(def.muted_text_hex, t.muted_text)
-    let card_bg = pick_css_color(def.card_bg_hex, t.card_bg)
-    let card_border = pick_css_color(def.card_border_hex, t.card_border)
-    let card_alpha = if def.card_alpha >= 0 { std.num.clamp(def.card_alpha, 0, 255).to_u8() } else { t.card_alpha }
-    let card_border_alpha = if def.card_border_alpha >= 0 { std.num.clamp(def.card_border_alpha, 0, 255).to_u8() } else { t.card_border_alpha }
-    let vignette = if def.vignette >= 0.0 { def.vignette } else { t.vignette }
-    let grain = if def.grain >= 0.0 { def.grain } else { t.grain }
-    let is_light = if def.has_is_light { def.is_light } else { t.is_light }
-    let disp = if !def.font_display.is_empty() { def.font_display.clone() } else { base.display_font }
-    let body = if !def.font_body.is_empty() { def.font_body.clone() } else { base.body_font }
+    t.bg_top = pick_css_color(def.bg_top_hex, t.bg_top)
+    t.bg_bottom = pick_css_color(def.bg_bottom_hex, t.bg_bottom)
+    t.orb1 = pick_css_color(def.orb1_hex, t.orb1)
+    t.orb2 = pick_css_color(def.orb2_hex, t.orb2)
+    t.orb3 = pick_css_color(def.orb3_hex, t.orb3)
+    t.accent = pick_css_color(def.accent_hex, t.accent)
+    t.secondary = pick_css_color(def.secondary_hex, t.secondary)
+    t.text_color = pick_css_color(def.text_hex, t.text_color)
+    t.muted_text = pick_css_color(def.muted_text_hex, t.muted_text)
+    t.card_bg = pick_css_color(def.card_bg_hex, t.card_bg)
+    t.card_border = pick_css_color(def.card_border_hex, t.card_border)
+    if def.card_alpha >= 0 { t.card_alpha = std.num.clamp(def.card_alpha, 0, 255).to_u8() }
+    if def.card_border_alpha >= 0 { t.card_border_alpha = std.num.clamp(def.card_border_alpha, 0, 255).to_u8() }
+    if def.vignette >= 0.0 { t.vignette = def.vignette }
+    if def.grain >= 0.0 { t.grain = def.grain }
+    if def.halftone >= 0.0 { t.halftone = def.halftone }
+    if def.scanlines >= 0.0 { t.scanlines = def.scanlines }
+    if def.chromatic >= 0.0 { t.chromatic = def.chromatic }
+    if def.sepia >= 0.0 { t.sepia = def.sepia }
+    if def.letterbox >= 0.0 { t.letterbox = def.letterbox }
+    if def.exposure >= 0.0 { t.exposure = def.exposure }
+    if def.contrast >= 0.0 { t.contrast = def.contrast }
+    if def.saturation >= 0.0 { t.saturation = def.saturation }
+    if def.temperature > -5.0 { t.temperature = def.temperature }
+    if def.has_twos { t.animate_on_twos = def.animate_on_twos }
+    if def.has_is_light { t.is_light = def.is_light }
+
     NamedStyle {
-        name: def.name.clone(),
-        theme: StyleTheme {
-            bg_top, bg_bottom, orb1, orb2, orb3, accent, secondary, text_color, muted_text,
-            card_bg, card_alpha, card_border, card_border_alpha, vignette, grain, is_light,
-        },
-        display_font: disp,
-        body_font: body,
+        name: resolved_name,
+        category: if !def.category.is_empty() { def.category.clone() } else { base.category },
+        theme: t,
+        display_font: if !def.font_display.is_empty() { def.font_display.clone() } else { base.display_font },
+        body_font: if !def.font_body.is_empty() { def.font_body.clone() } else { base.body_font },
+        mono_font: if !def.font_mono.is_empty() { def.font_mono.clone() } else { base.mono_font },
+        grid_mode: if !def.grid_mode.is_empty() { def.grid_mode.clone() } else { base.grid_mode },
     }
 }
 
-/// Resolves a style name checking `StyleRegistry` first, then the 8 built-in presets.
+/// Resolves a style name checking `StyleRegistry` first, then the 24 built-in presets.
 pub fn lookup_named_style(reg: StyleRegistry, name: str) -> NamedStyle {
     for i in 0..reg.custom.len() {
         if reg.custom[i].name == name {
             return NamedStyle {
                 name: reg.custom[i].name.clone(),
+                category: reg.custom[i].category.clone(),
                 theme: reg.custom[i].theme,
                 display_font: reg.custom[i].display_font.clone(),
                 body_font: reg.custom[i].body_font.clone(),
+                mono_font: reg.custom[i].mono_font.clone(),
+                grid_mode: reg.custom[i].grid_mode.clone(),
             }
         }
     }
     named_style_from_base(name, name)
 }
 
-/// Lists built-in presets and all registered custom styles.
+/// Lists all 24 built-in presets grouped by category plus registered custom styles.
 pub fn list_styles(reg: StyleRegistry) -> Vec<str> {
     let out: Vec<str> = [
-        "keynote (built-in)",
-        "glass (built-in)",
-        "editorial (built-in)",
-        "neon (built-in)",
-        "sunset (built-in)",
-        "minimal (built-in)",
-        "bauhaus (built-in)",
-        "festive (built-in)",
+        "keynote       [modern]  built-in",
+        "glass         [modern]  built-in",
+        "minimal       [modern]  built-in",
+        "sunset        [modern]  built-in",
+        "festive       [modern]  built-in",
+        "editorial     [graphic] built-in",
+        "swiss_motion  [graphic] built-in",
+        "bauhaus       [graphic] built-in",
+        "art_deco      [graphic] built-in",
+        "spy_titles    [graphic] built-in",
+        "blueprint     [diagram] built-in",
+        "pen_plotter   [diagram] built-in",
+        "hologram      [diagram] built-in",
+        "whiteboard    [board]   built-in",
+        "chalkboard    [board]   built-in",
+        "risograph     [print]   built-in",
+        "halftone      [print]   built-in",
+        "woodcut       [print]   built-in",
+        "ink_wash      [craft]   built-in",
+        "ukiyoe        [craft]   built-in",
+        "stained_glass [craft]   built-in",
+        "neon          [retro]   built-in",
+        "ascii_crt     [retro]   built-in",
+        "silent_film   [retro]   built-in",
     ]
     for i in 0..reg.custom.len() {
-        out.push("${reg.custom[i].name} (custom)")
+        out.push("${reg.custom[i].name} [${reg.custom[i].category}] custom")
     }
     out
+}
+
+/// Starter `style.json` template generated by `--init-style <slug>`.
+pub fn style_pack_json_template(slug: str) -> str {
+    "{\n  \"name\": \"${slug}\",\n  \"slug\": \"${slug}\",\n  \"category\": \"custom\",\n  \"base\": \"glass\",\n  \"bg_top_hex\": \"#0c1220\",\n  \"bg_bottom_hex\": \"#1b1438\",\n  \"accent_hex\": \"#f59e0b\",\n  \"secondary_hex\": \"#38bdf8\",\n  \"text_hex\": \"#f8fafc\",\n  \"muted_text_hex\": \"#cbd5e1\",\n  \"font_display\": \"Inter Display\",\n  \"font_body\": \"Inter\",\n  \"font_mono\": \"Noto Mono\",\n  \"grid_mode\": \"none\",\n  \"vignette\": 0.28,\n  \"grain\": 0.018,\n  \"halftone\": 0.0,\n  \"scanlines\": 0.0,\n  \"chromatic\": 0.0,\n  \"sepia\": 0.0,\n  \"letterbox\": 0.0,\n  \"has_twos\": true,\n  \"animate_on_twos\": false,\n  \"has_is_light\": true,\n  \"is_light\": false\n}\n"
+}
+
+/// Starter `STYLE.md` prompt guide generated by `--init-style <slug>`.
+pub fn style_pack_md_template(slug: str) -> str {
+    "# ${slug}\n\nCustom style pack for `blood-video-engine`.\n\n## Essence\n- Visual direction:\n- Palette mood:\n- Typography pairing:\n\n## Motion & Post-FX\n- Grid overlay (`none` | `blueprint` | `swiss` | `ruled` | `dots` | `frame`):\n- Post-FX (`halftone`, `scanlines`, `chromatic`, `sepia`, `letterbox`, `animate_on_twos`):\n\n## Usage\n```bash\nbash render.sh out/${slug}.mp4 video.json --style ${slug}\n```\n"
 }

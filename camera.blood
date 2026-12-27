@@ -1,13 +1,15 @@
 namespace engine
 
-/// Unified `world -> screen` camera transform (center target + uniform zoom).
-/// Every world-space layer routes through this transform so pans, pushes, and
-/// tracked transitions (like iris) stay perfectly locked.
+/// Unified `world -> screen` camera transform (center target + uniform zoom + shake).
+/// Every world-space layer routes through this transform so pans, pushes, parallax depth,
+/// shake impulses, and tracked transitions (like iris) stay locked together.
 @derive(Copy)
 pub struct Camera {
     pub cx: f64
     pub cy: f64
     pub zoom: f64
+    pub shake_x: f64
+    pub shake_y: f64
 }
 
 pub fn default_camera(width: u64, height: u64) -> Camera {
@@ -15,17 +17,37 @@ pub fn default_camera(width: u64, height: u64) -> Camera {
         cx: width.to_f64() * 0.5,
         cy: height.to_f64() * 0.5,
         zoom: 1.0,
+        shake_x: 0.0,
+        shake_y: 0.0,
     }
 }
 
 pub fn world_to_screen_x(cam: Camera, width: u64, wx: f64) -> f64 {
-    (wx - cam.cx) * cam.zoom + width.to_f64() * 0.5
+    (wx - cam.cx) * cam.zoom + width.to_f64() * 0.5 + cam.shake_x
 }
 
 pub fn world_to_screen_y(cam: Camera, height: u64, wy: f64) -> f64 {
-    (wy - cam.cy) * cam.zoom + height.to_f64() * 0.5
+    (wy - cam.cy) * cam.zoom + height.to_f64() * 0.5 + cam.shake_y
+}
+
+pub fn world_to_screen_x_depth(cam: Camera, width: u64, wx: f64, depth: f64) -> f64 {
+    let half = width.to_f64() * 0.5
+    let z = 1.0 + (cam.zoom - 1.0) * depth
+    let dx = (cam.cx - half) * depth
+    (wx - (half + dx)) * z + half + cam.shake_x * depth
+}
+
+pub fn world_to_screen_y_depth(cam: Camera, height: u64, wy: f64, depth: f64) -> f64 {
+    let half = height.to_f64() * 0.5
+    let z = 1.0 + (cam.zoom - 1.0) * depth
+    let dy = (cam.cy - half) * depth
+    (wy - (half + dy)) * z + half + cam.shake_y * depth
 }
 
 pub fn world_to_screen_len(cam: Camera, len: f64) -> f64 {
     len * cam.zoom
+}
+
+pub fn world_to_screen_len_depth(cam: Camera, len: f64, depth: f64) -> f64 {
+    len * (1.0 + (cam.zoom - 1.0) * depth)
 }

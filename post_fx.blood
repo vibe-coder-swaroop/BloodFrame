@@ -1,0 +1,292 @@
+namespace engine
+
+// Deterministic pixel-level post-processing passes inspired by printmaking,
+// analog film, CRT displays, drafting blueprints, and Remotion effect stacks.
+
+/// Color grading parameters for one pass over the canvas.
+@derive(Copy)
+pub struct ColorGradeParams {
+    pub exposure: f64
+    pub contrast: f64
+    pub saturation: f64
+    pub temperature: f64
+    pub sepia: f64
+    pub grayscale: f64
+    pub invert: f64
+}
+
+pub fn neutral_grade() -> ColorGradeParams {
+    ColorGradeParams {
+        exposure: 1.0,
+        contrast: 1.0,
+        saturation: 1.0,
+        temperature: 0.0,
+        sepia: 0.0,
+        grayscale: 0.0,
+        invert: 0.0,
+    }
+}
+
+priv fn grade_is_neutral(g: ColorGradeParams) -> bool {
+    std.f64.abs(g.exposure - 1.0) < 0.002
+        && std.f64.abs(g.contrast - 1.0) < 0.002
+        && std.f64.abs(g.saturation - 1.0) < 0.002
+        && std.f64.abs(g.temperature) < 0.002
+        && g.sepia < 0.002
+        && g.grayscale < 0.002
+        && g.invert < 0.002
+}
+
+/// Applies exposure, contrast, saturation, white-balance temperature, grayscale, sepia, and invert.
+pub fn apply_color_grade(mut c: Canvas, g: ColorGradeParams) {
+    if grade_is_neutral(g) {
+        return
+    }
+    let exp = std.f64.clamp(g.exposure, 0.2, 3.0)
+    let con = std.f64.clamp(g.contrast, 0.2, 3.0)
+    let sat = std.f64.clamp(g.saturation, 0.0, 2.5)
+    let temp = std.f64.clamp(g.temperature, -1.0, 1.0)
+    let sep = std.f64.clamp(g.sepia, 0.0, 1.0)
+    let gray = std.f64.clamp(g.grayscale, 0.0, 1.0)
+    let inv = std.f64.clamp(g.invert, 0.0, 1.0)
+    let n = c.width * c.height
+    let px = c.pixels.slice_mut(0, n * 3)
+    let r_gain = 1.0 + temp * 0.14
+    let b_gain = 1.0 - temp * 0.14
+
+    for i in 0..n {
+        let at = i * 3
+        let r = (px[at].to_f64() / 255.0) * exp * r_gain
+        let gr = (px[at + 1].to_f64() / 255.0) * exp
+        let b = (px[at + 2].to_f64() / 255.0) * exp * b_gain
+
+        // Contrast pivoted around mid-gray (0.5).
+        r = (r - 0.5) * con + 0.5
+        gr = (gr - 0.5) * con + 0.5
+        b = (b - 0.5) * con + 0.5
+
+        let luma = r * 0.299 + gr * 0.587 + b * 0.114
+        r = std.f64.lerp(luma, r, sat)
+        gr = std.f64.lerp(luma, gr, sat)
+        b = std.f64.lerp(luma, b, sat)
+
+        if gray > 0.001 {
+            r = std.f64.lerp(r, luma, gray)
+            gr = std.f64.lerp(gr, luma, gray)
+            b = std.f64.lerp(b, luma, gray)
+        }
+        if sep > 0.001 {
+            let sr = r * 0.393 + gr * 0.769 + b * 0.189
+            let sg = r * 0.349 + gr * 0.686 + b * 0.168
+            let sb = r * 0.272 + gr * 0.534 + b * 0.131
+            r = std.f64.lerp(r, sr, sep)
+            gr = std.f64.lerp(gr, sg, sep)
+            b = std.f64.lerp(b, sb, sep)
+        }
+        if inv > 0.001 {
+            r = std.f64.lerp(r, 1.0 - r, inv)
+            gr = std.f64.lerp(gr, 1.0 - gr, inv)
+            b = std.f64.lerp(b, 1.0 - b, inv)
+        }
+        px[at] = std.f64.round(std.f64.clamp(r * 255.0, 0.0, 255.0)).to_u8()
+        px[at + 1] = std.f64.round(std.f64.clamp(gr * 255.0, 0.0, 255.0)).to_u8()
+        px[at + 2] = std.f64.round(std.f64.clamp(b * 255.0, 0.0, 255.0)).to_u8()
+    }
+}
+
+/// Maps frame luminance between two colors (`duotone_dark` -> `duotone_light`).
+pub fn apply_duotone(mut c: Canvas, dark: Rgb, light: Rgb, strength: f64) {
+    let s = std.f64.clamp(strength, 0.0, 1.0)
+    if s <= 0.002 {
+        return
+    }
+    let n = c.width * c.height
+    let px = c.pixels.slice_mut(0, n * 3)
+    for i in 0..n {
+        let at = i * 3
+        let luma = (px[at].to_f64() * 0.299 + px[at + 1].to_f64() * 0.587 + px[at + 2].to_f64() * 0.114) / 255.0
+        let mapped = lerp_rgb_linear(dark, light, luma)
+        px[at] = std.f64.round(std.f64.lerp(px[at].to_f64(), mapped.r.to_f64(), s)).to_u8()
+        px[at + 1] = std.f64.round(std.f64.lerp(px[at + 1].to_f64(), mapped.g.to_f64(), s)).to_u8()
+        px[at + 2] = std.f64.round(std.f64.lerp(px[at + 2].to_f64(), mapped.b.to_f64(), s)).to_u8()
+    }
+}
+
+/// Horizontal RGB chromatic aberration (shifts R right and B left by `shift_px`).
+pub fn apply_chromatic_aberration(mut c: Canvas, shift_px: f64) {
+    let sh = std.f64.round(std.f64.clamp(shift_px, 0.0, 10.0)).to_i64()
+    if sh <= 0 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let src = c.pixels.clone()
+    let sv = src.view_of()
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let w_max = cw.to_i64() - 1
+    for py in 0..ch {
+        let row = py * cw
+        for pxx in 0..cw {
+            let xi = pxx.to_i64()
+            let rx = std.num.clamp(xi - sh, 0, w_max).to_u64()
+            let bx = std.num.clamp(xi + sh, 0, w_max).to_u64()
+            let at = (row + pxx) * 3
+            px[at] = sv[(row + rx) * 3]
+            px[at + 2] = sv[(row + bx) * 3 + 2]
+        }
+    }
+}
+
+/// Printmaking / risograph / noir dossier halftone dot overlay driven by local luminance.
+pub fn apply_halftone(mut c: Canvas, strength: f64, cell_px: u64, is_light: bool) {
+    let s = std.f64.clamp(strength, 0.0, 1.0)
+    if s <= 0.005 {
+        return
+    }
+    let cell = std.num.max(cell_px, 5)
+    let half = cell.to_f64() * 0.5
+    let cw = c.width
+    let ch = c.height
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let ink_mul = if is_light { 0.42 } else { 1.38 }
+
+    for py in 0..ch {
+        let cy_off = ((py / cell) % 2) * (cell / 2)
+        let ly = (py % cell).to_f64() + 0.5 - half
+        for pxx in 0..cw {
+            let lx = ((pxx + cy_off) % cell).to_f64() + 0.5 - half
+            let dist = std.f64.sqrt(lx * lx + ly * ly) / half
+            let at = (py * cw + pxx) * 3
+            let luma = (px[at].to_f64() * 0.299 + px[at + 1].to_f64() * 0.587 + px[at + 2].to_f64() * 0.114) / 255.0
+            let dot_r = if is_light {
+                std.f64.clamp((1.0 - luma) * 0.92, 0.08, 0.85)
+            } else {
+                std.f64.clamp(luma * 0.92, 0.08, 0.85)
+            }
+            if dist < dot_r {
+                let edge = std.f64.clamp((dot_r - dist) * 3.5, 0.0, 1.0)
+                let blend = s * 0.28 * edge
+                px[at] = std.f64.round(std.f64.clamp(std.f64.lerp(px[at].to_f64(), px[at].to_f64() * ink_mul, blend), 0.0, 255.0)).to_u8()
+                px[at + 1] = std.f64.round(std.f64.clamp(std.f64.lerp(px[at + 1].to_f64(), px[at + 1].to_f64() * ink_mul, blend), 0.0, 255.0)).to_u8()
+                px[at + 2] = std.f64.round(std.f64.clamp(std.f64.lerp(px[at + 2].to_f64(), px[at + 2].to_f64() * ink_mul, blend), 0.0, 255.0)).to_u8()
+            }
+        }
+    }
+}
+
+/// CRT / phosphor scanlines + subtle vertical RGB aperture grille.
+pub fn apply_scanlines(mut c: Canvas, strength: f64) {
+    let s = std.f64.clamp(strength, 0.0, 1.0)
+    if s <= 0.005 {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let dark_row = 1.0 - s * 0.42
+    let grille_dim = 1.0 - s * 0.10
+    for py in 0..ch {
+        let row_mul = if py % 3 == 0 { dark_row } else { 1.0 }
+        for pxx in 0..cw {
+            let at = (py * cw + pxx) * 3
+            let band = pxx % 3
+            let rm = row_mul * (if band == 0 { 1.0 } else { grille_dim })
+            let gm = row_mul * (if band == 1 { 1.0 } else { grille_dim })
+            let bm = row_mul * (if band == 2 { 1.0 } else { grille_dim })
+            px[at] = std.f64.round(px[at].to_f64() * rm).to_u8()
+            px[at + 1] = std.f64.round(px[at + 1].to_f64() * gm).to_u8()
+            px[at + 2] = std.f64.round(px[at + 2].to_f64() * bm).to_u8()
+        }
+    }
+}
+
+/// Subtle structural background overlays (`"blueprint"`, `"swiss"`, `"ruled"`, `"dots"`, `"frame"`).
+pub fn apply_grid_overlay(mut c: Canvas, mode: str, col: Rgb, accent: Rgb, is_light: bool) {
+    if mode.is_empty() || mode == "none" {
+        return
+    }
+    let cw = c.width
+    let ch = c.height
+    let cw_i = cw.to_i64()
+    let ch_i = ch.to_i64()
+    match mode {
+        "blueprint" => {
+            let minor = Rgba { r: col.r, g: col.g, b: col.b, a: 28 }
+            let major = Rgba { r: col.r, g: col.g, b: col.b, a: 62 }
+            let step: i64 = 32
+            let x: i64 = step
+            while x < cw_i {
+                let lc = if x % 128 == 0 { major } else { minor }
+                stroke_line(mut c, x.to_f64(), 0.0, x.to_f64(), ch.to_f64(), 1.0, lc)
+                x = x + step
+            }
+            let y: i64 = step
+            while y < ch_i {
+                let lc = if y % 128 == 0 { major } else { minor }
+                stroke_line(mut c, 0.0, y.to_f64(), cw.to_f64(), y.to_f64(), 1.0, lc)
+                y = y + step
+            }
+            stroke_rounded_rect(mut c, 20, 20, cw_i - 40, ch_i - 40, 4.0, 2.0, rgba(col, 150))
+            stroke_rounded_rect(mut c, 28, 28, cw_i - 56, ch_i - 56, 2.0, 1.0, rgba(col, 80))
+        }
+        "swiss" => {
+            let cols: i64 = 12
+            let margin: i64 = 48
+            let span = cw_i - margin * 2
+            let gc = Rgba { r: col.r, g: col.g, b: col.b, a: if is_light { 24 } else { 20 } }
+            for k in 0..cols + 1 {
+                let gx = (margin + (k * span) / cols).to_f64()
+                stroke_line(mut c, gx, 0.0, gx, ch.to_f64(), 1.0, gc)
+            }
+            stroke_line(mut c, margin.to_f64(), 64.0, (cw_i - margin).to_f64(), 64.0, 1.5, rgba(accent, 90))
+        }
+        "ruled" => {
+            let lc = Rgba { r: col.r, g: col.g, b: col.b, a: if is_light { 24 } else { 22 } }
+            let y: i64 = 48
+            while y < ch_i {
+                stroke_line(mut c, 0.0, y.to_f64(), cw.to_f64(), y.to_f64(), 1.0, lc)
+                y = y + 48
+            }
+            stroke_line(mut c, 88.0, 0.0, 88.0, ch.to_f64(), 1.5, rgba(accent, 80))
+        }
+        "dots" => {
+            let step: i64 = 40
+            let dc = Rgba { r: col.r, g: col.g, b: col.b, a: if is_light { 42 } else { 36 } }
+            let y: i64 = 24
+            while y < ch_i {
+                let x: i64 = 24
+                while x < cw_i {
+                    fill_circle(mut c, x.to_f64(), y.to_f64(), 1.6, dc)
+                    x = x + step
+                }
+                y = y + step
+            }
+        }
+        "frame" => {
+            // Classic cinema / Art Deco double hairline frame.
+            stroke_rounded_rect(mut c, 22, 22, cw_i - 44, ch_i - 44, 6.0, 2.5, rgba(accent, 185))
+            stroke_rounded_rect(mut c, 32, 32, cw_i - 64, ch_i - 64, 4.0, 1.0, rgba(accent, 110))
+            // Corner ornaments.
+            let len: f64 = 28.0
+            stroke_line(mut c, 22.0, 22.0 + len, 22.0 + len, 22.0, 2.0, rgba(accent, 210))
+            stroke_line(mut c, (cw_i - 22).to_f64() - len, 22.0, (cw_i - 22).to_f64(), 22.0 + len, 2.0, rgba(accent, 210))
+            stroke_line(mut c, 22.0, (ch_i - 22).to_f64() - len, 22.0 + len, (ch_i - 22).to_f64(), 2.0, rgba(accent, 210))
+            stroke_line(mut c, (cw_i - 22).to_f64() - len, (ch_i - 22).to_f64(), (cw_i - 22).to_f64(), (ch_i - 22).to_f64() - len, 2.0, rgba(accent, 210))
+        }
+        _ => {}
+    }
+}
+
+/// Draws cinematic letterbox bars at top and bottom (`ratio` is fraction of frame height per bar).
+pub fn apply_letterbox(mut c: Canvas, ratio: f64, col: Rgb) {
+    let r = std.f64.clamp(ratio, 0.0, 0.30)
+    if r <= 0.002 {
+        return
+    }
+    let bar_h = std.f64.round(c.height.to_f64() * r).to_i64()
+    if bar_h <= 0 {
+        return
+    }
+    fill_rect(mut c, 0, 0, c.width.to_i64(), bar_h, rgb_opaque(col))
+    fill_rect(mut c, 0, c.height.to_i64() - bar_h, c.width.to_i64(), bar_h, rgb_opaque(col))
+}
