@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="assets/image_f1cbd809.jpg"  />
+</p>
+
+
 # <img src="assets/logo.svg" alt="" width="36" align="absmiddle" /> blood-video-engine (v0.16.0)
 
 A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **100 original style packs across 15 categories ([`styles/INDEX.md`](styles/INDEX.md))**, **pure-Blood zero-FFmpeg draft H.264 `+faststart` MP4 & image sequence export**, parallel chunked rendering, `std.tasks` multi-core row bands, Agent DX JSON CLI modes, interactive HTML5 Studio player, HTTP render job queue API, AI scene writer CLI, Whisper.cpp transcription wrapper, software 3D, Lottie, bilingual captions, spectral audio reactivity, and cinema post-FX:
