@@ -23,12 +23,14 @@ pub fn rgb_opaque(c: Rgb) -> Rgba {
     Rgba { r: c.r, g: c.g, b: c.b, a: 255 }
 }
 
-/// Tightly packed RGB24 software rasterizer canvas.
-/// All drawing functions blend straight RGBA onto RGB24 and clip safely to bounds.
+/// Tightly packed RGB24 software rasterizer canvas with optional straight-alpha plane (`has_alpha`).
+/// Default `canvas_new(w, h)` leaves `alpha` empty and `has_alpha: false` for RGB24 speed/hash parity.
 pub struct Canvas {
     pub width: u64
     pub height: u64
     pub pixels: std.bytes.Bytes
+    pub alpha: std.bytes.Bytes
+    pub has_alpha: bool = false
 }
 
 pub fn canvas_new(width: u64, height: u64) -> Canvas {
@@ -37,7 +39,53 @@ pub fn canvas_new(width: u64, height: u64) -> Canvas {
     for _i in 0..total {
         pixels.push_byte(0)
     }
-    Canvas { width, height, pixels }
+    Canvas { width, height, pixels, alpha: std.bytes.Bytes.new(), has_alpha: false }
+}
+
+/// Allocates a fully transparent straight-RGBA canvas (`RGB = 0`, `alpha = 0`).
+pub fn canvas_new_rgba(width: u64, height: u64) -> Canvas {
+    let n = width * height
+    let pixels = std.bytes.Bytes.with_capacity(n * 3)
+    for _i in 0..(n * 3) {
+        pixels.push_byte(0)
+    }
+    let alpha = std.bytes.Bytes.with_capacity(n)
+    for _i in 0..n {
+        alpha.push_byte(0)
+    }
+    Canvas { width, height, pixels, alpha, has_alpha: true }
+}
+
+/// Clears canvas to transparent black (`RGB = 0`, and `alpha = 0` when `has_alpha`).
+pub fn canvas_clear_transparent(mut c: Canvas) {
+    let n = c.width * c.height
+    let px = c.pixels.slice_mut(0, n * 3)
+    for i in 0..px.len() {
+        px[i] = 0
+    }
+    if c.has_alpha {
+        let apx = c.alpha.slice_mut(0, n)
+        for i in 0..apx.len() {
+            apx[i] = 0
+        }
+    }
+}
+
+/// Packs `Canvas` into tightly interleaved RGBA32 bytes (`a = 255` when `!has_alpha`).
+pub fn canvas_to_rgba32(c: Canvas) -> Vec<u8> {
+    let n = c.width * c.height
+    let src = c.pixels.view_of()
+    let use_a = c.has_alpha && c.alpha.len() >= n
+    let asrc = if use_a { c.alpha.view_of() } else { src }
+    let out = Vec<u8>.with_capacity(n * 4)
+    for i in 0..n {
+        let at = i * 3
+        out.push(src[at])
+        out.push(src[at + 1])
+        out.push(src[at + 2])
+        out.push(if use_a { asrc[i] } else { 255u8 })
+    }
+    out
 }
 
 pub fn canvas_clear(mut c: Canvas, col: Rgb) {
@@ -48,6 +96,12 @@ pub fn canvas_clear(mut c: Canvas, col: Rgb) {
         px[at] = col.r
         px[at + 1] = col.g
         px[at + 2] = col.b
+    }
+    if c.has_alpha {
+        let apx = c.alpha.slice_mut(0, n)
+        for i in 0..n {
+            apx[i] = 255
+        }
     }
 }
 
@@ -67,6 +121,44 @@ priv fn blend_pixel(mut px: [u8], width: u64, x: u64, y: u64, r: u8, g: u8, b: u
     px[at] = ((r.to_u64() * alpha + px[at].to_u64() * inv + 127) / 255).to_u8()
     px[at + 1] = ((g.to_u64() * alpha + px[at + 1].to_u64() * inv + 127) / 255).to_u8()
     px[at + 2] = ((b.to_u64() * alpha + px[at + 2].to_u64() * inv + 127) / 255).to_u8()
+}
+
+/// Straight-alpha Porter-Duff `source-over` onto `(px, apx)` when `has_alpha`, else untouched `blend_pixel`.
+priv fn blend_pixel_pd(mut px: [u8], mut apx: [u8], has_alpha: bool, width: u64, x: u64, y: u64, r: u8, g: u8, b: u8, alpha: u64) {
+    if !has_alpha {
+        blend_pixel(mut px, width, x, y, r, g, b, alpha)
+        return
+    }
+    if alpha == 0 {
+        return
+    }
+    let pidx = y * width + x
+    let at = pidx * 3
+    if alpha >= 255 {
+        px[at] = r
+        px[at + 1] = g
+        px[at + 2] = b
+        apx[pidx] = 255
+        return
+    }
+    let da = apx[pidx].to_f64() / 255.0
+    if da <= 0.0 {
+        px[at] = r
+        px[at + 1] = g
+        px[at + 2] = b
+        apx[pidx] = alpha.to_u8()
+        return
+    }
+    let sa = alpha.to_f64() / 255.0
+    let da_rem = da * (1.0 - sa)
+    let out_a = sa + da_rem
+    if out_a <= 0.0 {
+        return
+    }
+    px[at] = std.f64.round(std.f64.clamp((r.to_f64() * sa + px[at].to_f64() * da_rem) / out_a, 0.0, 255.0)).to_u8()
+    px[at + 1] = std.f64.round(std.f64.clamp((g.to_f64() * sa + px[at + 1].to_f64() * da_rem) / out_a, 0.0, 255.0)).to_u8()
+    px[at + 2] = std.f64.round(std.f64.clamp((b.to_f64() * sa + px[at + 2].to_f64() * da_rem) / out_a, 0.0, 255.0)).to_u8()
+    apx[pidx] = std.f64.round(std.f64.clamp(out_a * 255.0, 0.0, 255.0)).to_u8()
 }
 
 /// Converts signed SDF distance (negative inside, positive outside) to 0..=255 alpha coverage.
@@ -113,6 +205,12 @@ pub fn fill_gradient(mut c: Canvas, start: Rgb, end: Rgb, horizontal: bool) {
             }
         }
     }
+    if c.has_alpha {
+        let apx = c.alpha.slice_mut(0, w * h)
+        for i in 0..(w * h) {
+            apx[i] = 255
+        }
+    }
 }
 
 /// Alpha-blended, bounds-clipped solid rectangle.
@@ -130,10 +228,11 @@ pub fn fill_rect(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, col: Rgba) {
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     let a = col.a.to_u64()
     for py in y0..y1 {
         for pxx in x0..x1 {
-            blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+            blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
         }
     }
 }
@@ -170,6 +269,7 @@ pub fn fill_rounded_rect(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, radius: 
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in y0..y1 {
         let fy = py.to_f64() + 0.5
         for pxx in x0..x1 {
@@ -177,7 +277,7 @@ pub fn fill_rounded_rect(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, radius: 
             let d = rounded_box_sdf(fx, fy, cx, cy, hw, hh, r)
             let a = aa_coverage(d, col.a)
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -205,6 +305,7 @@ pub fn fill_drop_shadow(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, radius: f
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in y0..y1 {
         let fy = py.to_f64() + 0.5
         for pxx in x0..x1 {
@@ -214,7 +315,7 @@ pub fn fill_drop_shadow(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, radius: f
             let falloff = t * t
             let a = std.f64.round(falloff * col.a.to_f64()).to_u64()
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -235,6 +336,7 @@ pub fn fill_circle(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in y0..y1 {
         let dy = py.to_f64() + 0.5 - cy
         for pxx in x0..x1 {
@@ -242,7 +344,7 @@ pub fn fill_circle(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
             let d = std.f64.sqrt(dx * dx + dy * dy) - radius
             let a = aa_coverage(d, col.a)
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -264,6 +366,7 @@ pub fn fill_ellipse(mut c: Canvas, cx: f64, cy: f64, rx: f64, ry: f64, col: Rgba
     }
     let min_r = std.f64.min(rx, ry)
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in y0..y1 {
         let ny = (py.to_f64() + 0.5 - cy) / ry
         for pxx in x0..x1 {
@@ -271,7 +374,7 @@ pub fn fill_ellipse(mut c: Canvas, cx: f64, cy: f64, rx: f64, ry: f64, col: Rgba
             let d = (std.f64.sqrt(nx * nx + ny * ny) - 1.0) * min_r
             let a = aa_coverage(d, col.a)
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -297,6 +400,7 @@ pub fn stroke_line(mut c: Canvas, x0: f64, y0: f64, x1: f64, y1: f64, thickness:
     let vy = y1 - y0
     let len_sq = vx * vx + vy * vy
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in by0..by1 {
         let fy = py.to_f64() + 0.5
         for pxx in bx0..bx1 {
@@ -313,7 +417,7 @@ pub fn stroke_line(mut c: Canvas, x0: f64, y0: f64, x1: f64, y1: f64, thickness:
             let d = std.f64.sqrt(dx * dx + dy * dy) - half
             let a = aa_coverage(d, col.a)
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -346,9 +450,16 @@ pub fn draw_text(mut c: Canvas, s: str, x: i64, y: i64, size: u64, col: Rgba) {
     }
 }
 
-/// Scales every RGB channel toward black (`255` leaves canvas unchanged).
+/// Scales RGB toward black for opaque canvases, or scales straight alpha for RGBA canvases (`255` = unchanged).
 pub fn canvas_fade(mut c: Canvas, level: u64) {
     if level >= 255 {
+        return
+    }
+    if c.has_alpha {
+        let apx = c.alpha.slice_mut(0, c.width * c.height)
+        for i in 0..apx.len() {
+            apx[i] = (apx[i].to_u64() * level / 255).to_u8()
+        }
         return
     }
     let px = c.pixels.slice_mut(0, c.width * c.height * 3)
@@ -379,6 +490,47 @@ priv fn blend_pixel_linear(mut px: [u8], width: u64, x: u64, y: u64, r: u8, g: u
     px[at + 2] = color.to_srgb_u8(lb)
 }
 
+/// Linear-light Porter-Duff `source-over` onto `(px, apx)` when `has_alpha`, else untouched `blend_pixel_linear`.
+priv fn blend_pixel_pd_linear(mut px: [u8], mut apx: [u8], has_alpha: bool, width: u64, x: u64, y: u64, r: u8, g: u8, b: u8, alpha: u64) {
+    if !has_alpha {
+        blend_pixel_linear(mut px, width, x, y, r, g, b, alpha)
+        return
+    }
+    if alpha == 0 {
+        return
+    }
+    let pidx = y * width + x
+    let at = pidx * 3
+    if alpha >= 255 {
+        px[at] = r
+        px[at + 1] = g
+        px[at + 2] = b
+        apx[pidx] = 255
+        return
+    }
+    let da = apx[pidx].to_f32() / 255.0
+    if da <= 0.0 {
+        px[at] = r
+        px[at + 1] = g
+        px[at + 2] = b
+        apx[pidx] = alpha.to_u8()
+        return
+    }
+    let sa = alpha.to_f32() / 255.0
+    let da_rem = da * (1.0 - sa)
+    let out_a = sa + da_rem
+    if out_a <= 0.0 {
+        return
+    }
+    let lr = (color.from_srgb_u8(r) * sa + color.from_srgb_u8(px[at]) * da_rem) / out_a
+    let lg = (color.from_srgb_u8(g) * sa + color.from_srgb_u8(px[at + 1]) * da_rem) / out_a
+    let lb = (color.from_srgb_u8(b) * sa + color.from_srgb_u8(px[at + 2]) * da_rem) / out_a
+    px[at] = color.to_srgb_u8(lr)
+    px[at + 1] = color.to_srgb_u8(lg)
+    px[at + 2] = color.to_srgb_u8(lb)
+    apx[pidx] = std.f64.round(std.f64.clamp(out_a.to_f64() * 255.0, 0.0, 255.0)).to_u8()
+}
+
 /// Composites a straight-RGBA8 bitmap scaled to `(dst_w, dst_h)` at `(dst_x, dst_y)`.
 pub fn blit_rgba(
     mut c: Canvas,
@@ -405,6 +557,7 @@ pub fn blit_rgba(
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     let dw_f = dst_w.to_f64()
     let dh_f = dst_h.to_f64()
     let sw_f = src_w.to_f64()
@@ -422,9 +575,9 @@ pub fn blit_rgba(
                 continue
             }
             if linear_light {
-                blend_pixel_linear(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+                blend_pixel_pd_linear(mut px, mut apx, c.has_alpha, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
             } else {
-                blend_pixel(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
             }
         }
     }
@@ -438,6 +591,7 @@ pub fn fill_iris_mask(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
     let cw = c.width
     let ch = c.height
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in 0..ch {
         let dy = py.to_f64() + 0.5 - cy
         for pxx in 0..cw {
@@ -446,7 +600,7 @@ pub fn fill_iris_mask(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
             let outside_cov = std.f64.clamp(dist + 0.5, 0.0, 1.0)
             let a = std.f64.round(outside_cov * col.a.to_f64()).to_u64()
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -460,13 +614,14 @@ pub fn canvas_tint(mut c: Canvas, col: Rgba, linear_light: bool) {
     let cw = c.width
     let ch = c.height
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     let a = col.a.to_u64()
     for py in 0..ch {
         for pxx in 0..cw {
             if linear_light {
-                blend_pixel_linear(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd_linear(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             } else {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -535,6 +690,7 @@ pub fn stroke_rounded_rect(
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in y0..y1 {
         let fy = py.to_f64() + 0.5
         for pxx in x0..x1 {
@@ -542,7 +698,7 @@ pub fn stroke_rounded_rect(
             let d = std.f64.abs(rounded_box_sdf(fx, fy, cx, cy, hw, hh, r)) - half_t
             let a = aa_coverage(d, col.a)
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -565,6 +721,7 @@ pub fn fill_glow_orb(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
     let inv_r = 1.0 / radius
     let base_a = col.a.to_f64()
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in y0..y1 {
         let dy = (py.to_f64() + 0.5 - cy) * inv_r
         let dy2 = dy * dy
@@ -579,7 +736,7 @@ pub fn fill_glow_orb(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
             let w = t * t * t
             let a = std.f64.round(w * base_a).to_u64()
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -639,6 +796,7 @@ pub fn fill_rotated_rect(
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in y0..y1 {
         let dy = py.to_f64() + 0.5 - cy
         for pxx in x0..x1 {
@@ -648,7 +806,7 @@ pub fn fill_rotated_rect(
             let d = rounded_box_sdf(lx, ly, 0.0, 0.0, hw, hh, r)
             let a = aa_coverage(d, col.a)
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -689,6 +847,7 @@ pub fn stroke_arc(
     let full = clamped_sweep >= 359.9
 
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in y0..y1 {
         let fy = py.to_f64() + 0.5
         let dy = fy - cy
@@ -712,7 +871,7 @@ pub fn stroke_arc(
             }
             let a = aa_coverage(d, col.a)
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -733,6 +892,7 @@ pub fn fill_wave_ribbon(
     let cw = c.width
     let ch = c.height
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     let cw_f = cw.to_f64()
     for pxx in 0..cw {
         let x_norm = pxx.to_f64() / cw_f
@@ -745,7 +905,7 @@ pub fn fill_wave_ribbon(
             let d = wy - fy
             let a = aa_coverage(d, col.a)
             if a > 0 {
-                blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a)
             }
         }
     }
@@ -787,6 +947,7 @@ pub fn blit_rgba_reveal(
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     let dw_f = dst_w.to_f64()
     let dh_f = dst_h.to_f64()
     let sw_f = src_w.to_f64()
@@ -808,9 +969,9 @@ pub fn blit_rgba_reveal(
                 continue
             }
             if linear_light {
-                blend_pixel_linear(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+                blend_pixel_pd_linear(mut px, mut apx, c.has_alpha, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
             } else {
-                blend_pixel(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
             }
         }
     }
@@ -886,6 +1047,7 @@ pub fn fill_clock_wipe(mut c: Canvas, progress: f64, col: Rgba) {
     let cy = ch.to_f64() * 0.5
     let sweep = p * std.f64.TAU
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     for py in 0..ch {
         let dy = py.to_f64() + 0.5 - cy
         for pxx in 0..cw {
@@ -896,7 +1058,7 @@ pub fn fill_clock_wipe(mut c: Canvas, progress: f64, col: Rgba) {
                 let cov = std.f64.clamp((edge + 0.04) / 0.08, 0.0, 1.0)
                 let a = std.f64.round(col.a.to_f64() * cov).to_u8()
                 if a > 0 {
-                    blend_pixel(mut px, cw, pxx, py, col.r, col.g, col.b, a.to_u64())
+                    blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, col.r, col.g, col.b, a.to_u64())
                 }
             }
         }
@@ -935,6 +1097,7 @@ pub fn blit_rgba_flip(
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     let dw_f = dst_w.to_f64()
     let dh_f = dst_h.to_f64()
     let sw_f = src_w.to_f64()
@@ -955,9 +1118,9 @@ pub fn blit_rgba_flip(
                 continue
             }
             if linear_light {
-                blend_pixel_linear(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+                blend_pixel_pd_linear(mut px, mut apx, c.has_alpha, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
             } else {
-                blend_pixel(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
             }
         }
     }
@@ -1005,6 +1168,7 @@ pub fn blit_rgba_transform(
         return
     }
     let px = c.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     let sw_f = src_w.to_f64()
     let sh_f = src_h.to_f64()
     let scale_a = alpha_scale.to_f64() / 255.0
@@ -1030,9 +1194,9 @@ pub fn blit_rgba_transform(
                 continue
             }
             if linear_light {
-                blend_pixel_linear(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+                blend_pixel_pd_linear(mut px, mut apx, c.has_alpha, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
             } else {
-                blend_pixel(mut px, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
+                blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
             }
         }
     }

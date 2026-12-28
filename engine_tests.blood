@@ -839,3 +839,153 @@ test "pure-Blood MP4 with 48kHz stereo AAC-LC audio, mp4_probe, and MP3 error ha
     let bad_mp3: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
     assert engine.sound.decode_mp3(bad_mp3.view_of()).is_none()
 }
+
+test "Phase 9a frame_cache_key sensitivity and invariance" {
+    let styles = test_styles()
+    let d_empty = empty_frame_cache_digests()
+    let env = empty_envelope()
+    let cfg_a = Config {
+        style: "blueprint", width: 320, height: 180, fps_num: 30, fps_den: 1, audio_enabled: false,
+        layers: [
+            Layer { kind: "rich_text", from: 0, duration: 30, title: "Scene One" },
+            Layer { kind: "rich_text", from: 30, duration: 30, title: "Scene Two" },
+        ],
+    }
+    let cfg_b = cfg_a.clone()
+    cfg_b.layers[1].title = "Scene Two Edited"
+    let caps: Vec<Caption> = []
+
+    let ok = try {
+        let tb = timeline.Timebase.new(30, 1)?
+        // Inactive edit in layer 1 (frames 30..60) must NOT change frame 10 key, MUST change frame 40 key.
+        let k10_a = frame_cache_key(cfg_a, styles, 10, tb, [123u64], d_empty, caps.view_of(), env)
+        let k10_b = frame_cache_key(cfg_b, styles, 10, tb, [123u64], d_empty, caps.view_of(), env)
+        assert k10_a == k10_b
+        let k40_a = frame_cache_key(cfg_a, styles, 40, tb, [123u64], d_empty, caps.view_of(), env)
+        let k40_b = frame_cache_key(cfg_b, styles, 40, tb, [123u64], d_empty, caps.view_of(), env)
+        assert k40_a != k40_b
+
+        // Asset hash change invalidates frame key; cache path string never affects key.
+        let k10_asset = frame_cache_key(cfg_a, styles, 10, tb, [456u64], d_empty, caps.view_of(), env)
+        assert k10_asset != k10_a
+        assert frame_cache_path("/tmp/a", k10_a) != frame_cache_path("/tmp/b", k10_a)
+        assert frame_cache_path("/tmp/a", k10_a).ends_with("${hash_hex16(k10_a)}.rgb")
+
+        // Active caption edit invalidates only frames overlapping that caption.
+        let caps_a: Vec<Caption> = [Caption { index: 1, start_ms: 1000, end_ms: 2000, text: "Hello", text_alt: "" }]
+        let caps_b: Vec<Caption> = [Caption { index: 1, start_ms: 1000, end_ms: 2000, text: "World", text_alt: "" }]
+        assert frame_cache_key(cfg_a, styles, 10, tb, [], d_empty, caps_a.view_of(), env)
+            == frame_cache_key(cfg_a, styles, 10, tb, [], d_empty, caps_b.view_of(), env)
+        assert frame_cache_key(cfg_a, styles, 40, tb, [], d_empty, caps_a.view_of(), env)
+            != frame_cache_key(cfg_a, styles, 40, tb, [], d_empty, caps_b.view_of(), env)
+        true
+    } catch {
+        _ => false
+    }
+    assert ok
+}
+
+test "Phase 9a.3 per-struct unknown and misplaced JSON key detection" {
+    let valid_json = "{\"style\":\"blueprint\",\"width\":320,\"height\":180,\"layers\":[{\"kind\":\"rich_text\",\"title\":\"Hi\",\"from\":0,\"duration\":30}],\"output\":{\"codec\":\"h264\",\"crf\":18},\"caption_style\":{\"size\":24}}"
+    assert find_unknown_config_keys(valid_json).len() == 0
+
+    // 'title' is valid on Layer, NOT root Config; 'fade_in_ms' is valid on Config/AudioTrack, NOT Layer.
+    let bad_json = "{\"style\":\"blueprint\",\"title\":\"Misplaced\",\"bogus_root\":1,\"layers\":[{\"kind\":\"rect\",\"fade_in_ms\":100,\"nope\":true}],\"output\":{\"blend_mode\":\"screen\"}}"
+    let warns = find_unknown_config_keys(bad_json)
+    assert warns.len() == 5
+    let joined = ""
+    for i in 0..warns.len() {
+        joined.push("${warns[i]}\n")
+    }
+    assert joined.contains("unknown key 'title' on Config") && joined.contains("Layer")
+    assert joined.contains("unknown key 'bogus_root' on Config")
+    assert joined.contains("unknown key 'layers[0].fade_in_ms' on Layer")
+    assert joined.contains("unknown key 'layers[0].nope' on Layer")
+    assert joined.contains("unknown key 'output.blend_mode' on OutputConfig")
+}
+
+test "Phase 9b.2 resolution and fps override remap math" {
+    let ok = try {
+        let (w720, h720) = parse_resolution_spec("720p")?
+        assert w720 == 1280 && h720 == 720
+        let (w1080, h1080) = parse_resolution_spec("1080p")?
+        assert w1080 == 1920 && h1080 == 1080
+        let (w4k, h4k) = parse_resolution_spec("4k")?
+        assert w4k == 3840 && h4k == 2160
+        let (wc, hc) = parse_resolution_spec("640x360")?
+        assert wc == 640 && hc == 360
+
+        let cfg = Config {
+            width: 1280, height: 720, fps_num: 24, fps_den: 1,
+            layers: [
+                Layer { kind: "rect", from: 0, duration: 24, x: 100, y: 50, w: 200, h: 100 },
+                Layer { kind: "rect", from: 24, duration: 48, x: 0, y: 0, w: 400, h: 200 },
+            ],
+        }
+        apply_resolution_override(mut cfg, 640, 360)
+        assert cfg.width == 640 && cfg.height == 360
+        assert cfg.layers[0].x == 50 && cfg.layers[0].y == 25 && cfg.layers[0].w == 100
+
+        // 24 fps -> 30 fps -> 60 fps preserves exact 3.0s duration and flush cut.
+        apply_fps_override(mut cfg, 30)?
+        assert cfg.fps_num == 30 && cfg.fps_den == 1 && total_frames(cfg) == 90
+        assert cfg.layers[0].duration == 30 && cfg.layers[1].from == 30 && cfg.layers[1].duration == 60
+        apply_fps_override(mut cfg, 60)?
+        assert cfg.fps_num == 60 && cfg.fps_den == 1 && total_frames(cfg) == 180
+        assert cfg.layers[0].duration == 60 && cfg.layers[1].from == 60 && cfg.layers[1].duration == 120
+        true
+    } catch {
+        _ => false
+    }
+    assert ok
+
+    let bad_res = try {
+        let _r = parse_resolution_spec("invalid_res")?
+        false
+    } catch {
+        CliError { .. } => true
+    }
+    assert bad_res
+}
+
+test "Phase 9b.3 parse_json_rows and expand_output_pattern with traversal rejection" {
+    let ok = try {
+        let rows = parse_json_rows("[{\"name\":\"alpha\",\"title\":\"Hello\",\"count\":3,\"active\":true},{\"name\":\"beta\",\"title\":\"World\"}]")?
+        assert rows.len() == 2
+        assert rows[0].len() == 4
+        assert rows[0][2].key == "count" && rows[0][2].value == "3"
+        assert rows[0][3].key == "active" && rows[0][3].value == "true"
+        let out = expand_output_pattern("out/{name}_{count}.mp4", rows[0].view_of())?
+        assert out == "out/alpha_3.mp4"
+        true
+    } catch {
+        _ => false
+    }
+    assert ok
+
+    let nested_bad = try {
+        let _r = parse_json_rows("[{\"name\":\"x\",\"nested\":{\"a\":1}}]")?
+        false
+    } catch {
+        CliError { .. } => true
+    }
+    assert nested_bad
+
+    let trav_bad = try {
+        let row: Vec<PropEntry> = [PropEntry { key: "name", value: "../evil" }]
+        let _p = expand_output_pattern("out/{name}.mp4", row.view_of())?
+        false
+    } catch {
+        CliError { .. } => true
+    }
+    assert trav_bad
+
+    let slash_bad = try {
+        let row: Vec<PropEntry> = [PropEntry { key: "name", value: "a/b" }]
+        let _p = expand_output_pattern("out/{name}.mp4", row.view_of())?
+        false
+    } catch {
+        CliError { .. } => true
+    }
+    assert slash_bad
+}

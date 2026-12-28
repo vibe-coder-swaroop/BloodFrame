@@ -36,16 +36,167 @@ pub fn parse_csv_rows(raw: str) -> Vec<Vec<PropEntry>> {
     rows
 }
 
-/// Encodes one CSV row as a flat JSON object (`{"col":"val",...}`) for `--props`.
+/// Escapes a string safely for inclusion inside JSON double quotes.
+pub fn json_escape_str(s: str) -> str {
+    let out = ""
+    let bs = std.bytes.of_str(s)
+    let bv = bs.view_of()
+    for i in 0..bv.len() {
+        let ch = bv[i]
+        if ch == 0x22 {
+            out.push("\\\"")
+        } else if ch == 0x5c {
+            out.push("\\\\")
+        } else if ch == 0x0a {
+            out.push("\\n")
+        } else if ch == 0x0d {
+            out.push("\\r")
+        } else if ch == 0x09 {
+            out.push("\\t")
+        } else {
+            out.push(s[i..i + 1])
+        }
+    }
+    out
+}
+
+/// Encodes one CSV/JSON row as a flat JSON object (`{"col":"val",...}`) for `--props`.
 pub fn prop_row_to_json(row: [PropEntry]) -> str {
     let out = "{"
     for i in 0..row.len() {
         if i > 0 { out.push(",") }
-        let k = row[i].key.replace("\"", "\\\"")
-        let v = row[i].value.replace("\\", "\\\\").replace("\"", "\\\"")
+        let k = json_escape_str(row[i].key)
+        let v = json_escape_str(row[i].value)
         out.push("\"${k}\":\"${v}\"")
     }
     out.push("}")
+    out
+}
+
+/// Parses a JSON array of flat objects into per-row `Vec<PropEntry>` lists (Phase 9b.3).
+/// Rejects non-array roots, non-object elements, nested objects/arrays, or malformed JSON.
+pub fn parse_json_rows(raw: str) -> Vec<Vec<PropEntry>> fails { CliError } {
+    let bytes = std.bytes.of_str(raw)
+    let p = std.json.Pull.new(bytes.view_of())
+    let rows: Vec<Vec<PropEntry>> = []
+    try {
+        p.enter_array()?
+        loop {
+            match p.next_elem_kind()? {
+                .None => break
+                .Some(k) => {
+                    match k {
+                        .Object => {}
+                        _ => fail CliError { msg: "--json-rows expects an array of flat JSON objects" }
+                    }
+                    p.enter_object()?
+                    let row: Vec<PropEntry> = []
+                    loop {
+                        match p.next_field_key()? {
+                            .None => break
+                            .Some(kb) => {
+                                let key = std.json.key_str(kb)?
+                                let vk = p.peek_kind()?
+                                let val = match vk {
+                                    .Str => p.read_str()?
+                                    .Bool => if p.read_bool()? { "true" } else { "false" }
+                                    .Null => {
+                                        p.read_null()?
+                                        ""
+                                    }
+                                    .Number => {
+                                        let rb = p.read_raw()?
+                                        let sb = std.bytes.Bytes.new()
+                                        sb.push_bytes(rb)
+                                        sb.to_str()?
+                                    }
+                                    _ => fail CliError { msg: "--json-rows field '${key}' must be a scalar (flat objects only)" }
+                                }
+                                if !key.is_empty() {
+                                    row.push(PropEntry { key, value: val })
+                                }
+                            }
+                        }
+                    }
+                    rows.push(move row)
+                }
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => fail CliError { msg: "invalid JSON in --json-rows input" }
+        std.Malformed { .. } => fail CliError { msg: "invalid UTF-8 number token in --json-rows input" }
+        CliError { msg } => fail CliError { msg }
+    }
+    rows
+}
+
+priv fn has_parent_traversal(path: str) -> bool {
+    let norm = path.replace("\\", "/")
+    for seg in norm.split("/") {
+        if seg == ".." {
+            return true
+        }
+    }
+    false
+}
+
+/// Expands `{name}` and `{key}` placeholders in `pattern` using `row`.
+/// Rejects path traversal (`..`), path separators inside substituted values, and unresolved `{...}`.
+pub fn expand_output_pattern(pattern: str, row: [PropEntry]) -> str fails { CliError } {
+    if pattern.is_empty() {
+        fail CliError { msg: "output pattern must not be empty" }
+    }
+    let out = ""
+    let i: u64 = 0
+    let n = pattern.len()
+    while i < n {
+        if pattern.byte(i) == 0x7b {
+            let close: u64 = i + 1
+            let found = false
+            while close < n {
+                if pattern.byte(close) == 0x7d {
+                    found = true
+                    break
+                }
+                close = close + 1
+            }
+            if !found {
+                fail CliError { msg: "unclosed '{' in output pattern: ${pattern}" }
+            }
+            let key = pattern[i + 1..close]
+            if key.is_empty() {
+                fail CliError { msg: "empty '{}' placeholder in output pattern: ${pattern}" }
+            }
+            let matched = false
+            let val = ""
+            for r in 0..row.len() {
+                if row[r].key == key {
+                    val = row[r].value.clone()
+                    matched = true
+                    break
+                }
+            }
+            if !matched {
+                fail CliError { msg: "missing row field '${key}' for output pattern: ${pattern}" }
+            }
+            if val.is_empty() || val.contains("..") || val.contains("/") || val.contains("\\") || val.byte(0) == 0 {
+                fail CliError { msg: "unsafe value '${val}' for placeholder '{${key}}' in output pattern" }
+            }
+            for vi in 0..val.len() {
+                if val.byte(vi) == 0 {
+                    fail CliError { msg: "null byte in value for placeholder '{${key}}'" }
+                }
+            }
+            out.push(val)
+            i = close + 1
+        } else {
+            out.push(pattern[i..i + 1])
+            i = i + 1
+        }
+    }
+    if has_parent_traversal(out) {
+        fail CliError { msg: "path traversal '..' rejected in expanded output path: ${out}" }
+    }
     out
 }
 

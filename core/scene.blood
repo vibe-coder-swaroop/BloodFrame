@@ -995,7 +995,7 @@ pub fn draw_layer(
         return
     }
     if layer_needs_offscreen(layer, tr) {
-        let scratch = canvas_new(c.width, c.height)
+        let scratch = if c.has_alpha { canvas_new_rgba(c.width, c.height) } else { canvas_new(c.width, c.height) }
         draw_layer_inner(cfg, styles, anims, tb, layer, layer_ix, cam, assets, sprites, env, frame_ix, lotties, local_ns, dur_ns, tr, mut scratch)
         apply_layer_filters(mut scratch, layer, tr)
         composite_offscreen(mut c, scratch, layer, tr)
@@ -1039,10 +1039,14 @@ pub fn render_scene_at_ns(
     mut c: Canvas,
 ) {
     let theme = cfg_theme(cfg, styles)
-    fill_gradient(mut c, cfg_bg_top(cfg, styles), cfg_bg_bottom(cfg, styles), false)
-    let grid = cfg_grid_mode(cfg, styles)
-    if !grid.is_empty() && grid != "none" {
-        apply_grid_overlay(mut c, grid, cfg_text_color(cfg, styles), cfg_accent(cfg, styles), theme.is_light)
+    if cfg.transparent {
+        canvas_clear_transparent(mut c)
+    } else {
+        fill_gradient(mut c, cfg_bg_top(cfg, styles), cfg_bg_bottom(cfg, styles), false)
+        let grid = cfg_grid_mode(cfg, styles)
+        if !grid.is_empty() && grid != "none" {
+            apply_grid_overlay(mut c, grid, cfg_text_color(cfg, styles), cfg_accent(cfg, styles), theme.is_light)
+        }
     }
     let cam = sample_camera(cfg, tb, t_ns)
     let frame_ix = tb.ns_to_frame(t_ns)
@@ -1126,27 +1130,64 @@ pub fn render_frame(
     } else {
         let n = cfg.shutter_samples
         let samples_refined = timeline.SubSamples(n)
-        let byte_count = cfg.width * cfg.height * 3
+        let n_px = cfg.width * cfg.height
+        let byte_count = n_px * 3
         let accum: Vec<f64> = Vec.filled(byte_count, 0.0)
-        let scratch = canvas_new(cfg.width, cfg.height)
+        let acc_a: Vec<f64> = if out_canvas.has_alpha { Vec.filled(n_px, 0.0) } else { [] }
+        let scratch = if out_canvas.has_alpha { canvas_new_rgba(cfg.width, cfg.height) } else { canvas_new(cfg.width, cfg.height) }
         let total_w: f64 = 0.0
         let acc_view = accum.items.slice_mut(0, byte_count)
+        let acc_a_view = if out_canvas.has_alpha { acc_a.items.slice_mut(0, n_px) } else { acc_a.items.slice_mut(0, 0) }
 
         for k in 0..n {
             let w = timeline.shutter_weight(timeline.ShutterKernel.Hann, k, samples_refined).to_f64()
             let sub_ns = rational_subsample_ns(tb, frame, k, n, cfg.shutter_deg)
             render_scene_at_ns(cfg, styles, anims, tb, assets, sprites, env, lotties, caps, sub_ns, mut scratch)
             let spx = scratch.pixels.view_of()
-            for i in 0..byte_count {
-                acc_view[i] = acc_view[i] + spx[i].to_f64() * w
+            if out_canvas.has_alpha {
+                let sapx = scratch.alpha.view_of()
+                for pi in 0..n_px {
+                    let sa = sapx[pi].to_f64() / 255.0
+                    let aw = sa * w
+                    let at = pi * 3
+                    acc_view[at] = acc_view[at] + spx[at].to_f64() * aw
+                    acc_view[at + 1] = acc_view[at + 1] + spx[at + 1].to_f64() * aw
+                    acc_view[at + 2] = acc_view[at + 2] + spx[at + 2].to_f64() * aw
+                    acc_a_view[pi] = acc_a_view[pi] + sapx[pi].to_f64() * w
+                }
+            } else {
+                for i in 0..byte_count {
+                    acc_view[i] = acc_view[i] + spx[i].to_f64() * w
+                }
             }
             total_w = total_w + w
         }
 
         let inv_w = if total_w > 0.0 { 1.0 / total_w } else { 1.0 }
         let opx = out_canvas.pixels.slice_mut(0, byte_count)
-        for i in 0..byte_count {
-            opx[i] = std.f64.round(std.f64.clamp(acc_view[i] * inv_w, 0.0, 255.0)).to_u8()
+        if out_canvas.has_alpha {
+            let oapx = out_canvas.alpha.slice_mut(0, n_px)
+            for pi in 0..n_px {
+                let avg_a = acc_a_view[pi] * inv_w
+                let at = pi * 3
+                if avg_a <= 0.001 {
+                    opx[at] = 0
+                    opx[at + 1] = 0
+                    opx[at + 2] = 0
+                    oapx[pi] = 0
+                } else {
+                    let denom = acc_a_view[pi] / 255.0
+                    let inv_d = if denom > 0.0001 { 1.0 / denom } else { 0.0 }
+                    opx[at] = std.f64.round(std.f64.clamp(acc_view[at] * inv_d, 0.0, 255.0)).to_u8()
+                    opx[at + 1] = std.f64.round(std.f64.clamp(acc_view[at + 1] * inv_d, 0.0, 255.0)).to_u8()
+                    opx[at + 2] = std.f64.round(std.f64.clamp(acc_view[at + 2] * inv_d, 0.0, 255.0)).to_u8()
+                    oapx[pi] = std.f64.round(std.f64.clamp(avg_a, 0.0, 255.0)).to_u8()
+                }
+            }
+        } else {
+            for i in 0..byte_count {
+                opx[i] = std.f64.round(std.f64.clamp(acc_view[i] * inv_w, 0.0, 255.0)).to_u8()
+            }
         }
     }
     match lut {
@@ -1168,8 +1209,10 @@ pub fn render_frame(
     if cfg.tilt_shift_blur > 0.005 {
         apply_tilt_shift(mut out_canvas, cfg.tilt_shift_focus, cfg.tilt_shift_band, cfg.tilt_shift_blur)
     }
-    apply_vignette(mut out_canvas, cfg_vignette(cfg, styles))
-    apply_grain(mut out_canvas, cfg_grain(cfg, styles), frame)
-    apply_letterbox(mut out_canvas, cfg_letterbox(cfg, styles), Rgb { r: 6, g: 6, b: 8 })
+    if !cfg.transparent {
+        apply_vignette(mut out_canvas, cfg_vignette(cfg, styles))
+        apply_grain(mut out_canvas, cfg_grain(cfg, styles), frame)
+        apply_letterbox(mut out_canvas, cfg_letterbox(cfg, styles), Rgb { r: 6, g: 6, b: 8 })
+    }
     apply_fade(cfg, center_ns, total_ns, mut out_canvas)
 }

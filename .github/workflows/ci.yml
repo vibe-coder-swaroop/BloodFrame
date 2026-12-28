@@ -82,6 +82,25 @@ jobs:
         run: |
           set -euo pipefail
           for t in scripts/test_*.sh; do
+            case "${t}" in
+              scripts/test_pictures.sh|scripts/test_snapshot.sh|scripts/test_install.sh|scripts/test_phase9_parallel.sh|scripts/test_alpha_exports.sh)
+                continue
+                ;;
+            esac
+            echo "::group::${t}"
+            bash "${t}"
+            echo "::endgroup::"
+          done
+
+      - name: Run Wave 6A/6B verification scripts
+        run: |
+          set -euo pipefail
+          for t in \
+            scripts/test_pictures.sh \
+            scripts/test_snapshot.sh \
+            scripts/test_install.sh \
+            scripts/test_phase9_parallel.sh \
+            scripts/test_alpha_exports.sh; do
             echo "::group::${t}"
             bash "${t}"
             echo "::endgroup::"

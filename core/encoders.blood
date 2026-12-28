@@ -5,7 +5,7 @@ pub fn is_supported_seq_fmt(fmt: str) -> bool {
     fmt == "png" || fmt == "bmp" || fmt == "ppm" || fmt == "qoi"
 }
 
-/// Converts a tightly packed RGB24 `Canvas` into an opaque RGBA8 `image.Image`.
+/// Converts a `Canvas` into an RGBA8 `image.Image` (preserving `c.alpha` when `c.has_alpha`).
 priv fn canvas_to_image(c: Canvas) -> image.Image fails { CliError } {
     if c.width == 0 || c.height == 0 {
         fail CliError { msg: "canvas dimensions must be > 0" }
@@ -16,13 +16,15 @@ priv fn canvas_to_image(c: Canvas) -> image.Image fails { CliError } {
     if src.len() < needed {
         fail CliError { msg: "canvas pixel buffer smaller than width * height * 3" }
     }
+    let use_a = c.has_alpha && c.alpha.len() >= n
+    let a_src = if use_a { c.alpha.view_of() } else { src }
     let pixels = Vec<u8>.with_capacity(n * 4)
     for i in 0..n {
         let at = i * 3
         pixels.push(src[at])
         pixels.push(src[at + 1])
         pixels.push(src[at + 2])
-        pixels.push(255u8)
+        pixels.push(if use_a { a_src[i] } else { 255u8 })
     }
     image.Image { w: c.width.to_u32(), h: c.height.to_u32(), pixels }
 }

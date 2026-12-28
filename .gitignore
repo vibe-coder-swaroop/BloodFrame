@@ -10,5 +10,6 @@ tools/text_bridge
 *.rgb
 *.wav
 *.png
+!tests/pictures/*.png
 out/
 .blood/

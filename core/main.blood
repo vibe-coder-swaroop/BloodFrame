@@ -243,6 +243,145 @@ priv fn scale_layer(mut l: Layer, sc: f64) {
     }
 }
 
+/// Parses `--resolution` specs (`720p`, `1080p`, `4k`/`2160p`, or `WxH`).
+pub fn parse_resolution_spec(spec: str) -> (u64, u64) fails { CliError } {
+    if spec == "720p" { return (1280, 720) }
+    if spec == "1080p" { return (1920, 1080) }
+    if spec == "4k" || spec == "4K" || spec == "2160p" { return (3840, 2160) }
+    let norm = spec.replace("X", "x")
+    let parts = norm.split("x")
+    if parts.len() != 2 {
+        fail CliError { msg: "invalid --resolution '${spec}' (expected WxH, 720p, 1080p, or 4k)" }
+    }
+    let w = parse_u64_field(parts[0], "resolution width")?
+    let h = parse_u64_field(parts[1], "resolution height")?
+    if w < 16 || h < 16 || w > 7680 || h > 4320 {
+        fail CliError { msg: "--resolution dimensions must be within 16..7680 x 16..4320 (got ${w}x${h})" }
+    }
+    (w, h)
+}
+
+/// Resizes `cfg` to `(target_w, target_h)` and scales all layers/tracks proportionally.
+pub fn apply_resolution_override(mut cfg: Config, target_w: u64, target_h: u64) {
+    if cfg.width == 0 || cfg.height == 0 || (cfg.width == target_w && cfg.height == target_h) {
+        cfg.width = target_w
+        cfg.height = target_h
+        return
+    }
+    let sc_x = target_w.to_f64() / cfg.width.to_f64()
+    let sc_y = target_h.to_f64() / cfg.height.to_f64()
+    let sc = std.f64.min(sc_x, sc_y)
+    cfg.width = target_w
+    cfg.height = target_h
+    for i in 0..cfg.layers.len() {
+        scale_layer(mut cfg.layers[i], sc)
+    }
+    if cfg.pixelate > 1 {
+        cfg.pixelate = std.num.max(1, std.f64.round(cfg.pixelate.to_f64() * sc).to_i64())
+    }
+    cfg.caption_style.size = std.num.max(12, std.f64.round(cfg.caption_style.size.to_f64() * sc).to_u64())
+}
+
+priv fn remap_layer_fps(mut l: Layer, ratio: f64) {
+    let old_start = l.from
+    let old_end = l.from + l.duration
+    let new_start = std.f64.round(old_start.to_f64() * ratio).to_u64()
+    let new_end = std.f64.round(old_end.to_f64() * ratio).to_u64()
+    l.from = new_start
+    if l.duration > 0 {
+        l.duration = if new_end > new_start { new_end - new_start } else { 1 }
+    }
+    if l.trim_before > 0 {
+        l.trim_before = std.f64.round(l.trim_before.to_f64() * ratio).to_u64()
+    }
+    if l.loop_frames > 0 {
+        l.loop_frames = std.num.max(1, std.f64.round(l.loop_frames.to_f64() * ratio).to_u64())
+    }
+    if l.delay_frames > 0 {
+        l.delay_frames = std.f64.round(l.delay_frames.to_f64() * ratio).to_u64()
+    }
+    if l.posterize_frames > 0 {
+        l.posterize_frames = std.num.max(1, std.f64.round(l.posterize_frames.to_f64() * ratio).to_u64())
+    }
+    if l.video_frames > 0 {
+        l.video_frames = std.num.max(1, std.f64.round(l.video_frames.to_f64() * ratio).to_u64())
+    }
+    if l.series_offset != 0 {
+        l.series_offset = std.f64.round(l.series_offset.to_f64() * ratio).to_i64()
+    }
+    if l.freeze_frame > 0 {
+        l.freeze_frame = std.f64.round(l.freeze_frame.to_f64() * ratio).to_i64()
+    }
+    for ti in 0..l.tracks.len() {
+        for ii in 0..l.tracks[ti].input.len() {
+            l.tracks[ti].input[ii] = l.tracks[ti].input[ii] * ratio
+        }
+    }
+    for cti in 0..l.color_tracks.len() {
+        for ii in 0..l.color_tracks[cti].input.len() {
+            l.color_tracks[cti].input[ii] = l.color_tracks[cti].input[ii] * ratio
+        }
+    }
+    for ci in 0..l.children.len() {
+        remap_layer_fps(mut l.children[ci], ratio)
+    }
+}
+
+/// Remaps `cfg` frame rate to `new_fps/1` while keeping timeline duration in seconds constant.
+pub fn apply_fps_override(mut cfg: Config, new_fps: u64) fails { CliError } {
+    if new_fps == 0 || new_fps > 240 {
+        fail CliError { msg: "--fps must be between 1 and 240 (got ${new_fps})" }
+    }
+    if cfg.fps_num == 0 || cfg.fps_den == 0 {
+        fail CliError { msg: "config has invalid fps (${cfg.fps_num}/${cfg.fps_den})" }
+    }
+    let old_fps = cfg.fps_num.to_f64() / cfg.fps_den.to_f64()
+    if std.f64.abs(old_fps - new_fps.to_f64()) < 0.0001 {
+        cfg.fps_num = new_fps
+        cfg.fps_den = 1
+        return
+    }
+    let ratio = new_fps.to_f64() / old_fps
+    for i in 0..cfg.layers.len() {
+        remap_layer_fps(mut cfg.layers[i], ratio)
+    }
+    cfg.fps_num = new_fps
+    cfg.fps_den = 1
+}
+
+priv fn render_frame_cached(
+    cfg: Config,
+    styles: StyleRegistry,
+    anims: AnimRegistry,
+    tb: timeline.Timebase,
+    assets: AssetStore,
+    sprites: TextSprites,
+    lut_opt: Option<color.CubeLut>,
+    env: AudioEnvelope,
+    lotties: LottieStore,
+    caps: Vec<Caption>,
+    frame: u64,
+    mut canvas: Canvas,
+    use_cache: bool,
+    cache_dir: str,
+    digests: FrameCacheDigests,
+    mut hits: u64,
+    mut misses: u64,
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !use_cache {
+        render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, frame, mut canvas)
+        return
+    }
+    let key = frame_cache_key(cfg, styles, frame, tb, [], digests, caps.view_of(), env)
+    if frame_cache_load(cache_dir, key, mut canvas) {
+        hits = hits + 1
+        return
+    }
+    render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, frame, mut canvas)
+    frame_cache_store(cache_dir, key, canvas)?
+    misses = misses + 1
+}
+
 priv fn load_active_config(
     code_comps: CompositionRegistry,
     code_comp_id: str,
@@ -261,11 +400,11 @@ priv fn load_active_config(
 
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--export-seq DIR] [--seq-fmt png|bmp|ppm|qoi] [--pure-mp4 OUT.mp4] [--pure-qp 12..51] [--probe-mp4 PATH | --doctor | --check-json | --review-frames | --info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n  note: --pure-mp4 writes a draft H.264 (+48kHz stereo AAC-LC audio when unmuted) MP4 without FFmpeg (use render.sh / render_parallel.sh for final libx264 masters).\n",
+        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--frame-cache DIR] [--full] [--transparent] [--rgba] [--resolution WxH|720p|1080p|4k] [--fps N] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--export-seq DIR] [--seq-fmt png|bmp|ppm|qoi] [--pure-mp4 OUT.mp4] [--pure-qp 12..51] [--probe-mp4 PATH | --doctor | --check-json | --review-frames | --info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --json-rows FILE [--output-pattern PAT] | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n  note: --pure-mp4 writes a draft H.264 (+48kHz stereo AAC-LC audio when unmuted) MP4 without FFmpeg (use render.sh / render_parallel.sh for final libx264 masters or --transparent WebM/ProRes 4444).\n",
     )?
 }
 
-/// Streams raw RGB24 frames to stdout; `render.sh` runs text_bridge, video decode, and FFmpeg mux.
+/// Streams raw RGB24 (or RGBA32 with `--rgba`) frames to stdout; `render.sh` runs text_bridge, video decode, and FFmpeg mux.
 pub fn main() fails {
     std.sys.IoError,
     std.Malformed,
@@ -283,8 +422,15 @@ pub fn main() fails {
         let code_comp_id = ""
         let text_cache = ""
         let video_cache = ""
+        let frame_cache_dir = ""
+        let force_full = false
+        let force_transparent = false
+        let stream_rgba = false
+        let resolution_spec = ""
+        let fps_override: u64 = 0
         let mode = "all"
         let out_path = ""
+        let output_pattern = ""
         let style_override = ""
         let comp_override = ""
         let props_path = ""
@@ -345,8 +491,30 @@ pub fn main() fails {
                 mode = "csv_rows"
                 csv_path = args[i + 1].clone()
                 i = i + 2
+            } else if a == "--json-rows" && i + 1 < args.len() {
+                mode = "json_rows"
+                csv_path = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--output-pattern" && i + 1 < args.len() {
+                output_pattern = args[i + 1].clone()
+                i = i + 2
             } else if a == "--video-cache" && i + 1 < args.len() {
                 video_cache = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--frame-cache" && i + 1 < args.len() {
+                frame_cache_dir = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--full" {
+                force_full = true
+                i = i + 1
+            } else if a == "--resolution" && i + 1 < args.len() {
+                resolution_spec = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--fps" && i + 1 < args.len() {
+                fps_override = parse_u64_field(args[i + 1], "--fps")?
+                if fps_override == 0 || fps_override > 240 {
+                    fail CliError { msg: "--fps must be between 1 and 240 (got ${fps_override})" }
+                }
                 i = i + 2
             } else if a == "--hashes" && i + 1 < args.len() {
                 mode = "hashes"
@@ -498,6 +666,21 @@ pub fn main() fails {
             return
         }
 
+        if mode == "json_rows" {
+            let rows = parse_json_rows(std.sys.Fs.read_text(csv_path)?)?
+            for r in 0..rows.len() {
+                let pjson = prop_row_to_json(rows[r].view_of())
+                if output_pattern.is_empty() {
+                    std.sys.Stdio.write_out("${pjson}\n")?
+                } else {
+                    let expanded = expand_output_pattern(output_pattern, rows[r].view_of())?
+                    let esc_out = json_escape_str(expanded)
+                    std.sys.Stdio.write_out("{\"out\":\"${esc_out}\",\"props\":${pjson}}\n")?
+                }
+            }
+            return
+        }
+
         if mode == "init_style" {
             if init_slug.is_empty() {
                 fail CliError { msg: "--init-style requires a slug name" }
@@ -513,6 +696,11 @@ pub fn main() fails {
 
         let code_comps = empty_composition_registry()
         register_user_compositions(mut code_comps)
+
+        let raw_cfg_text = ""
+        if mode == "check_json" && code_comp_id.is_empty() {
+            raw_cfg_text = (try std.sys.Fs.read_text(config_path)).ok() ?? ""
+        }
 
         let raw_props = if !props_path.is_empty() {
             if mode == "check_json" {
@@ -596,6 +784,13 @@ pub fn main() fails {
                 return
             }
             fail CliError { msg: "invalid config: ${err}" }
+        }
+        if !resolution_spec.is_empty() {
+            let (tw, th) = parse_resolution_spec(resolution_spec)?
+            apply_resolution_override(mut cfg, tw, th)
+        }
+        if fps_override > 0 {
+            apply_fps_override(mut cfg, fps_override)?
         }
         if std.f64.abs(cfg.output.scale - 1.0) > 0.001 {
             let sc = cfg.output.scale
@@ -715,6 +910,12 @@ pub fn main() fails {
             let report = eval_config_check(
                 cfg, tb, chk_caps, chk_read, chk_cue, audio_status, missing_assets, unknown_layers,
             )
+            if !raw_cfg_text.is_empty() {
+                let unknown_keys = find_unknown_config_keys(raw_cfg_text)
+                if unknown_keys.len() > 0 {
+                    append_check_warnings(mut report, unknown_keys)
+                }
+            }
             std.sys.Stdio.write_out(build_check_json(report))?
             if report.exit_code != 0 {
                 std.sys.Process.exit(report.exit_code.to_u8())
@@ -808,6 +1009,23 @@ pub fn main() fails {
             empty_envelope()
         }
 
+        let use_frame_cache = !frame_cache_dir.is_empty() && !force_full
+        let fc_hits: u64 = 0
+        let fc_misses: u64 = 0
+        let fc_digests = if use_frame_cache {
+            let lut_raw: Vec<u8> = if !cfg.lut_path.is_empty() {
+                (try std.sys.Fs.read(cfg.lut_path)).ok() ?? []
+            } else {
+                []
+            }
+            build_frame_cache_digests(cfg, assets, sprites, lotties, lut_raw.view_of())
+        } else {
+            empty_frame_cache_digests()
+        }
+        if force_full && !frame_cache_dir.is_empty() {
+            std.sys.Stdio.eprintln("frame-cache: bypassed (--full)")
+        }
+
         let canvas = canvas_new(cfg.width, cfg.height)
         if mode == "hashes" {
             let report = "{\n  \"version\": \"0.9.0\",\n  \"width\": ${cfg.width},\n  \"height\": ${cfg.height},\n  \"total_frames\": ${total},\n  \"hashes\": [\n"
@@ -815,7 +1033,7 @@ pub fn main() fails {
             let first = true
             let n: u64 = 0
             while n < total {
-                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
                 let h = hash_hex16(canvas_fnv1a_hash(canvas))
                 if !first { report.push(",\n") }
                 report.push("    {\"frame\": ${n}, \"fnv1a64\": \"${h}\"}")
@@ -824,6 +1042,9 @@ pub fn main() fails {
             }
             report.push("\n  ]\n}\n")
             std.sys.write_text(out_path, report)?
+            if use_frame_cache {
+                std.sys.Stdio.eprintln("frame-cache: hits=${fc_hits} misses=${fc_misses}")
+            }
             return
         }
 
@@ -838,7 +1059,7 @@ pub fn main() fails {
                 if single_frame >= total {
                     fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
                 }
-                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas)
+                render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
                 let yuv = provide { std.tasks.PoolTasks } { canvas_to_i420_parallel(canvas) }
                 pure_mp4_push_i420(mut enc, yuv)?
             } else if mode == "range" {
@@ -850,7 +1071,7 @@ pub fn main() fails {
                 let end = std.num.min(spec.end, total)
                 let n = spec.start
                 while n < end {
-                    render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                    render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
                     let yuv = provide { std.tasks.PoolTasks } { canvas_to_i420_parallel(canvas) }
                     pure_mp4_push_i420(mut enc, yuv)?
                     n = n + spec.step
@@ -862,7 +1083,7 @@ pub fn main() fails {
                 }
                 let n: u64 = 0
                 while n < total {
-                    render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                    render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
                     let yuv = provide { std.tasks.PoolTasks } { canvas_to_i420_parallel(canvas) }
                     pure_mp4_push_i420(mut enc, yuv)?
                     n = n + step
@@ -886,6 +1107,9 @@ pub fn main() fails {
             let has_audio = sound_bytes.len() > 0
             let nbytes = write_pure_mp4_file_with_sound(mut enc, pure_mp4_out, sound_bytes.view_of())?
             let stream_desc = if has_audio { "video+aac-lc" } else { "video-only" }
+            if use_frame_cache {
+                std.sys.Stdio.eprintln("frame-cache: hits=${fc_hits} misses=${fc_misses}")
+            }
             std.sys.Stdio.write_out("wrote pure MP4 ${pure_mp4_out} (${nframes} frames, ${cfg.width}x${cfg.height}, ${nbytes} bytes, ${stream_desc} draft H.264)\n")?
             return
         }
@@ -896,7 +1120,7 @@ pub fn main() fails {
                 if single_frame >= total {
                     fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
                 }
-                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas)
+                render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
                 let _p = write_sequence_frame(canvas, export_seq_dir, 1, seq_fmt)?
                 written = 1
             } else if mode == "range" {
@@ -904,7 +1128,7 @@ pub fn main() fails {
                 let end = std.num.min(spec.end, total)
                 let n = spec.start
                 while n < end {
-                    render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                    render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
                     written = written + 1
                     let _p = write_sequence_frame(canvas, export_seq_dir, written, seq_fmt)?
                     n = n + spec.step
@@ -913,11 +1137,14 @@ pub fn main() fails {
                 let step = std.num.max(1, cfg.output.every_nth_frame)
                 let n: u64 = 0
                 while n < total {
-                    render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                    render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
                     written = written + 1
                     let _p = write_sequence_frame(canvas, export_seq_dir, written, seq_fmt)?
                     n = n + step
                 }
+            }
+            if use_frame_cache {
+                std.sys.Stdio.eprintln("frame-cache: hits=${fc_hits} misses=${fc_misses}")
             }
             std.sys.Stdio.write_out("wrote ${written} frame(s) to ${export_seq_dir} (fmt=${seq_fmt})\n")?
             return
@@ -927,8 +1154,11 @@ pub fn main() fails {
             if single_frame >= total {
                 fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
             }
-            render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas)
+            render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
+            if use_frame_cache {
+                std.sys.Stdio.eprintln("frame-cache: hits=${fc_hits} misses=${fc_misses}")
+            }
             return
         }
 
@@ -937,9 +1167,12 @@ pub fn main() fails {
             let end = std.num.min(spec.end, total)
             let n = spec.start
             while n < end {
-                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
                 std.sys.Stdio.write_out(canvas.pixels.view_of())?
                 n = n + spec.step
+            }
+            if use_frame_cache {
+                std.sys.Stdio.eprintln("frame-cache: hits=${fc_hits} misses=${fc_misses}")
             }
             return
         }
@@ -947,9 +1180,12 @@ pub fn main() fails {
         let step = std.num.max(1, cfg.output.every_nth_frame)
         let n: u64 = 0
         while n < total {
-            render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+            render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
             std.sys.Stdio.write_out(canvas.pixels.view_of())?
             n = n + step
+        }
+        if use_frame_cache {
+            std.sys.Stdio.eprintln("frame-cache: hits=${fc_hits} misses=${fc_misses}")
         }
     }
 }

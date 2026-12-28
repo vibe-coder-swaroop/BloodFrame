@@ -1,0 +1,428 @@
+namespace engine
+
+// Per-frame content-addressed RGB24 disk cache (Phase 9a).
+// Keys hash resolved style, post-FX, frame timing, active layers/captions at `frame`,
+// and content hashes of active sprites/assets/LUT/lotties/audio-envelope (never temp paths).
+
+priv const FRAME_CACHE_VERSION: str = "fc1"
+
+@inline(always)
+priv fn fc_mix_byte(h: u64, b: u8) -> u64 {
+    (h ^ b.to_u64()).wrapping_mul(1099511628211)
+}
+
+priv fn fc_mix_bytes(mut h: u64, data: [u8]) {
+    for i in 0..data.len() {
+        h = fc_mix_byte(h, data[i])
+    }
+    h = fc_mix_byte(h, 0xff)
+}
+
+priv fn fc_mix_str(mut h: u64, s: str) {
+    let bs = std.bytes.of_str(s)
+    fc_mix_bytes(mut h, bs.view_of())
+}
+
+priv fn fc_mix_u64(mut h: u64, v: u64) {
+    let x = v
+    for _i in 0..8 {
+        h = fc_mix_byte(h, (x & 0xff).to_u8())
+        x = x >> 8
+    }
+}
+
+priv fn fc_mix_f64(mut h: u64, v: f64) {
+    fc_mix_u64(mut h, std.f64.to_bits(v))
+}
+
+priv fn fc_mix_bool(mut h: u64, b: bool) {
+    h = fc_mix_byte(h, if b { 1 } else { 0 })
+}
+
+priv fn fc_mix_rgb(mut h: u64, c: Rgb) {
+    h = fc_mix_byte(h, c.r)
+    h = fc_mix_byte(h, c.g)
+    h = fc_mix_byte(h, c.b)
+}
+
+/// Computes a deterministic 64-bit FNV-1a digest of an arbitrary byte slice.
+pub fn content_fnv1a64(data: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..data.len() {
+        h = (h ^ data[i].to_u64()).wrapping_mul(1099511628211)
+    }
+    h
+}
+
+/// Precomputed content digests for loaded assets, sprites, lotties, and optional LUT.
+/// Never stores filesystem paths (so temp cache directories never invalidate hits).
+pub struct FrameCacheDigests {
+    pub asset_keys: Vec<str>
+    pub asset_hashes: Vec<u64>
+    pub sprite_keys: Vec<str>
+    pub sprite_hashes: Vec<u64>
+    pub lottie_keys: Vec<str>
+    pub lottie_hashes: Vec<u64>
+    pub lut_hash: u64
+    pub custom_anim_hash: u64
+}
+
+/// Builds an empty `FrameCacheDigests` (useful in unit tests without loaded assets).
+pub fn empty_frame_cache_digests() -> FrameCacheDigests {
+    FrameCacheDigests {
+        asset_keys: [],
+        asset_hashes: [],
+        sprite_keys: [],
+        sprite_hashes: [],
+        lottie_keys: [],
+        lottie_hashes: [],
+        lut_hash: 0,
+        custom_anim_hash: 0,
+    }
+}
+
+/// Computes content digests once per render invocation (excluding temp directory paths).
+pub fn build_frame_cache_digests(
+    cfg: Config,
+    assets: AssetStore,
+    sprites: TextSprites,
+    lotties: LottieStore,
+    lut_bytes: [u8],
+) -> FrameCacheDigests {
+    let a_keys: Vec<str> = []
+    let a_hashes: Vec<u64> = []
+    for i in 0..assets.items.len() {
+        let h: u64 = 14695981039346656037
+        fc_mix_u64(mut h, assets.items[i].width)
+        fc_mix_u64(mut h, assets.items[i].height)
+        fc_mix_u64(mut h, content_fnv1a64(assets.items[i].pixels.view_of()))
+        a_keys.push(assets.items[i].key.clone())
+        a_hashes.push(h)
+    }
+    let s_keys: Vec<str> = []
+    let s_hashes: Vec<u64> = []
+    for i in 0..sprites.items.len() {
+        let h: u64 = 14695981039346656037
+        fc_mix_u64(mut h, sprites.items[i].width)
+        fc_mix_u64(mut h, sprites.items[i].height)
+        fc_mix_u64(mut h, sprites.items[i].pad)
+        fc_mix_u64(mut h, content_fnv1a64(sprites.items[i].pixels.view_of()))
+        s_keys.push(sprites.items[i].key.clone())
+        s_hashes.push(h)
+    }
+    let l_keys: Vec<str> = []
+    let l_hashes: Vec<u64> = []
+    for i in 0..lotties.items.len() {
+        let h: u64 = 14695981039346656037
+        fc_mix_str(mut h, std.json.encode(lotties.items[i].doc))
+        l_keys.push(lotties.items[i].key.clone())
+        l_hashes.push(h)
+    }
+    let anim_h: u64 = 14695981039346656037
+    fc_mix_str(mut anim_h, std.json.encode(cfg.custom_animations))
+    FrameCacheDigests {
+        asset_keys: a_keys,
+        asset_hashes: a_hashes,
+        sprite_keys: s_keys,
+        sprite_hashes: s_hashes,
+        lottie_keys: l_keys,
+        lottie_hashes: l_hashes,
+        lut_hash: if lut_bytes.len() > 0 { content_fnv1a64(lut_bytes) } else { 0 },
+        custom_anim_hash: anim_h,
+    }
+}
+
+priv fn fc_mix_style_theme(mut h: u64, t: StyleTheme) {
+    fc_mix_rgb(mut h, t.bg_top)
+    fc_mix_rgb(mut h, t.bg_bottom)
+    fc_mix_rgb(mut h, t.orb1)
+    fc_mix_rgb(mut h, t.orb2)
+    fc_mix_rgb(mut h, t.orb3)
+    fc_mix_rgb(mut h, t.accent)
+    fc_mix_rgb(mut h, t.secondary)
+    fc_mix_rgb(mut h, t.text_color)
+    fc_mix_rgb(mut h, t.muted_text)
+    fc_mix_rgb(mut h, t.card_bg)
+    h = fc_mix_byte(h, t.card_alpha)
+    fc_mix_rgb(mut h, t.card_border)
+    h = fc_mix_byte(h, t.card_border_alpha)
+    fc_mix_f64(mut h, t.vignette)
+    fc_mix_f64(mut h, t.grain)
+    fc_mix_f64(mut h, t.halftone)
+    fc_mix_f64(mut h, t.scanlines)
+    fc_mix_f64(mut h, t.dither)
+    fc_mix_f64(mut h, t.bloom)
+    fc_mix_u64(mut h, t.pixelate)
+    fc_mix_f64(mut h, t.stroke_jitter)
+    fc_mix_f64(mut h, t.stroke_dash)
+    fc_mix_u64(mut h, t.frame_step)
+    fc_mix_f64(mut h, t.chromatic)
+    fc_mix_f64(mut h, t.sepia)
+    fc_mix_f64(mut h, t.letterbox)
+    fc_mix_f64(mut h, t.exposure)
+    fc_mix_f64(mut h, t.contrast)
+    fc_mix_f64(mut h, t.saturation)
+    fc_mix_f64(mut h, t.temperature)
+    fc_mix_bool(mut h, t.animate_on_twos)
+    fc_mix_bool(mut h, t.is_light)
+}
+
+priv fn fc_mix_layer_assets(mut h: u64, layer: Layer, layer_ix: u64, digests: FrameCacheDigests) {
+    let sp_prefix = "l${layer_ix}_"
+    for i in 0..digests.sprite_keys.len() {
+        let k = digests.sprite_keys[i]
+        if k.starts_with(sp_prefix) {
+            fc_mix_str(mut h, k)
+            fc_mix_u64(mut h, digests.sprite_hashes[i])
+        }
+    }
+    let idx_suffix = "_${layer_ix}"
+    let vid_prefix = "vid_${layer_ix}_"
+    for i in 0..digests.asset_keys.len() {
+        let k = digests.asset_keys[i]
+        if k.ends_with(idx_suffix) || k.starts_with(vid_prefix) || (!layer.src.is_empty() && k == layer.src) {
+            fc_mix_str(mut h, k)
+            fc_mix_u64(mut h, digests.asset_hashes[i])
+        }
+    }
+    if layer.kind == "lottie" && !layer.src.is_empty() {
+        for i in 0..digests.lottie_keys.len() {
+            if digests.lottie_keys[i] == layer.src {
+                fc_mix_str(mut h, digests.lottie_keys[i])
+                fc_mix_u64(mut h, digests.lottie_hashes[i])
+            }
+        }
+    }
+    for ci in 0..layer.children.len() {
+        fc_mix_layer_assets(mut h, layer.children[ci], layer_ix * 100 + ci + 1, digests)
+    }
+}
+
+priv fn fc_layer_has_reactive(layer: Layer) -> bool {
+    if layer.hidden {
+        return false
+    }
+    if layer.reactive || layer.kind == "audio_meter" {
+        return true
+    }
+    for i in 0..layer.children.len() {
+        if fc_layer_has_reactive(layer.children[i]) {
+            return true
+        }
+    }
+    false
+}
+
+/// Computes a deterministic 64-bit content-addressed key for frame `frame`.
+/// Only hashes active layers/captions within the frame's shutter window, plus resolved
+/// style/post-FX/timing/canvas config and content digests (never filesystem temp paths).
+pub fn frame_cache_key(
+    cfg: Config,
+    styles: StyleRegistry,
+    frame: u64,
+    tb: timeline.Timebase,
+    asset_hashes: [u64],
+    digests: FrameCacheDigests,
+    caps: [Caption],
+    env: AudioEnvelope,
+) -> u64 {
+    let h: u64 = 14695981039346656037
+    fc_mix_str(mut h, FRAME_CACHE_VERSION)
+    fc_mix_u64(mut h, frame)
+    fc_mix_u64(mut h, cfg.width)
+    fc_mix_u64(mut h, cfg.height)
+    fc_mix_u64(mut h, tb.num())
+    fc_mix_u64(mut h, tb.den())
+    fc_mix_u64(mut h, total_frames(cfg))
+    h = fc_mix_byte(h, cfg.shutter_samples)
+    fc_mix_u64(mut h, cfg.shutter_deg.to_u64())
+    fc_mix_u64(mut h, cfg.fade_in_ms)
+    fc_mix_u64(mut h, cfg.fade_out_ms)
+    fc_mix_bool(mut h, cfg.linear_blend)
+    fc_mix_bool(mut h, cfg.transparent)
+
+    // Style & resolved theme
+    let ns = cfg_named_style(cfg, styles)
+    fc_mix_str(mut h, cfg.style)
+    fc_mix_str(mut h, ns.name)
+    fc_mix_str(mut h, ns.display_font)
+    fc_mix_str(mut h, ns.body_font)
+    fc_mix_str(mut h, ns.mono_font)
+    fc_mix_str(mut h, ns.grid_mode)
+    fc_mix_str(mut h, ns.surface)
+    fc_mix_str(mut h, ns.transition_default)
+    fc_mix_style_theme(mut h, ns.theme)
+
+    // Config-level colors & post-FX overrides
+    fc_mix_str(mut h, cfg.font_family)
+    fc_mix_str(mut h, cfg.bg_top_hex)
+    fc_mix_str(mut h, cfg.bg_bottom_hex)
+    fc_mix_str(mut h, cfg.accent_hex)
+    fc_mix_str(mut h, cfg.secondary_hex)
+    fc_mix_str(mut h, cfg.text_hex)
+    fc_mix_str(mut h, std.json.encode(cfg.bg_top))
+    fc_mix_str(mut h, std.json.encode(cfg.bg_bottom))
+    fc_mix_str(mut h, std.json.encode(cfg.accent))
+    fc_mix_str(mut h, std.json.encode(cfg.secondary))
+    fc_mix_str(mut h, std.json.encode(cfg.text_color))
+    fc_mix_f64(mut h, cfg.vignette)
+    fc_mix_f64(mut h, cfg.grain)
+    fc_mix_f64(mut h, cfg.halftone)
+    fc_mix_u64(mut h, cfg.halftone_cell)
+    fc_mix_f64(mut h, cfg.scanlines)
+    fc_mix_f64(mut h, cfg.dither)
+    fc_mix_u64(mut h, cfg.dither_levels)
+    fc_mix_f64(mut h, cfg.bloom)
+    fc_mix_f64(mut h, cfg.bloom_threshold)
+    fc_mix_u64(mut h, cfg.pixelate.to_u64())
+    fc_mix_u64(mut h, cfg.frame_step.to_u64())
+    fc_mix_f64(mut h, cfg.tilt_shift_blur)
+    fc_mix_f64(mut h, cfg.tilt_shift_focus)
+    fc_mix_f64(mut h, cfg.tilt_shift_band)
+    fc_mix_f64(mut h, cfg.chromatic)
+    fc_mix_f64(mut h, cfg.letterbox)
+    fc_mix_f64(mut h, cfg.sepia)
+    fc_mix_f64(mut h, cfg.grayscale)
+    fc_mix_f64(mut h, cfg.exposure)
+    fc_mix_f64(mut h, cfg.contrast)
+    fc_mix_f64(mut h, cfg.saturation)
+    fc_mix_f64(mut h, cfg.temperature)
+    fc_mix_f64(mut h, cfg.invert_colors)
+    fc_mix_str(mut h, cfg.duotone_dark_hex)
+    fc_mix_str(mut h, cfg.duotone_light_hex)
+    fc_mix_f64(mut h, cfg.duotone_strength)
+    fc_mix_str(mut h, cfg.grid_mode)
+    fc_mix_bool(mut h, cfg.has_twos)
+    fc_mix_bool(mut h, cfg.animate_on_twos)
+    fc_mix_f64(mut h, cfg.lut_strength)
+    fc_mix_u64(mut h, digests.lut_hash)
+    fc_mix_u64(mut h, digests.custom_anim_hash)
+
+    // Caller-supplied external asset digests (e.g. for custom tests/overrides)
+    fc_mix_u64(mut h, asset_hashes.len())
+    for i in 0..asset_hashes.len() {
+        fc_mix_u64(mut h, asset_hashes[i])
+    }
+
+    // Shutter window for active-layer & active-caption filtering
+    let has_shutter = cfg.shutter_samples > 1 && cfg.shutter_deg > 0
+    let win_start = if has_shutter && frame > 0 { frame - 1 } else { frame }
+    let win_end = if has_shutter { frame + 2 } else { frame + 1 }
+    let win_start_ns = tb.frame_to_ns(win_start)
+    let win_end_ns = tb.frame_to_ns(win_end)
+    let win_start_ms = win_start_ns / 1000000
+    let win_end_ms = (win_end_ns + 999999) / 1000000
+
+    let any_reactive = false
+    for i in 0..cfg.layers.len() {
+        let l = cfg.layers[i]
+        if l.hidden {
+            continue
+        }
+        let l_start = l.from
+        let l_end = l.from + l.duration
+        if l_end > win_start && l_start < win_end {
+            fc_mix_u64(mut h, i)
+            fc_mix_str(mut h, std.json.encode(l))
+            fc_mix_layer_assets(mut h, l, i, digests)
+            if fc_layer_has_reactive(l) {
+                any_reactive = true
+            }
+        }
+    }
+
+    if any_reactive {
+        fc_mix_f64(mut h, envelope_at(env, frame))
+        if frame < env.bands.len() {
+            for b in 0..env.bands[frame].len() {
+                fc_mix_f64(mut h, env.bands[frame][b])
+            }
+        }
+    }
+
+    // Active captions only
+    fc_mix_bool(mut h, cfg.captions_burn_in)
+    if cfg.captions_burn_in {
+        fc_mix_str(mut h, std.json.encode(cfg.caption_style))
+        for ci in 0..caps.len() {
+            let cap = caps[ci]
+            if cap.end_ms >= win_start_ms && cap.start_ms <= win_end_ms {
+                fc_mix_u64(mut h, cap.index)
+                fc_mix_u64(mut h, cap.start_ms)
+                fc_mix_u64(mut h, cap.end_ms)
+                fc_mix_str(mut h, cap.text)
+                fc_mix_str(mut h, cap.text_alt)
+                let cp_eq = "cap_${cap.index}"
+                let cp_pre = "cap_${cap.index}_"
+                for si in 0..digests.sprite_keys.len() {
+                    let sk = digests.sprite_keys[si]
+                    if sk == cp_eq || sk.starts_with(cp_pre) {
+                        fc_mix_str(mut h, sk)
+                        fc_mix_u64(mut h, digests.sprite_hashes[si])
+                    }
+                }
+            }
+        }
+    }
+    h
+}
+
+/// Returns the cache file path `<dir>/<hex16>.rgb` for `key`.
+pub fn frame_cache_path(dir: str, key: u64) -> str {
+    "${dir}/${hash_hex16(key)}.rgb"
+}
+
+/// Returns `<dir>/<hex16>.rgba` when `has_alpha` is true, or `.rgb` otherwise.
+pub fn frame_cache_path_for(dir: str, key: u64, has_alpha: bool) -> str {
+    if has_alpha {
+        "${dir}/${hash_hex16(key)}.rgba"
+    } else {
+        frame_cache_path(dir, key)
+    }
+}
+
+/// Loads cached raw RGB24 (or planar RGB||A when `canvas.has_alpha`) bytes into `canvas` if present.
+pub fn frame_cache_load(dir: str, key: u64, mut canvas: Canvas) -> bool needs { std.sys.Fs } {
+    let path = frame_cache_path_for(dir, key, canvas.has_alpha)
+    let n_px = canvas.width * canvas.height
+    let rgb_len = n_px * 3
+    let expected = if canvas.has_alpha { n_px * 4 } else { rgb_len }
+    let exists = (try std.sys.Fs.exists(path)).ok() ?? false
+    if !exists {
+        return false
+    }
+    let data = match (try std.sys.Fs.read(path)).ok() {
+        .Some(v) => v
+        .None => return false
+    }
+    if data.len() != expected {
+        return false
+    }
+    let dv = data.view_of()
+    let dst = canvas.pixels.slice_mut(0, rgb_len)
+    let _ = std.slice.copy_bytes(mut dst, dv[0..rgb_len])
+    if canvas.has_alpha {
+        let adst = canvas.alpha.slice_mut(0, n_px)
+        let _ = std.slice.copy_bytes(mut adst, dv[rgb_len..expected])
+    }
+    true
+}
+
+/// Atomically writes `canvas` RGB24 (or RGB||A when `canvas.has_alpha`) pixels via temp file + rename.
+pub fn frame_cache_store(dir: str, key: u64, canvas: Canvas) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let target = frame_cache_path_for(dir, key, canvas.has_alpha)
+    let tmp = "${target}.tmp"
+    let n_px = canvas.width * canvas.height
+    let rgb_len = n_px * 3
+    let total = if canvas.has_alpha { n_px * 4 } else { rgb_len }
+    let buf: Vec<u8> = []
+    buf.resize_u8(total, 0)
+    let dst = buf.view_of_mut()
+    let _ = std.slice.copy_bytes(mut dst[0..rgb_len], canvas.pixels.view_of())
+    if canvas.has_alpha {
+        let _ = std.slice.copy_bytes(mut dst[rgb_len..total], canvas.alpha.view_of())
+    }
+    std.sys.Fs.write(tmp, buf)?
+    std.sys.Fs.rename(tmp, target)?
+}

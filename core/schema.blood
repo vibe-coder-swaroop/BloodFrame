@@ -248,6 +248,7 @@ pub struct Config {
     pub fade_in_ms: u64 = 300
     pub fade_out_ms: u64 = 350
     pub linear_blend: bool = true
+    pub transparent: bool = false
     pub vignette: f64 = -1.0
     pub grain: f64 = -1.0
     pub halftone: f64 = -1.0

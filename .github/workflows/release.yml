@@ -1,0 +1,173 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "release-${{ github.ref }}"
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BLOOD_VERSION: "0.0.25"
+  BLOOD_SHA256: "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"
+  ARCHIVE_NAME: "bloodframe-linux-x86_64.tar.gz"
+
+jobs:
+  build-and-verify:
+    name: build-linux-x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # Pinned SHA verified from .github/workflows/ci.yml (v7.0.1).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends \
+            clang patchelf libatomic1 gcc pkg-config \
+            libpango1.0-dev libcairo2-dev libfontconfig1-dev \
+            ffmpeg python3 jq \
+            fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji
+
+      - name: Install Blood 0.0.25 (pinned SHA-256)
+        run: |
+          set -euo pipefail
+          archive="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          home="${RUNNER_TEMP}/blood"
+          mkdir -p "${home}/toolchains/v${BLOOD_VERSION}" "${home}/bin"
+          curl -fsSL --retry 5 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${archive}"
+          echo "${BLOOD_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${home}/toolchains/v${BLOOD_VERSION}"
+          rm -f "${RUNNER_TEMP}/${archive}"
+          ln -s "toolchains/v${BLOOD_VERSION}" "${home}/default"
+          ln -s "../default/blood" "${home}/bin/blood"
+          echo "BLOOD_HOME=${home}" >> "${GITHUB_ENV}"
+          echo "${home}/bin" >> "${GITHUB_PATH}"
+          "${home}/bin/blood" --version
+
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+
+      - name: Build text_bridge
+        run: |
+          cc -O2 tools/text_bridge.c -o tools/text_bridge \
+            $(pkg-config --cflags --libs pangocairo fontconfig) -lm
+
+      - name: Check architecture boundaries
+        run: bash scripts/check_architecture.sh
+
+      - name: Test and build engine
+        run: |
+          blood check
+          blood test
+          blood build -o engine-bin
+
+      - name: Verify 100 style pack hash baselines
+        run: bash scripts/verify_styles.sh
+
+      - name: Package release archive and SHA256SUMS
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+          tar -czf "dist/${ARCHIVE_NAME}" engine-bin tools/text_bridge styles templates
+          (cd dist && sha256sum "${ARCHIVE_NAME}" > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Smoke-test offline install.sh
+        run: |
+          set -euo pipefail
+          PREFIX="${RUNNER_TEMP}/bf-prefix"
+          BIN_DIR="${RUNNER_TEMP}/bf-bin"
+          sh install.sh --from-dir dist --prefix "${PREFIX}" --bin-dir "${BIN_DIR}"
+          "${BIN_DIR}/bloodframe" --help
+          test -x "${PREFIX}/tools/text_bridge"
+          test -d "${PREFIX}/styles"
+          test -d "${PREFIX}/templates"
+
+  publish:
+    name: publish-github-release
+    needs: build-and-verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      # Pinned SHA verified from .github/workflows/ci.yml (v7.0.1).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends \
+            clang patchelf libatomic1 gcc pkg-config \
+            libpango1.0-dev libcairo2-dev libfontconfig1-dev \
+            ffmpeg python3 jq \
+            fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji
+
+      - name: Install Blood 0.0.25 (pinned SHA-256)
+        run: |
+          set -euo pipefail
+          archive="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          home="${RUNNER_TEMP}/blood"
+          mkdir -p "${home}/toolchains/v${BLOOD_VERSION}" "${home}/bin"
+          curl -fsSL --retry 5 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${archive}"
+          echo "${BLOOD_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${home}/toolchains/v${BLOOD_VERSION}"
+          rm -f "${RUNNER_TEMP}/${archive}"
+          ln -s "toolchains/v${BLOOD_VERSION}" "${home}/default"
+          ln -s "../default/blood" "${home}/bin/blood"
+          echo "BLOOD_HOME=${home}" >> "${GITHUB_ENV}"
+          echo "${home}/bin" >> "${GITHUB_PATH}"
+          "${home}/bin/blood" --version
+
+      - name: Fetch Blood packages and build release binaries
+        run: |
+          set -euo pipefail
+          blood pkg fetch
+          cc -O2 tools/text_bridge.c -o tools/text_bridge \
+            $(pkg-config --cflags --libs pangocairo fontconfig) -lm
+          blood build -o engine-bin
+
+      - name: Package, smoke-test, and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+          tar -czf "dist/${ARCHIVE_NAME}" engine-bin tools/text_bridge styles templates
+          (cd dist && sha256sum "${ARCHIVE_NAME}" > SHA256SUMS)
+          sh install.sh --from-dir dist \
+            --prefix "${RUNNER_TEMP}/bf-pub-prefix" \
+            --bin-dir "${RUNNER_TEMP}/bf-pub-bin"
+          "${RUNNER_TEMP}/bf-pub-bin/bloodframe" --help
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              "dist/${ARCHIVE_NAME}" dist/SHA256SUMS --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              "dist/${ARCHIVE_NAME}" dist/SHA256SUMS \
+              --title "BloodFrame ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

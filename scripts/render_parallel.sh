@@ -6,25 +6,37 @@
 #   bash scripts/render_parallel.sh --config PATH --out PATH [options...]
 #
 # Options:
-#   --config PATH      Scene JSON config path (required)
-#   --out PATH         Output MP4 path (required)
-#   --workers N        Number of parallel render workers (default: nproc)
-#   --cache-dir DIR    Optional SHA256-keyed chunk cache directory for reusing segments
-#   --crf N            H.264 CRF quality factor 0..51 (default: 18)
-#   --preset P         libx264 speed preset (default: fast)
-#   --scale F          Output scale multiplier forwarded to engine-bin
-#   --muted            Omit audio track even if enabled in config
-#   --help, -h         Show this help message and exit
+#   --config PATH         Scene JSON config path (required)
+#   --out PATH            Output MP4 path (required unless --batch-json is set)
+#   --workers N           Number of parallel render workers (default: nproc)
+#   --cache-dir DIR       Optional SHA256-keyed chunk cache directory for reusing segments
+#   --frame-cache DIR     Optional per-frame cache dir forwarded to engine-bin (ignored with --full)
+#   --full                Bypass segment cache and --frame-cache; force clean full render
+#   --resolution SPEC     Output resolution override forwarded to engine-bin (WxH|720p|1080p|4k)
+#   --fps N               Output FPS override forwarded to engine-bin
+#   --batch-json FILE     JSON array of flat row objects for batch rendering
+#   --out-pattern PATTERN Output path template for --batch-json (e.g. out/{name}.mp4)
+#   --crf N               H.264 CRF quality factor 0..51 (default: 18)
+#   --preset P            libx264 speed preset (default: fast)
+#   --scale F             Output scale multiplier forwarded to engine-bin
+#   --muted               Omit audio track even if enabled in config
+#   --help, -h            Show this help message and exit
 set -euo pipefail
 
 usage() {
-    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 CONFIG=""
 OUT=""
 WORKERS="$(nproc 2>/dev/null || echo 1)"
 CACHE_DIR=""
+FRAME_CACHE_DIR=""
+FULL=0
+RESOLUTION=""
+FPS_OVERRIDE=""
+BATCH_JSON=""
+OUT_PATTERN=""
 CRF="18"
 PRESET="fast"
 SCALE=""
@@ -44,6 +56,23 @@ while [[ $# -gt 0 ]]; do
         --cache-dir)
             [[ $# -ge 2 ]] || { echo "error: --cache-dir requires a value" >&2; exit 1; }
             CACHE_DIR="$2"; shift 2 ;;
+        --frame-cache)
+            [[ $# -ge 2 ]] || { echo "error: --frame-cache requires a value" >&2; exit 1; }
+            FRAME_CACHE_DIR="$2"; shift 2 ;;
+        --full)
+            FULL=1; shift ;;
+        --resolution)
+            [[ $# -ge 2 ]] || { echo "error: --resolution requires a value" >&2; exit 1; }
+            RESOLUTION="$2"; shift 2 ;;
+        --fps)
+            [[ $# -ge 2 ]] || { echo "error: --fps requires a value" >&2; exit 1; }
+            FPS_OVERRIDE="$2"; shift 2 ;;
+        --batch-json)
+            [[ $# -ge 2 ]] || { echo "error: --batch-json requires a value" >&2; exit 1; }
+            BATCH_JSON="$2"; shift 2 ;;
+        --out-pattern)
+            [[ $# -ge 2 ]] || { echo "error: --out-pattern requires a value" >&2; exit 1; }
+            OUT_PATTERN="$2"; shift 2 ;;
         --crf)
             [[ $# -ge 2 ]] || { echo "error: --crf requires a value" >&2; exit 1; }
             CRF="$2"; shift 2 ;;
@@ -68,12 +97,21 @@ if [[ -z "$CONFIG" ]]; then
     echo "error: --config PATH is required" >&2
     exit 1
 fi
-if [[ -z "$OUT" ]]; then
-    echo "error: --out PATH is required" >&2
-    exit 1
-fi
 if [[ ! -f "$CONFIG" ]]; then
     echo "error: config file not found: '$CONFIG'" >&2
+    exit 1
+fi
+if [[ -n "$BATCH_JSON" || -n "$OUT_PATTERN" ]]; then
+    if [[ -z "$BATCH_JSON" || -z "$OUT_PATTERN" ]]; then
+        echo "error: --batch-json and --out-pattern must be provided together" >&2
+        exit 1
+    fi
+    if [[ ! -f "$BATCH_JSON" ]]; then
+        echo "error: batch JSON file not found: '$BATCH_JSON'" >&2
+        exit 1
+    fi
+elif [[ -z "$OUT" ]]; then
+    echo "error: --out PATH is required" >&2
     exit 1
 fi
 if ! [[ "$WORKERS" =~ ^[0-9]+$ ]] || [[ "$WORKERS" -lt 1 ]]; then
@@ -86,6 +124,14 @@ if ! [[ "$CRF" =~ ^[0-9]+$ ]] || [[ "$CRF" -lt 0 || "$CRF" -gt 51 ]]; then
 fi
 if [[ -n "$SCALE" ]] && ! [[ "$SCALE" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     echo "error: --scale must be a positive number (got '$SCALE')" >&2
+    exit 1
+fi
+if [[ -n "$RESOLUTION" ]] && ! [[ "$RESOLUTION" =~ ^(720p|1080p|4k|[0-9]+x[0-9]+)$ ]]; then
+    echo "error: --resolution must be WxH, 720p, 1080p, or 4k (got '$RESOLUTION')" >&2
+    exit 1
+fi
+if [[ -n "$FPS_OVERRIDE" ]] && ( ! [[ "$FPS_OVERRIDE" =~ ^[0-9]+$ ]] || [[ "$FPS_OVERRIDE" -lt 1 ]] ); then
+    echo "error: --fps must be a positive integer (got '$FPS_OVERRIDE')" >&2
     exit 1
 fi
 
@@ -132,6 +178,123 @@ for tool in ffmpeg ffprobe sha256sum python3; do
     fi
 done
 
+# Batch JSON mode: expand {key} output paths safely (reject traversal) and render each row.
+if [[ -n "$BATCH_JSON" ]]; then
+    BATCH_TMP="$(mktemp -d "${TMPDIR:-/tmp}/render_parallel_batch.XXXXXX")"
+    cleanup_batch() {
+        if [[ -n "${BATCH_TMP:-}" && -d "$BATCH_TMP" ]]; then
+            rm -rf "$BATCH_TMP"
+        fi
+    }
+    trap cleanup_batch EXIT
+
+    PLAN_TSV="${BATCH_TMP}/plan.tsv"
+    python3 - "$CONFIG" "$BATCH_JSON" "$OUT_PATTERN" "$BATCH_TMP" "$PLAN_TSV" <<'PY'
+import json, os, re, sys
+
+cfg_path, batch_path, pattern, tmp_dir, plan_path = sys.argv[1:6]
+with open(cfg_path, "r", encoding="utf-8") as f:
+    base_cfg = json.load(f)
+if not isinstance(base_cfg, dict):
+    sys.exit("error: base config must be a JSON object")
+
+with open(batch_path, "r", encoding="utf-8") as f:
+    rows = json.load(f)
+if not isinstance(rows, list) or len(rows) == 0:
+    sys.exit("error: --batch-json must be a non-empty JSON array of objects")
+
+placeholder_re = re.compile(r"\{([A-Za-z0-9_]+)\}")
+keys_needed = placeholder_re.findall(pattern)
+if not keys_needed:
+    sys.exit("error: --out-pattern must contain at least one {key} placeholder")
+
+# Static prefix directory used to enforce resolved output path containment.
+first_ph = pattern.find("{")
+static_prefix = pattern[:first_ph]
+if "/" in static_prefix:
+    base_dir = os.path.realpath(static_prefix.rsplit("/", 1)[0] or "/")
+else:
+    base_dir = os.path.realpath(".")
+
+def validate_token_value(k, val):
+    if val == "" or "\x00" in val or any(ord(ch) < 32 for ch in val):
+        sys.exit(f"error: unsafe value for '{{{k}}}' in --batch-json")
+    if "/" in val or "\\" in val or val in (".", "..") or ".." in val:
+        sys.exit(f"error: path traversal rejected for '{{{k}}}'='{val}'")
+
+def subst_obj(obj, row_map):
+    if isinstance(obj, str):
+        for rk, rv in row_map.items():
+            obj = obj.replace("{{" + rk + "}}", rv)
+        return obj
+    if isinstance(obj, list):
+        return [subst_obj(x, row_map) for x in obj]
+    if isinstance(obj, dict):
+        return {k: subst_obj(v, row_map) for k, v in obj.items()}
+    return obj
+
+seen_outs = set()
+lines = []
+for idx, row in enumerate(rows):
+    if not isinstance(row, dict):
+        sys.exit(f"error: --batch-json row {idx} must be a JSON object")
+    row_map = {}
+    for k, v in row.items():
+        if isinstance(v, (dict, list)) or v is None:
+            sys.exit(f"error: --batch-json row {idx} field '{k}' must be a scalar")
+        row_map[str(k)] = "true" if v is True else ("false" if v is False else str(v))
+
+    for k in keys_needed:
+        if k not in row_map:
+            sys.exit(f"error: --batch-json row {idx} missing key '{k}' required by --out-pattern")
+        validate_token_value(k, row_map[k])
+
+    out_rel = placeholder_re.sub(lambda m: row_map[m.group(1)], pattern)
+    if "\x00" in out_rel or "\\" in out_rel or ".." in out_rel.replace("\\", "/").split("/"):
+        sys.exit(f"error: resolved output path rejected (traversal): '{out_rel}'")
+    out_abs = os.path.realpath(out_rel)
+    if os.path.commonpath([base_dir, out_abs]) != base_dir or out_abs == base_dir:
+        sys.exit(f"error: resolved output path escapes output directory: '{out_rel}'")
+    if out_abs in seen_outs:
+        sys.exit(f"error: duplicate resolved output path in --batch-json: '{out_rel}'")
+    seen_outs.add(out_abs)
+
+    row_cfg = subst_obj(base_cfg, row_map)
+    if isinstance(row_cfg.get("props"), list):
+        existing = {p.get("key"): p for p in row_cfg["props"] if isinstance(p, dict) and "key" in p}
+        for rk, rv in row_map.items():
+            if rk in existing:
+                existing[rk]["value"] = rv
+            else:
+                row_cfg["props"].append({"key": rk, "value": rv})
+    row_cfg_path = os.path.join(tmp_dir, f"row_{idx:04d}.json")
+    with open(row_cfg_path, "w", encoding="utf-8") as rf:
+        json.dump(row_cfg, rf, indent=2)
+    lines.append(f"{row_cfg_path}\t{out_rel}")
+
+with open(plan_path, "w", encoding="utf-8") as pf:
+    pf.write("\n".join(lines) + "\n")
+PY
+
+    EXTRA_ARGS=(--workers "$WORKERS" --crf "$CRF" --preset "$PRESET")
+    [[ -n "$CACHE_DIR" ]] && EXTRA_ARGS+=(--cache-dir "$CACHE_DIR")
+    [[ -n "$FRAME_CACHE_DIR" ]] && EXTRA_ARGS+=(--frame-cache "$FRAME_CACHE_DIR")
+    [[ "$FULL" == "1" ]] && EXTRA_ARGS+=(--full)
+    [[ -n "$RESOLUTION" ]] && EXTRA_ARGS+=(--resolution "$RESOLUTION")
+    [[ -n "$FPS_OVERRIDE" ]] && EXTRA_ARGS+=(--fps "$FPS_OVERRIDE")
+    [[ -n "$SCALE" ]] && EXTRA_ARGS+=(--scale "$SCALE")
+    [[ "$MUTED" == "1" ]] && EXTRA_ARGS+=(--muted)
+
+    BATCH_COUNT=0
+    while IFS=$'\t' read -r ROW_CFG ROW_OUT; do
+        [[ -z "$ROW_CFG" ]] && continue
+        bash "$0" --config "$ROW_CFG" --out "$ROW_OUT" "${EXTRA_ARGS[@]}" </dev/null
+        BATCH_COUNT=$(( BATCH_COUNT + 1 ))
+    done < "$PLAN_TSV"
+    echo "batch complete: rendered ${BATCH_COUNT} video(s)"
+    exit 0
+fi
+
 OUT_DIR="$(dirname "$OUT")"
 mkdir -p "$OUT_DIR"
 
@@ -143,13 +306,40 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Collect forwarded engine-bin flags.
+# Collect forwarded engine-bin flags (feature-gated cleanly against engine-bin --help).
+ENG_HELP="$("$ENGINE_BIN" --help 2>&1 || true)"
 CLI_FLAGS=()
 if [[ -n "$SCALE" ]]; then
     CLI_FLAGS+=(--scale "$SCALE")
 fi
 if [[ "$MUTED" == "1" ]]; then
     CLI_FLAGS+=(--muted)
+fi
+if [[ -n "$RESOLUTION" ]]; then
+    if ! grep -q -- '--resolution' <<< "$ENG_HELP"; then
+        echo "error: engine-bin does not support --resolution yet" >&2
+        exit 1
+    fi
+    CLI_FLAGS+=(--resolution "$RESOLUTION")
+fi
+if [[ -n "$FPS_OVERRIDE" ]]; then
+    if ! grep -q -- '--fps' <<< "$ENG_HELP"; then
+        echo "error: engine-bin does not support --fps yet" >&2
+        exit 1
+    fi
+    CLI_FLAGS+=(--fps "$FPS_OVERRIDE")
+fi
+if [[ "$FULL" == "1" ]]; then
+    if grep -q -- '--full' <<< "$ENG_HELP"; then
+        CLI_FLAGS+=(--full)
+    fi
+elif [[ -n "$FRAME_CACHE_DIR" ]]; then
+    if ! grep -q -- '--frame-cache' <<< "$ENG_HELP"; then
+        echo "error: engine-bin does not support --frame-cache yet" >&2
+        exit 1
+    fi
+    mkdir -p "$FRAME_CACHE_DIR"
+    CLI_FLAGS+=(--frame-cache "$FRAME_CACHE_DIR")
 fi
 
 read -r WIDTH HEIGHT FPS_NUM FPS_DEN TOTAL AUDIO_ENABLED _CFG_CODEC _CFG_CRF CFG_GRAIN _CFG_BT709 _CFG_PIXFMT _CFG_POSTER \
@@ -290,7 +480,7 @@ print(h.hexdigest())
 PY
 )"
 
-BASE_KEY="v1|w=${WIDTH}|h=${HEIGHT}|fps=${FPS_NUM}/${FPS_DEN}|crf=${CRF}|preset=${PRESET}|grain=${CFG_GRAIN}|pixfmt=yuv420p|bt709=tv|scale=${SCALE}|cfg=${CFG_SHA}|eng=${ENG_SHA}|mf=${MANIFEST_SHA}|br=${BRIDGE_SHA}|sp=${SPRITES_SHA}|ex=${EXTRA_INPUT_SHA}"
+BASE_KEY="v1|w=${WIDTH}|h=${HEIGHT}|fps=${FPS_NUM}/${FPS_DEN}|res=${RESOLUTION}|fps_ovr=${FPS_OVERRIDE}|crf=${CRF}|preset=${PRESET}|grain=${CFG_GRAIN}|pixfmt=yuv420p|bt709=tv|scale=${SCALE}|cfg=${CFG_SHA}|eng=${ENG_SHA}|mf=${MANIFEST_SHA}|br=${BRIDGE_SHA}|sp=${SPRITES_SHA}|ex=${EXTRA_INPUT_SHA}"
 
 VF="scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
 if [[ "$CFG_GRAIN" =~ ^[0-9]+$ ]] && [[ "$CFG_GRAIN" -gt 0 ]]; then
@@ -305,7 +495,7 @@ fi
 
 USE_CACHE=0
 CHUNK_STORE="${RUN_TMP}/chunks"
-if [[ -n "$CACHE_DIR" ]]; then
+if [[ -n "$CACHE_DIR" && "$FULL" != "1" ]]; then
     USE_CACHE=1
     CHUNK_STORE="${CACHE_DIR}/chunks"
 fi
