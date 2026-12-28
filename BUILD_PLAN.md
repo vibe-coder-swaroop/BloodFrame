@@ -76,3 +76,42 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 - [x] Pure-Blood zero-FFmpeg image sequence export (`core/encoders.blood`, `--export-seq DIR --seq-fmt png|bmp|ppm|qoi`, tested by `scripts/test_encoders.sh` with `ffmpeg` blocked)
 - [x] Pure-Blood zero-FFmpeg H.264 Constrained Baseline draft encoder & `+faststart` MP4 muxer (`codecs/h264/`, Apache-2.0 port from `bikinmotion/bloodmotion`, `--pure-mp4 OUT.mp4` / `--pure-qp 12..51`, video-only; tested by `scripts/test_pure_mp4.sh` with `ffmpeg`/`ffprobe` blocked; keep `render.sh` / `scripts/render_parallel.sh` with `libx264` for final masters with audio)
 - [ ] Multi-frame GIF, MJPEG AVI, and pure-Blood AAC encoder (see [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md) for `pkg/image` single-frame GIF limit and early `pkg/ffv1` / `pkg/flac` notes)
+
+## Phase 9: features learned from bloodmotion
+
+Source: https://github.com/bikinmotion/bloodmotion (Apache-2.0; keep notices in `NOTICE.md` for any port). Its speed and accuracy figures are its own claims, not tested here.
+
+Already here: H.264 draft encoder (ported), `--doctor`, `--check-json`, review frames, CSV batch, preview, chunk cache, unknown-key checker (`tools/check_fields.py`).
+
+### 9a: speed and trust (do first)
+
+| Feature | How to build | Done when |
+|---|---|---|
+| [ ] Redraw only changed frames | Hash each frame's evaluated draw list and asset contents; reuse pixels on a match | One changed word redraws only affected frames; output matches a full render |
+| [ ] `--full` flag | Ignore all caches | Cached and full renders have equal frame hashes |
+| [ ] Complete "not supported" report | Merge the unknown-key check into `--check-json`, checked per struct | Nothing ignored goes unreported |
+| [ ] Picture tests | Stored reference frames compared with SSIM | CI fails on a visual change |
+| [ ] Public benchmark | Fixed scene, fixed machine, 5 runs, report fastest and median | Script and results in repo |
+
+### 9b: output and sound
+
+| Feature | How to build |
+|---|---|
+| [ ] Transparent WebM, MOV, PNG sequence | Keep alpha to the encoder; current ProRes and VP9 paths need checking |
+| [ ] `--resolution` and `--fps` overrides | Scale the composition and remap time |
+| [ ] Batch from JSON rows, `{name}` in output path | Extend `core/batch.blood` |
+| [ ] Pure-Blood AAC writer, WAV and MP3 reader | Study its `sound/` package |
+
+### 9c: tools for users and agents
+
+| Feature | How to build |
+|---|---|
+| [ ] Agent skill file | `skills/video/SKILL.md` with commands, JSON reports and exit codes |
+| [ ] `snapshot` sheets | Stills from each scene and cut in one image |
+| [ ] Installer and releases | Prebuilt binaries with checksums; Linux first |
+
+### 9d: HTML input (decide before starting)
+
+bloodmotion renders HTML, CSS, SVG, canvas, WebGL and GSAP with its own engine. Rebuilding that here is a very large project.
+
+Proposal: do not rebuild it. Keep our JSON engine, and if a client needs HTML input, call `bloodmotion` as an optional external renderer.
