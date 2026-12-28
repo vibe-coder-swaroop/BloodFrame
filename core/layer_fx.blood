@@ -168,6 +168,25 @@ pub fn apply_layer_filters(mut c: Canvas, layer: Layer, tr: LayerTrackState) {
     }
 }
 
+// CSS/Skia blend mode formulas (hard_light, soft_light, color_dodge, color_burn,
+// difference, exclusion, hue, saturation, color, luminosity) and parallel band
+// dispatch pattern adapted from bikinmotion/bloodmotion (`gfx/blend.blood`, `gfx/paint.blood`),
+// Copyright 2026 Ginanjar Noviawan, licensed under the Apache License, Version 2.0.
+
+priv const COMPOSITE_ROWS_PER_TASK: u64 = 64
+
+/// Returns true when `mode` is a recognized blend mode name (empty string defaults to `"normal"`).
+pub fn blend_mode_supported(mode: str) -> bool {
+    match mode {
+        "" | "normal" | "multiply" | "screen" | "add" | "linear_dodge"
+        | "darken" | "lighten" | "overlay"
+        | "hard_light" | "soft_light" | "color_dodge" | "color_burn"
+        | "difference" | "exclusion"
+        | "hue" | "saturation" | "color" | "luminosity" => true
+        _ => false
+    }
+}
+
 priv fn blend_channel(dst: f64, src: f64, mode: str) -> f64 {
     match mode {
         "multiply" => dst * src
@@ -176,44 +195,130 @@ priv fn blend_channel(dst: f64, src: f64, mode: str) -> f64 {
         "darken" => std.f64.min(dst, src)
         "lighten" => std.f64.max(dst, src)
         "overlay" => if dst < 0.5 { 2.0 * dst * src } else { 1.0 - 2.0 * (1.0 - dst) * (1.0 - src) }
+        "hard_light" => if src <= 0.5 { 2.0 * dst * src } else { 1.0 - 2.0 * (1.0 - dst) * (1.0 - src) }
+        "soft_light" => {
+            if src <= 0.5 {
+                dst - (1.0 - 2.0 * src) * dst * (1.0 - dst)
+            } else {
+                let d_lift = if dst <= 0.25 {
+                    ((16.0 * dst - 12.0) * dst + 4.0) * dst
+                } else {
+                    std.f64.sqrt(dst)
+                }
+                dst + (2.0 * src - 1.0) * (d_lift - dst)
+            }
+        }
+        "color_dodge" => {
+            if dst <= 0.0 {
+                0.0
+            } else if src >= 1.0 {
+                1.0
+            } else {
+                std.f64.min(1.0, dst / (1.0 - src))
+            }
+        }
+        "color_burn" => {
+            if dst >= 1.0 {
+                1.0
+            } else if src <= 0.0 {
+                0.0
+            } else {
+                1.0 - std.f64.min(1.0, (1.0 - dst) / src)
+            }
+        }
+        "difference" => std.f64.abs(dst - src)
+        "exclusion" => dst + src - 2.0 * dst * src
         _ => src
     }
 }
 
-/// Composites an offscreen layer canvas onto `dst` honoring `blend_mode`, `opacity`,
-/// rectangular `clip_x/y/w/h`, and `mask_shape` (`"rect" | "rounded" | "circle"`).
-pub fn composite_offscreen(mut dst: Canvas, src: Canvas, layer: Layer, tr: LayerTrackState) {
-    let cw = dst.width
-    let ch = dst.height
-    let op = std.f64.clamp(tr.opacity, 0.0, 1.0)
-    if op <= 0.001 {
-        return
-    }
-    let has_clip = layer.clip_w > 0 && layer.clip_h > 0
-    let x0 = if has_clip { std.num.max(layer.clip_x, 0).to_u64() } else { 0 }
-    let y0 = if has_clip { std.num.max(layer.clip_y, 0).to_u64() } else { 0 }
-    let x1 = if has_clip { std.num.min(std.num.max(layer.clip_x + layer.clip_w, 0).to_u64(), cw) } else { cw }
-    let y1 = if has_clip { std.num.min(std.num.max(layer.clip_y + layer.clip_h, 0).to_u64(), ch) } else { ch }
-    if x1 <= x0 || y1 <= y0 {
-        return
-    }
-    let mode = if layer.blend_mode.is_empty() { "normal" } else { layer.blend_mode }
-    let mask = layer.mask_shape
-    let mcx = (x0 + x1).to_f64() * 0.5
-    let mcy = (y0 + y1).to_f64() * 0.5
-    let mhw = (x1 - x0).to_f64() * 0.5
-    let mhh = (y1 - y0).to_f64() * 0.5
-    let mrad = std.f64.min(mhw, mhh)
+priv fn hsl_lum(r: f64, g: f64, b: f64) -> f64 {
+    r * 0.3 + g * 0.59 + b * 0.11
+}
 
-    let dv = dst.pixels.slice_mut(0, cw * ch * 3)
-    let sv = src.pixels.view_of()
-    for py in y0..y1 {
+priv fn hsl_sat(r: f64, g: f64, b: f64) -> f64 {
+    std.f64.max(r, std.f64.max(g, b)) - std.f64.min(r, std.f64.min(g, b))
+}
+
+priv fn hsl_set_sat(r: f64, g: f64, b: f64, s: f64) -> (f64, f64, f64) {
+    let lo = std.f64.min(r, std.f64.min(g, b))
+    let hi = std.f64.max(r, std.f64.max(g, b))
+    let range = hi - lo
+    if range == 0.0 {
+        (0.0, 0.0, 0.0)
+    } else {
+        ((r - lo) * s / range, (g - lo) * s / range, (b - lo) * s / range)
+    }
+}
+
+priv fn hsl_set_lum(r: f64, g: f64, b: f64, l: f64) -> (f64, f64, f64) {
+    let k = l - hsl_lum(r, g, b)
+    let mr = r + k
+    let mg = g + k
+    let mb = b + k
+    let y = hsl_lum(mr, mg, mb)
+    let lo = std.f64.min(mr, std.f64.min(mg, mb))
+    let hi = std.f64.max(mr, std.f64.max(mg, mb))
+    let down = if lo < 0.0 && y != lo { y / (y - lo) } else { 1.0 }
+    let up = if hi > 1.0 && hi != y { (1.0 - y) / (hi - y) } else { 1.0 }
+    let rr = std.f64.clamp(y + ((y + (mr - y) * down) - y) * up, 0.0, 1.0)
+    let gg = std.f64.clamp(y + ((y + (mg - y) * down) - y) * up, 0.0, 1.0)
+    let bb = std.f64.clamp(y + ((y + (mb - y) * down) - y) * up, 0.0, 1.0)
+    (rr, gg, bb)
+}
+
+priv fn is_hsl_blend_mode(mode: str) -> bool {
+    match mode {
+        "hue" | "saturation" | "color" | "luminosity" => true
+        _ => false
+    }
+}
+
+priv fn blend_rgb_hsl(dr: f64, dg: f64, db: f64, sr: f64, sg: f64, sb: f64, mode: str) -> (f64, f64, f64) {
+    match mode {
+        "hue" => {
+            let (tr, tg, tb) = hsl_set_sat(sr, sg, sb, hsl_sat(dr, dg, db))
+            hsl_set_lum(tr, tg, tb, hsl_lum(dr, dg, db))
+        }
+        "saturation" => {
+            let (tr, tg, tb) = hsl_set_sat(dr, dg, db, hsl_sat(sr, sg, sb))
+            hsl_set_lum(tr, tg, tb, hsl_lum(dr, dg, db))
+        }
+        "color" => hsl_set_lum(sr, sg, sb, hsl_lum(dr, dg, db))
+        _ => hsl_set_lum(dr, dg, db, hsl_lum(sr, sg, sb))
+    }
+}
+
+priv fn composite_row_band(
+    mut dv_band: [u8],
+    sv: [u8],
+    cw: u64,
+    start_py: u64,
+    x0: u64,
+    x1: u64,
+    op: f64,
+    mode: str,
+    use_hsl: bool,
+    mask: str,
+    mcx: f64,
+    mcy: f64,
+    mhw: f64,
+    mhh: f64,
+    mrad: f64,
+    radius: f64,
+) {
+    let row_bytes = cw * 3
+    let rows = dv_band.len() / row_bytes
+    for ry in 0..rows {
+        let py = start_py + ry
         let fy = py.to_f64() + 0.5
+        let dst_row = ry * row_bytes
+        let src_row = py * row_bytes
         for pxx in x0..x1 {
-            let at = (py * cw + pxx) * 3
-            let sr = sv[at]
-            let sg = sv[at + 1]
-            let sb = sv[at + 2]
+            let s_at = src_row + pxx * 3
+            let sr = sv[s_at]
+            let sg = sv[s_at + 1]
+            let sb = sv[s_at + 2]
             // Key out untouched zero-alpha sentinel background pixels in offscreen layers.
             if sr == 0 && sg == 0 && sb == 0 {
                 continue
@@ -225,7 +330,7 @@ pub fn composite_offscreen(mut dst: Canvas, src: Canvas, layer: Layer, tr: Layer
                 let d = std.f64.sqrt(dx * dx + dy * dy) - mrad
                 mask_a = mask_a * std.f64.clamp(0.5 - d, 0.0, 1.0)
             } else if mask == "rounded" {
-                let rr = std.f64.min(tr.radius, mrad)
+                let rr = std.f64.min(radius, mrad)
                 let qx = std.f64.abs((pxx.to_f64() + 0.5) - mcx) - (mhw - rr)
                 let qy = std.f64.abs(fy - mcy) - (mhh - rr)
                 let d = std.f64.sqrt(std.f64.max(qx, 0.0) * std.f64.max(qx, 0.0) + std.f64.max(qy, 0.0) * std.f64.max(qy, 0.0)) + std.f64.min(std.f64.max(qx, qy), 0.0) - rr
@@ -234,17 +339,118 @@ pub fn composite_offscreen(mut dst: Canvas, src: Canvas, layer: Layer, tr: Layer
             if mask_a <= 0.002 {
                 continue
             }
-            let dr = dv[at].to_f64() / 255.0
-            let dg = dv[at + 1].to_f64() / 255.0
-            let db = dv[at + 2].to_f64() / 255.0
-            let br = blend_channel(dr, sr.to_f64() / 255.0, mode)
-            let bg = blend_channel(dg, sg.to_f64() / 255.0, mode)
-            let bb = blend_channel(db, sb.to_f64() / 255.0, mode)
-            dv[at] = std.f64.round(std.f64.clamp(std.f64.lerp(dr, br, mask_a) * 255.0, 0.0, 255.0)).to_u8()
-            dv[at + 1] = std.f64.round(std.f64.clamp(std.f64.lerp(dg, bg, mask_a) * 255.0, 0.0, 255.0)).to_u8()
-            dv[at + 2] = std.f64.round(std.f64.clamp(std.f64.lerp(db, bb, mask_a) * 255.0, 0.0, 255.0)).to_u8()
+            let d_at = dst_row + pxx * 3
+            let dr = dv_band[d_at].to_f64() / 255.0
+            let dg = dv_band[d_at + 1].to_f64() / 255.0
+            let db = dv_band[d_at + 2].to_f64() / 255.0
+            let srf = sr.to_f64() / 255.0
+            let sgf = sg.to_f64() / 255.0
+            let sbf = sb.to_f64() / 255.0
+            let br = 0.0
+            let bg = 0.0
+            let bb = 0.0
+            if use_hsl {
+                let (hr, hg, hb) = blend_rgb_hsl(dr, dg, db, srf, sgf, sbf, mode)
+                br = hr
+                bg = hg
+                bb = hb
+            } else {
+                br = blend_channel(dr, srf, mode)
+                bg = blend_channel(dg, sgf, mode)
+                bb = blend_channel(db, sbf, mode)
+            }
+            dv_band[d_at] = std.f64.round(std.f64.clamp(std.f64.lerp(dr, br, mask_a) * 255.0, 0.0, 255.0)).to_u8()
+            dv_band[d_at + 1] = std.f64.round(std.f64.clamp(std.f64.lerp(dg, bg, mask_a) * 255.0, 0.0, 255.0)).to_u8()
+            dv_band[d_at + 2] = std.f64.round(std.f64.clamp(std.f64.lerp(db, bb, mask_a) * 255.0, 0.0, 255.0)).to_u8()
         }
     }
+}
+
+/// Composites an offscreen layer canvas onto `dst` honoring `blend_mode`, `opacity`,
+/// rectangular `clip_x/y/w/h`, and `mask_shape` (`"rect" | "rounded" | "circle"`).
+pub fn composite_offscreen(mut dst: Canvas, src: Canvas, layer: Layer, tr: LayerTrackState) {
+    let cw = dst.width
+    let ch = dst.height
+    let op = std.f64.clamp(tr.opacity, 0.0, 1.0)
+    if op <= 0.001 || cw == 0 || ch == 0 {
+        return
+    }
+    let has_clip = layer.clip_w > 0 && layer.clip_h > 0
+    let x0 = if has_clip { std.num.max(layer.clip_x, 0).to_u64() } else { 0 }
+    let y0 = if has_clip { std.num.max(layer.clip_y, 0).to_u64() } else { 0 }
+    let x1 = if has_clip { std.num.min(std.num.max(layer.clip_x + layer.clip_w, 0).to_u64(), cw) } else { cw }
+    let y1 = if has_clip { std.num.min(std.num.max(layer.clip_y + layer.clip_h, 0).to_u64(), ch) } else { ch }
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let mode = if layer.blend_mode.is_empty() { "normal" } else { layer.blend_mode }
+    let use_hsl = is_hsl_blend_mode(mode)
+    let mask = layer.mask_shape
+    let mcx = (x0 + x1).to_f64() * 0.5
+    let mcy = (y0 + y1).to_f64() * 0.5
+    let mhw = (x1 - x0).to_f64() * 0.5
+    let mhh = (y1 - y0).to_f64() * 0.5
+    let mrad = std.f64.min(mhw, mhh)
+    let row_bytes = cw * 3
+    let dv = dst.pixels.slice_mut(y0 * row_bytes, y1 * row_bytes)
+    let sv = src.pixels.view_of()
+    composite_row_band(mut dv, sv, cw, y0, x0, x1, op, mode, use_hsl, mask, mcx, mcy, mhw, mhh, mrad, tr.radius)
+}
+
+/// Parallel row-band variant of `composite_offscreen` using `std.tasks.par_for_chunks_mut`.
+/// Falls back inline when `std.tasks.Tasks.width() <= 1` or the clipped region fits in one band.
+/// Output bytes are bit-identical to `composite_offscreen`.
+pub fn composite_offscreen_parallel(mut dst: Canvas, src: Canvas, layer: Layer, tr: LayerTrackState) needs { std.tasks.Tasks } {
+    let cw = dst.width
+    let ch = dst.height
+    let op = std.f64.clamp(tr.opacity, 0.0, 1.0)
+    if op <= 0.001 || cw == 0 || ch == 0 {
+        return
+    }
+    let has_clip = layer.clip_w > 0 && layer.clip_h > 0
+    let x0 = if has_clip { std.num.max(layer.clip_x, 0).to_u64() } else { 0 }
+    let y0 = if has_clip { std.num.max(layer.clip_y, 0).to_u64() } else { 0 }
+    let x1 = if has_clip { std.num.min(std.num.max(layer.clip_x + layer.clip_w, 0).to_u64(), cw) } else { cw }
+    let y1 = if has_clip { std.num.min(std.num.max(layer.clip_y + layer.clip_h, 0).to_u64(), ch) } else { ch }
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    if std.tasks.Tasks.width() <= 1 || (y1 - y0) <= COMPOSITE_ROWS_PER_TASK {
+        composite_offscreen(mut dst, src, layer, tr)
+        return
+    }
+    let mode = if layer.blend_mode.is_empty() { "normal" } else { layer.blend_mode }
+    let use_hsl = is_hsl_blend_mode(mode)
+    let mask = layer.mask_shape
+    let mcx = (x0 + x1).to_f64() * 0.5
+    let mcy = (y0 + y1).to_f64() * 0.5
+    let mhw = (x1 - x0).to_f64() * 0.5
+    let mhh = (y1 - y0).to_f64() * 0.5
+    let mrad = std.f64.min(mhw, mhh)
+    let row_bytes = cw * 3
+    let radius = tr.radius
+    let dv = dst.pixels.slice_mut(y0 * row_bytes, y1 * row_bytes)
+    let sv = src.pixels.view_of()
+    std.tasks.par_for_chunks_mut(mut dv, row_bytes * COMPOSITE_ROWS_PER_TASK, |i: u64, mut band: [u8]| -> () {
+        composite_row_band(
+            mut band,
+            sv,
+            cw,
+            y0 + i * COMPOSITE_ROWS_PER_TASK,
+            x0,
+            x1,
+            op,
+            mode,
+            use_hsl,
+            mask,
+            mcx,
+            mcy,
+            mhw,
+            mhh,
+            mrad,
+            radius,
+        )
+    })
 }
 
 /// Copies a crisp baseline canvas into an offscreen buffer before drawing filtered/blended layers.

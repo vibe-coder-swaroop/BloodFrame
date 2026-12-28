@@ -261,7 +261,7 @@ priv fn load_active_config(
 
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--export-seq DIR] [--seq-fmt png|bmp|ppm|qoi] [--info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
+        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--export-seq DIR] [--seq-fmt png|bmp|ppm|qoi] [--doctor | --check-json | --review-frames | --info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
     )?
 }
 
@@ -424,6 +424,15 @@ pub fn main() fails {
             } else if a == "--readcheck" {
                 mode = "readcheck"
                 i = i + 1
+            } else if a == "--doctor" {
+                mode = "doctor"
+                i = i + 1
+            } else if a == "--check-json" {
+                mode = "check_json"
+                i = i + 1
+            } else if a == "--review-frames" {
+                mode = "review_frames"
+                i = i + 1
             } else if a == "--frame" && i + 1 < args.len() {
                 mode = "frame"
                 single_frame = parse_u64_field(args[i + 1], "--frame")?
@@ -440,6 +449,16 @@ pub fn main() fails {
 
         if !is_supported_seq_fmt(seq_fmt) {
             fail CliError { msg: "unsupported --seq-fmt '${seq_fmt}' (expected png, bmp, ppm, or qoi)" }
+        }
+
+        if mode == "doctor" {
+            let checks = probe_doctor_checks()
+            let json = build_doctor_json("0.14.0", checks)
+            std.sys.Stdio.write_out(json)?
+            if json.contains("\"ok\": false") {
+                std.sys.Process.exit(1u8)
+            }
+            return
         }
 
         if mode == "schema" {
@@ -471,8 +490,50 @@ pub fn main() fails {
         let code_comps = empty_composition_registry()
         register_user_compositions(mut code_comps)
 
-        let raw_props = if !props_path.is_empty() { std.sys.Fs.read_text(props_path)? } else { "" }
-        let cfg = load_active_config(code_comps, code_comp_id, config_path)?
+        let raw_props = if !props_path.is_empty() {
+            if mode == "check_json" {
+                match (try std.sys.Fs.read_text(props_path)).ok() {
+                    .Some(s) => s
+                    .None => {
+                        std.sys.Stdio.write_out(build_check_error_json("failed to read props file: ${props_path}"))?
+                        std.sys.Process.exit(2u8)
+                        ""
+                    }
+                }
+            } else {
+                std.sys.Fs.read_text(props_path)?
+            }
+        } else {
+            ""
+        }
+        let cfg = if mode == "check_json" {
+            try {
+                load_active_config(code_comps, code_comp_id, config_path)?
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.write_out(build_check_error_json("failed to read config: ${config_path}"))?
+                    std.sys.Process.exit(2u8)
+                    fail CliError { msg: "unreachable" }
+                }
+                std.Malformed { .. } => {
+                    std.sys.Stdio.write_out(build_check_error_json("malformed config: ${config_path}"))?
+                    std.sys.Process.exit(2u8)
+                    fail CliError { msg: "unreachable" }
+                }
+                std.json.Bad { .. } => {
+                    std.sys.Stdio.write_out(build_check_error_json("invalid JSON in config: ${config_path}"))?
+                    std.sys.Process.exit(2u8)
+                    fail CliError { msg: "unreachable" }
+                }
+                CliError { msg } => {
+                    std.sys.Stdio.write_out(build_check_error_json(msg))?
+                    std.sys.Process.exit(2u8)
+                    fail CliError { msg: "unreachable" }
+                }
+            }
+        } else {
+            load_active_config(code_comps, code_comp_id, config_path)?
+        }
 
         if !comp_override.is_empty() {
             if !apply_composition(mut cfg, comp_override) {
@@ -505,6 +566,11 @@ pub fn main() fails {
 
         let err = validate_config(cfg)
         if !err.is_empty() {
+            if mode == "check_json" {
+                std.sys.Stdio.write_out(build_check_error_json("invalid config: ${err}"))?
+                std.sys.Process.exit(2u8)
+                return
+            }
             fail CliError { msg: "invalid config: ${err}" }
         }
         if std.f64.abs(cfg.output.scale - 1.0) > 0.001 {
@@ -582,6 +648,53 @@ pub fn main() fails {
             let audio_flag: u64 = if cfg.audio_enabled && !cfg.output.muted { 1 } else { 0 }
             let bt709_flag: u64 = if cfg.output.bt709 { 1 } else { 0 }
             std.sys.Stdio.write_out("${cfg.width} ${cfg.height} ${tb.num()} ${tb.den()} ${total} ${audio_flag} ${cfg.output.codec} ${cfg.output.crf} ${cfg.output.encode_grain} ${bt709_flag} ${cfg.output.pixel_format} ${cfg.output.poster_frame}\n")?
+            return
+        }
+
+        if mode == "review_frames" {
+            std.sys.Stdio.write_out(build_review_frames_json(cfg, tb))?
+            return
+        }
+
+        if mode == "check_json" {
+            let missing_assets = collect_missing_assets(cfg)
+            let unknown_layers = find_unknown_layer_kinds(cfg.layers.view_of())
+            let has_missing_srt = false
+            let has_missing_wav = false
+            for mi in 0..missing_assets.len() {
+                if missing_assets[mi].starts_with("missing srt_path:") { has_missing_srt = true }
+                if missing_assets[mi].starts_with("missing audio_tracks[") { has_missing_wav = true }
+            }
+            let chk_caps: Vec<Caption> = if has_missing_srt {
+                []
+            } else {
+                (try load_captions(cfg)).ok() ?? []
+            }
+            let chk_cues = collect_cues(cfg, tb)
+            let chk_read = check_readability(cfg, tb, chk_caps)
+            let chk_cue = check_cue_sync(chk_cues, cfg.bpm, cfg.hit_points.view_of(), 65.0)
+            let audio_status = if !cfg.audio_enabled || cfg.output.muted || has_missing_wav {
+                CheckSectionStatus { status: "skipped", checked: 0, warnings: 0 }
+            } else {
+                try {
+                    let wavs = preload_wavs(cfg)?
+                    let mix = build_mix(cfg, tb, chk_cues, wavs)
+                    CheckSectionStatus {
+                        status: if mix.qa.passed { "ok" } else { "warn" },
+                        checked: 1,
+                        warnings: if mix.qa.passed { 0 } else { 1 },
+                    }
+                } catch {
+                    _ => CheckSectionStatus { status: "warn", checked: 1, warnings: 1 }
+                }
+            }
+            let report = eval_config_check(
+                cfg, tb, chk_caps, chk_read, chk_cue, audio_status, missing_assets, unknown_layers,
+            )
+            std.sys.Stdio.write_out(build_check_json(report))?
+            if report.exit_code != 0 {
+                std.sys.Process.exit(report.exit_code.to_u8())
+            }
             return
         }
 

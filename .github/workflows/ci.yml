@@ -1,0 +1,88 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "ci-${{ github.ref }}"
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-and-test:
+    name: linux-x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_VERSION: "0.0.25"
+      BLOOD_SHA256: "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"
+    steps:
+      # Pinned SHA verified from bikinmotion/bloodmotion .github/workflows/ci.yml (v7.0.1).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends \
+            clang patchelf libatomic1 gcc pkg-config \
+            libpango1.0-dev libcairo2-dev libfontconfig1-dev \
+            ffmpeg python3 jq \
+            fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji
+
+      - name: Install Blood 0.0.25 (pinned SHA-256)
+        run: |
+          set -euo pipefail
+          archive="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          home="${RUNNER_TEMP}/blood"
+          mkdir -p "${home}/toolchains/v${BLOOD_VERSION}" "${home}/bin"
+          curl -fsSL --retry 5 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${archive}"
+          echo "${BLOOD_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${home}/toolchains/v${BLOOD_VERSION}"
+          rm -f "${RUNNER_TEMP}/${archive}"
+          ln -s "toolchains/v${BLOOD_VERSION}" "${home}/default"
+          ln -s "../default/blood" "${home}/bin/blood"
+          echo "BLOOD_HOME=${home}" >> "${GITHUB_ENV}"
+          echo "${home}/bin" >> "${GITHUB_PATH}"
+          "${home}/bin/blood" --version
+
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+
+      - name: Build text_bridge
+        run: |
+          cc -O2 tools/text_bridge.c -o tools/text_bridge \
+            $(pkg-config --cflags --libs pangocairo fontconfig) -lm
+
+      - name: Check architecture boundaries
+        run: bash scripts/check_architecture.sh
+
+      - name: Check, test, and build engine
+        run: |
+          blood check
+          blood test
+          blood build -o engine-bin
+
+      - name: Verify 100 style pack hash baselines
+        run: bash scripts/verify_styles.sh
+
+      - name: Run integration and determinism test scripts
+        run: |
+          set -euo pipefail
+          for t in scripts/test_*.sh; do
+            echo "::group::${t}"
+            bash "${t}"
+            echo "::endgroup::"
+          done

@@ -1,0 +1,526 @@
+namespace engine
+// CLI readiness, validation, and review-frame JSON builders.
+// Design adapted from bikinmotion/bloodmotion app/{doctor,check,snapshot}.blood
+// (Copyright 2026 Ginanjar Noviawan, Apache-2.0; see NOTICE.md).
+
+/// One environment readiness check entry emitted by `--doctor`.
+@derive(std.Json)
+pub struct DoctorCheck {
+    pub name: str
+    pub ok: bool
+    pub detail: str
+    pub hint: str = ""
+    pub optional: bool = false
+}
+
+/// Top-level JSON report emitted by `--doctor`.
+@derive(std.Json)
+pub struct DoctorReport {
+    pub ok: bool
+    pub version: str
+    pub checks: Vec<DoctorCheck>
+}
+
+/// Summary of the validated scene configuration included in `--check-json`.
+@derive(std.Json)
+pub struct CheckSummary {
+    pub style: str
+    pub width: u64
+    pub height: u64
+    pub fps_num: u64
+    pub fps_den: u64
+    pub total_frames: u64
+    pub duration_s: str
+    pub layers: u64
+    pub audio_enabled: bool
+    pub captions: u64
+}
+
+/// Per-subsystem verification status inside `--check-json`.
+@derive(std.Json)
+pub struct CheckSectionStatus {
+    pub status: str
+    pub checked: u64
+    pub warnings: u64
+}
+
+/// Unified config validation JSON report emitted by `--check-json`.
+@derive(std.Json)
+pub struct CheckReport {
+    pub ok: bool
+    pub exit_code: u64
+    pub errors: Vec<str>
+    pub warnings: Vec<str>
+    pub unsupported: Vec<str>
+    pub config_summary: CheckSummary
+    pub readcheck: CheckSectionStatus
+    pub cuecheck: CheckSectionStatus
+    pub audio_qa: CheckSectionStatus
+}
+
+/// One representative review frame recommended by `--review-frames`.
+@derive(std.Json)
+pub struct ReviewFrame {
+    pub frame: u64
+    pub time_s: str
+    pub reason: str
+}
+
+/// JSON report listing key frames (start, transitions, mid-shots, end) for agent QA.
+@derive(std.Json)
+pub struct ReviewFramesReport {
+    pub total_frames: u64
+    pub width: u64
+    pub height: u64
+    pub fps_num: u64
+    pub fps_den: u64
+    pub frames: Vec<ReviewFrame>
+}
+
+/// Formats a float in fixed decimal notation (never scientific notation like `5.0e-4`).
+pub fn format_fixed_decimals(v: f64, decimals: u64) -> str {
+    if decimals == 0 {
+        if v < 0.0 {
+            let n = std.f64.round(-v).to_u64()
+            return if n == 0 { "0" } else { "-${n}" }
+        }
+        return "${std.f64.round(v).to_u64()}"
+    }
+    let mult: u64 = 1
+    for _i in 0..decimals {
+        mult = mult * 10
+    }
+    let neg = v < 0.0
+    let mag = if neg { -v } else { v }
+    let scaled = std.f64.round(mag * mult.to_f64()).to_u64()
+    let whole = scaled / mult
+    let frac = scaled % mult
+    let frac_s = "${frac}"
+    let out = if neg && scaled > 0 { "-" } else { "" }
+    out.push("${whole}.")
+    if frac_s.len() < decimals {
+        let pad = decimals - frac_s.len()
+        for _p in 0..pad {
+            out.push("0")
+        }
+    }
+    out.push(frac_s)
+    out
+}
+
+priv fn safe_exists(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.exists(path)).ok() ?? false
+}
+
+priv fn find_in_path(bin: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let raw_path = std.sys.Env.var("PATH") ?? ""
+    if raw_path.is_empty() {
+        return ""
+    }
+    for dir in raw_path.split(":") {
+        if dir.is_empty() {
+            continue
+        }
+        let candidate = "${dir}/${bin}"
+        if safe_exists(candidate) {
+            return candidate
+        }
+    }
+    ""
+}
+
+priv fn count_style_packs(dir: str) -> u64 needs { std.sys.Fs } {
+    let entries = match (try std.sys.Fs.list(dir)).ok() {
+        .Some(list) => list
+        .None => return 0
+    }
+    let count: u64 = 0
+    for i in 0..entries.len() {
+        let is_dir = match entries[i].kind {
+            .Dir => true
+            _ => false
+        }
+        if is_dir && safe_exists("${dir}/${entries[i].name}/style.json") {
+            count = count + 1
+        }
+    }
+    count
+}
+
+/// Probes local filesystem and `$PATH` cleanly (zero FFI, zero subprocess spawns).
+pub fn probe_doctor_checks() -> Vec<DoctorCheck> needs { std.sys.Fs, std.sys.Env } {
+    let checks: Vec<DoctorCheck> = []
+
+    let eng_ok = safe_exists("engine-bin") || safe_exists("./engine-bin")
+    checks.push(DoctorCheck {
+        name: "engine_bin",
+        ok: eng_ok,
+        detail: if eng_ok { "engine-bin present" } else { "engine-bin not found in working directory" },
+        hint: if eng_ok { "" } else { "Run: blood build -o engine-bin" },
+        optional: false,
+    })
+
+    let styles_ok = safe_exists("styles")
+    let pack_count = if styles_ok { count_style_packs("styles") } else { 0 }
+    checks.push(DoctorCheck {
+        name: "styles_dir",
+        ok: styles_ok,
+        detail: if styles_ok { "styles/ directory present" } else { "styles/ directory missing" },
+        hint: if styles_ok { "" } else { "Run from repository root containing styles/" },
+        optional: false,
+    })
+    checks.push(DoctorCheck {
+        name: "style_pack_count",
+        ok: pack_count > 0,
+        detail: "${pack_count} style pack(s) found",
+        hint: if pack_count > 0 { "" } else { "Expected styles/<slug>/style.json packs" },
+        optional: false,
+    })
+
+    let layout_ok = safe_exists("core")
+        && safe_exists("styles_engine")
+        && safe_exists("films")
+        && safe_exists("templates")
+        && safe_exists("scripts/check_architecture.sh")
+    checks.push(DoctorCheck {
+        name: "core_layout",
+        ok: layout_ok,
+        detail: if layout_ok { "core/, styles_engine/, films/, templates/, scripts/check_architecture.sh present" } else { "one or more expected repo directories/scripts missing" },
+        hint: if layout_ok { "" } else { "Run from repository root" },
+        optional: false,
+    })
+
+    let tb_ok = safe_exists("tools/text_bridge")
+    checks.push(DoctorCheck {
+        name: "text_bridge",
+        ok: tb_ok,
+        detail: if tb_ok { "tools/text_bridge present" } else { "tools/text_bridge not built" },
+        hint: if tb_ok { "" } else { "Optional: build tools/text_bridge.c with Pango/Cairo/Fontconfig for complex script shaping" },
+        optional: true,
+    })
+
+    let ff_path = find_in_path("ffmpeg")
+    let ff_ok = !ff_path.is_empty()
+    checks.push(DoctorCheck {
+        name: "ffmpeg",
+        ok: ff_ok,
+        detail: if ff_ok { ff_path } else { "not found on PATH" },
+        hint: if ff_ok { "" } else { "Optional for --export-seq; install ffmpeg for MP4/H.264/AAC encoding" },
+        optional: true,
+    })
+
+    let fp_path = find_in_path("ffprobe")
+    let fp_ok = !fp_path.is_empty()
+    checks.push(DoctorCheck {
+        name: "ffprobe",
+        ok: fp_ok,
+        detail: if fp_ok { fp_path } else { "not found on PATH" },
+        hint: if fp_ok { "" } else { "Optional for --export-seq; install ffprobe for MP4 inspection" },
+        optional: true,
+    })
+
+    checks
+}
+
+/// Serializes a `--doctor` JSON report; `ok` is `true` when every non-optional check passes.
+pub fn build_doctor_json(version: str, checks: Vec<DoctorCheck>) -> str {
+    let ok = true
+    for i in 0..checks.len() {
+        if !checks[i].optional && !checks[i].ok {
+            ok = false
+        }
+    }
+    let report = DoctorReport { ok, version: version.clone(), checks: checks.clone() }
+    let raw = std.json.encode_pretty(report)
+    "${raw}\n"
+}
+
+priv fn known_layers_fragment() -> str {
+    let schema = engine_schema_json()
+    for line in schema.split("\n") {
+        let t = line.trim()
+        if t.starts_with("\"layers\":") {
+            return t.clone()
+        }
+    }
+    schema
+}
+
+/// Returns layer kinds not advertised in `engine_schema_json()` (keeps `core/` free of film names).
+pub fn find_unknown_layer_kinds(layers: [Layer]) -> Vec<str> {
+    let allowed = known_layers_fragment()
+    let unknown: Vec<str> = []
+    for i in 0..layers.len() {
+        let kind = layers[i].kind
+        let needle = "\"${kind}\""
+        if !allowed.contains(needle) {
+            unknown.push("layer[${i}]: unknown kind '${kind}'")
+        }
+        if layers[i].children.len() > 0 {
+            let sub = find_unknown_layer_kinds(layers[i].children.view_of())
+            for j in 0..sub.len() {
+                unknown.push("layer[${i}].${sub[j]}")
+            }
+        }
+    }
+    unknown
+}
+
+/// Collects missing external file paths referenced by `cfg` without aborting on first failure.
+pub fn collect_missing_assets(cfg: Config) -> Vec<str> needs { std.sys.Fs } {
+    let missing: Vec<str> = []
+    if !cfg.style_file.is_empty() && !safe_exists(cfg.style_file) {
+        missing.push("missing style_file: ${cfg.style_file}")
+    }
+    if !cfg.lut_path.is_empty() && !safe_exists(cfg.lut_path) {
+        missing.push("missing lut_path: ${cfg.lut_path}")
+    }
+    if !cfg.srt_path.is_empty() && !safe_exists(cfg.srt_path) {
+        missing.push("missing srt_path: ${cfg.srt_path}")
+    }
+    for f in 0..cfg.custom_fonts.len() {
+        if !cfg.custom_fonts[f].src.is_empty() && !safe_exists(cfg.custom_fonts[f].src) {
+            missing.push("missing custom_fonts[${f}].src: ${cfg.custom_fonts[f].src}")
+        }
+    }
+    for a in 0..cfg.audio_tracks.len() {
+        if !cfg.audio_tracks[a].src.is_empty() && !safe_exists(cfg.audio_tracks[a].src) {
+            missing.push("missing audio_tracks[${a}].src: ${cfg.audio_tracks[a].src}")
+        }
+    }
+    collect_missing_layer_assets(cfg.layers.view_of(), mut missing)
+    missing
+}
+
+priv fn collect_missing_layer_assets(layers: [Layer], mut missing: Vec<str>) needs { std.sys.Fs } {
+    for i in 0..layers.len() {
+        let l = layers[i]
+        if !l.hidden && (l.kind == "image" || l.kind == "svg" || l.kind == "video" || l.kind == "lottie") {
+            if !l.src.is_empty() && !safe_exists(l.src) {
+                missing.push("missing layers[${i}].src (${l.kind}): ${l.src}")
+            }
+        }
+        if l.children.len() > 0 {
+            collect_missing_layer_assets(l.children.view_of(), mut missing)
+        }
+    }
+}
+
+/// Evaluates all validation subsystems into a `CheckReport` (`exit_code`: 0 clean, 1 findings).
+pub fn eval_config_check(
+    cfg: Config,
+    tb: timeline.Timebase,
+    caps: Vec<Caption>,
+    read_checks: Vec<ReadCheck>,
+    cue_checks: Vec<CueCheck>,
+    audio_qa: CheckSectionStatus,
+    missing_assets: Vec<str>,
+    unknown_layers: Vec<str>,
+) -> CheckReport {
+    let errors: Vec<str> = []
+    let warnings: Vec<str> = []
+    let unsupported: Vec<str> = []
+
+    for i in 0..missing_assets.len() {
+        errors.push(missing_assets[i].clone())
+    }
+    for i in 0..unknown_layers.len() {
+        unsupported.push(unknown_layers[i].clone())
+    }
+
+    let read_warns: u64 = 0
+    for i in 0..read_checks.len() {
+        if !read_checks[i].ok {
+            read_warns = read_warns + 1
+            let hold = format_fixed_decimals(read_checks[i].hold_s, 1)
+            let req = format_fixed_decimals(read_checks[i].required_s, 1)
+            warnings.push("readcheck ${read_checks[i].kind}[${read_checks[i].layer_index}]: hold ${hold}s < ${req}s")
+        }
+    }
+    let read_status = CheckSectionStatus {
+        status: if read_checks.len() == 0 { "skipped" } else if read_warns == 0 { "ok" } else { "warn" },
+        checked: read_checks.len(),
+        warnings: read_warns,
+    }
+
+    let cue_warns: u64 = 0
+    for i in 0..cue_checks.len() {
+        if !cue_checks[i].ok {
+            cue_warns = cue_warns + 1
+            let t_s = format_fixed_decimals(cue_checks[i].t_s, 2)
+            let err_ms = format_fixed_decimals(cue_checks[i].err_ms, 1)
+            warnings.push("cuecheck ${cue_checks[i].label} at ${t_s}s: err ${err_ms}ms > tolerance")
+        }
+    }
+    let cue_status = CheckSectionStatus {
+        status: if cue_checks.len() == 0 { "skipped" } else if cue_warns == 0 { "ok" } else { "warn" },
+        checked: cue_checks.len(),
+        warnings: cue_warns,
+    }
+
+    if audio_qa.warnings > 0 {
+        warnings.push("audio_qa reported ${audio_qa.warnings} warning(s)")
+    }
+
+    let total = total_frames(cfg)
+    let dur_s = if total > 0 {
+        format_fixed_decimals(ns_to_s(tb.frame_to_ns(total)), 3)
+    } else {
+        "0.000"
+    }
+    let summary = CheckSummary {
+        style: cfg.style.clone(),
+        width: cfg.width,
+        height: cfg.height,
+        fps_num: tb.num(),
+        fps_den: tb.den(),
+        total_frames: total,
+        duration_s: dur_s,
+        layers: cfg.layers.len(),
+        audio_enabled: cfg.audio_enabled && !cfg.output.muted,
+        captions: caps.len(),
+    }
+
+    let has_issues = errors.len() > 0 || warnings.len() > 0 || unsupported.len() > 0
+    CheckReport {
+        ok: !has_issues,
+        exit_code: if has_issues { 1 } else { 0 },
+        errors,
+        warnings,
+        unsupported,
+        config_summary: summary,
+        readcheck: read_status,
+        cuecheck: cue_status,
+        audio_qa: audio_qa.clone(),
+    }
+}
+
+/// Serializes a `CheckReport` as pretty JSON.
+pub fn build_check_json(report: CheckReport) -> str {
+    let raw = std.json.encode_pretty(report)
+    "${raw}\n"
+}
+
+/// Serializes a fatal config/usage error as `--check-json` output with `exit_code: 2`.
+pub fn build_check_error_json(msg: str) -> str {
+    let errors: Vec<str> = [msg.clone()]
+    let report = CheckReport {
+        ok: false,
+        exit_code: 2,
+        errors,
+        warnings: [],
+        unsupported: [],
+        config_summary: CheckSummary {
+            style: "",
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 0,
+            total_frames: 0,
+            duration_s: "0.000",
+            layers: 0,
+            audio_enabled: false,
+            captions: 0,
+        },
+        readcheck: CheckSectionStatus { status: "skipped", checked: 0, warnings: 0 },
+        cuecheck: CheckSectionStatus { status: "skipped", checked: 0, warnings: 0 },
+        audio_qa: CheckSectionStatus { status: "skipped", checked: 0, warnings: 0 },
+    }
+    build_check_json(report)
+}
+
+priv fn is_transition_kind(kind: str) -> bool {
+    kind == "iris"
+        || kind == "dissolve"
+        || kind == "flash"
+        || kind == "line_wipe"
+        || kind == "curtain"
+        || kind == "clock_wipe"
+        || kind == "slide_wipe"
+        || kind == "dip_to_color"
+        || kind == "light_leak"
+}
+
+priv fn insert_review_frame(mut frames: Vec<ReviewFrame>, frame: u64, total: u64, tb: timeline.Timebase, reason: str) {
+    if total == 0 || frame >= total {
+        return
+    }
+    for i in 0..frames.len() {
+        if frames[i].frame == frame {
+            return
+        }
+    }
+    let time_s = format_fixed_decimals(ns_to_s(tb.frame_to_ns(frame)), 3)
+    frames.push(ReviewFrame { frame, time_s, reason: reason.clone() })
+}
+
+priv fn sort_review_frames(mut frames: Vec<ReviewFrame>) {
+    // Simple insertion sort; review list is tiny.
+    let n = frames.len()
+    for i in 1..n {
+        let j = i
+        while j > 0 && frames[j].frame < frames[j - 1].frame {
+            let tmp = frames[j].clone()
+            frames[j] = frames[j - 1].clone()
+            frames[j - 1] = tmp
+            j = j - 1
+        }
+    }
+}
+
+/// Builds a sorted, deduplicated list of key review frames (start, transitions, mid-shots, end).
+pub fn build_review_frames_json(cfg: Config, tb: timeline.Timebase) -> str {
+    let total = total_frames(cfg)
+    let frames: Vec<ReviewFrame> = []
+    if total > 0 {
+        insert_review_frame(mut frames, 0, total, tb, "start")
+        for i in 0..cfg.layers.len() {
+            let l = cfg.layers[i]
+            if l.hidden {
+                continue
+            }
+            if is_transition_kind(l.kind) {
+                if l.from > 0 {
+                    insert_review_frame(mut frames, l.from - 1, total, tb, "cut_before:${l.kind}")
+                }
+                insert_review_frame(mut frames, l.from + l.duration / 2, total, tb, "transition:${l.kind}")
+                let after = l.from + l.duration
+                if after < total {
+                    insert_review_frame(mut frames, after, total, tb, "cut_after:${l.kind}")
+                }
+            } else if l.duration >= 15 && l.kind != "aurora_bg" && l.kind != "noise_bg" {
+                insert_review_frame(mut frames, l.from + l.duration / 2, total, tb, "mid_shot:${l.kind}")
+            }
+        }
+        if total > 2 {
+            insert_review_frame(mut frames, total / 2, total, tb, "midpoint")
+        }
+        if total > 1 {
+            insert_review_frame(mut frames, total - 1, total, tb, "end")
+        }
+    }
+    sort_review_frames(mut frames)
+    // Cap at 16 evenly spaced entries while preserving start and end.
+    let final_frames: Vec<ReviewFrame> = []
+    if frames.len() <= 16 {
+        final_frames = frames
+    } else {
+        final_frames.push(frames[0].clone())
+        let inner = frames.len() - 2
+        for k in 1..15 {
+            let idx = 1 + (k * inner) / 15
+            final_frames.push(frames[idx].clone())
+        }
+        final_frames.push(frames[frames.len() - 1].clone())
+    }
+    let report = ReviewFramesReport {
+        total_frames: total,
+        width: cfg.width,
+        height: cfg.height,
+        fps_num: tb.num(),
+        fps_den: tb.den(),
+        frames: final_frames,
+    }
+    let raw = std.json.encode_pretty(report)
+    "${raw}\n"
+}

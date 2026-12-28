@@ -1,0 +1,237 @@
+namespace engine
+
+// Pure-Blood RGB24 Canvas -> BT.709 limited-range (TV range: Y 16..235, U/V 16..240)
+// planar I420 converter and changed-block detector for Phase 8 pure-Blood H.264 encoding.
+//
+// BT.709 fixed-point coefficients and parallel row-band strategy adapted from
+// bikinmotion/bloodmotion (`gfx/yuv.blood`), Copyright 2026 Ginanjar Noviawan,
+// licensed under the Apache License, Version 2.0.
+
+priv const YUV_ROWS_PER_TASK: u64 = 64
+priv const YUV_UV_ROWS_PER_TASK: u64 = 32
+
+/// Planar 4:2:0 (I420) BT.709 limited-range video frame (Y 16..235, U/V 16..240).
+/// Odd frame dimensions round chroma dimensions up via edge-sample clamping.
+pub struct Yuv420Frame {
+    pub width: u64
+    pub height: u64
+    pub uv_width: u64
+    pub uv_height: u64
+    pub y: Vec<u8>
+    pub u: Vec<u8>
+    pub v: Vec<u8>
+}
+
+@inline(always)
+priv fn bt709_y(r: i32, g: i32, b: i32) -> u8 {
+    std.num.clamp((r * 47 + g * 157 + b * 16 + 4224) >> 8, 16, 235).to_u8()
+}
+
+@inline(always)
+priv fn bt709_u(r: i32, g: i32, b: i32) -> u8 {
+    std.num.clamp((r * (-26) + g * (-86) + b * 112 + 32896) >> 8, 16, 240).to_u8()
+}
+
+@inline(always)
+priv fn bt709_v(r: i32, g: i32, b: i32) -> u8 {
+    std.num.clamp((r * 112 + g * (-102) + b * (-10) + 32896) >> 8, 16, 240).to_u8()
+}
+
+priv fn fill_luma_band(rgb: [u8], cw: u64, start_row: u64, mut dst: [u8]) {
+    let rows = dst.len() / cw
+    for dy in 0..rows {
+        let src_row = (start_row + dy) * cw * 3
+        let dst_row = dy * cw
+        for x in 0..cw {
+            let p = src_row + x * 3
+            let r = rgb[p].to_i32()
+            let g = rgb[p + 1].to_i32()
+            let b = rgb[p + 2].to_i32()
+            dst[dst_row + x] = bt709_y(r, g, b)
+        }
+    }
+}
+
+priv fn fill_chroma_band(rgb: [u8], cw: u64, ch: u64, uv_w: u64, start_uv_row: u64, is_v: bool, mut dst: [u8]) {
+    let rows = dst.len() / uv_w
+    let max_x = cw - 1
+    let max_y = ch - 1
+    for duy in 0..rows {
+        let uy = start_uv_row + duy
+        let y0 = uy * 2
+        let y1 = std.num.min(y0 + 1, max_y)
+        let r0_base = y0 * cw * 3
+        let r1_base = y1 * cw * 3
+        let dst_row = duy * uv_w
+        for ux in 0..uv_w {
+            let x0 = ux * 2
+            let x1 = std.num.min(x0 + 1, max_x)
+            let p00 = r0_base + x0 * 3
+            let p10 = r0_base + x1 * 3
+            let p01 = r1_base + x0 * 3
+            let p11 = r1_base + x1 * 3
+            let r = (rgb[p00].to_i32() + rgb[p10].to_i32() + rgb[p01].to_i32() + rgb[p11].to_i32() + 2) >> 2
+            let g = (rgb[p00 + 1].to_i32() + rgb[p10 + 1].to_i32() + rgb[p01 + 1].to_i32() + rgb[p11 + 1].to_i32() + 2) >> 2
+            let b = (rgb[p00 + 2].to_i32() + rgb[p10 + 2].to_i32() + rgb[p01 + 2].to_i32() + rgb[p11 + 2].to_i32() + 2) >> 2
+            dst[dst_row + ux] = if is_v { bt709_v(r, g, b) } else { bt709_u(r, g, b) }
+        }
+    }
+}
+
+/// Converts an RGB24 `Canvas` to BT.709 limited-range planar I420 (pure, zero capabilities).
+/// Handles odd width/height cleanly via edge-pixel clamping during 2x2 chroma downsampling.
+pub fn canvas_to_i420(c: Canvas) -> Yuv420Frame {
+    let cw = c.width
+    let ch = c.height
+    if cw == 0 || ch == 0 {
+        return Yuv420Frame { width: cw, height: ch, uv_width: 0, uv_height: 0, y: [], u: [], v: [] }
+    }
+    let uv_w = (cw + 1) / 2
+    let uv_h = (ch + 1) / 2
+    let y_len = cw * ch
+    let uv_len = uv_w * uv_h
+    let y_plane: Vec<u8> = []
+    let u_plane: Vec<u8> = []
+    let v_plane: Vec<u8> = []
+    y_plane.resize_u8(y_len, 0)
+    u_plane.resize_u8(uv_len, 0)
+    v_plane.resize_u8(uv_len, 0)
+    let rgb = c.pixels.view_of()
+    let y_mut = y_plane.view_of_mut()
+    let u_mut = u_plane.view_of_mut()
+    let v_mut = v_plane.view_of_mut()
+    fill_luma_band(rgb, cw, 0, mut y_mut)
+    fill_chroma_band(rgb, cw, ch, uv_w, 0, false, mut u_mut)
+    fill_chroma_band(rgb, cw, ch, uv_w, 0, true, mut v_mut)
+    Yuv420Frame { width: cw, height: ch, uv_width: uv_w, uv_height: uv_h, y: y_plane, u: u_plane, v: v_plane }
+}
+
+/// Parallel RGB24 `Canvas` -> BT.709 limited-range I420 converter using `std.tasks.par_for_chunks_mut`.
+/// Falls back inline when `std.tasks.Tasks.width() <= 1` or the frame fits in a single band.
+/// Output bytes are bit-identical to `canvas_to_i420`.
+pub fn canvas_to_i420_parallel(c: Canvas) -> Yuv420Frame needs { std.tasks.Tasks } {
+    let cw = c.width
+    let ch = c.height
+    if cw == 0 || ch == 0 || std.tasks.Tasks.width() <= 1 || ch <= YUV_ROWS_PER_TASK {
+        return canvas_to_i420(c)
+    }
+    let uv_w = (cw + 1) / 2
+    let uv_h = (ch + 1) / 2
+    let y_len = cw * ch
+    let uv_len = uv_w * uv_h
+    let y_plane: Vec<u8> = []
+    let u_plane: Vec<u8> = []
+    let v_plane: Vec<u8> = []
+    y_plane.resize_u8(y_len, 0)
+    u_plane.resize_u8(uv_len, 0)
+    v_plane.resize_u8(uv_len, 0)
+    let rgb = c.pixels.view_of()
+    let y_mut = y_plane.view_of_mut()
+    let u_mut = u_plane.view_of_mut()
+    let v_mut = v_plane.view_of_mut()
+    std.tasks.par_for_chunks_mut(mut y_mut, cw * YUV_ROWS_PER_TASK, |i: u64, mut d: [u8]| -> () {
+        fill_luma_band(rgb, cw, i * YUV_ROWS_PER_TASK, mut d)
+    })
+    std.tasks.par_for_chunks_mut(mut u_mut, uv_w * YUV_UV_ROWS_PER_TASK, |i: u64, mut d: [u8]| -> () {
+        fill_chroma_band(rgb, cw, ch, uv_w, i * YUV_UV_ROWS_PER_TASK, false, mut d)
+    })
+    std.tasks.par_for_chunks_mut(mut v_mut, uv_w * YUV_UV_ROWS_PER_TASK, |i: u64, mut d: [u8]| -> () {
+        fill_chroma_band(rgb, cw, ch, uv_w, i * YUV_UV_ROWS_PER_TASK, true, mut d)
+    })
+    Yuv420Frame { width: cw, height: ch, uv_width: uv_w, uv_height: uv_h, y: y_plane, u: u_plane, v: v_plane }
+}
+
+/// Packs planar `Y`, `U`, `V` buffers into one contiguous I420 byte vector (`Y || U || V`).
+pub fn i420_to_packed(f: Yuv420Frame) -> Vec<u8> {
+    let y_len = f.y.len()
+    let u_len = f.u.len()
+    let v_len = f.v.len()
+    let out: Vec<u8> = []
+    out.resize_u8(y_len + u_len + v_len, 0)
+    let dst = out.view_of_mut()
+    if y_len > 0 {
+        let _ = std.slice.copy_bytes(mut dst[0..y_len], f.y.view_of())
+    }
+    if u_len > 0 {
+        let _ = std.slice.copy_bytes(mut dst[y_len..y_len + u_len], f.u.view_of())
+    }
+    if v_len > 0 {
+        let _ = std.slice.copy_bytes(mut dst[y_len + u_len..y_len + u_len + v_len], f.v.view_of())
+    }
+    out
+}
+
+/// Computes a row-major dirty-block mask (`true` = changed, `false` = identical) comparing
+/// two I420 frames in `block_size x block_size` luma blocks (checking Y, U, and V planes).
+/// Returns all `true` when frame dimensions mismatch or `block_size == 0`.
+pub fn i420_diff_blocks(prev: Yuv420Frame, curr: Yuv420Frame, block_size: u64) -> Vec<bool> {
+    let cw = curr.width
+    let ch = curr.height
+    if cw == 0 || ch == 0 {
+        return []
+    }
+    let bs = if block_size == 0 { std.num.max(cw, ch) } else { block_size }
+    let bx_count = (cw + bs - 1) / bs
+    let by_count = (ch + bs - 1) / bs
+    let total = bx_count * by_count
+    let dirty: Vec<bool> = Vec.with_capacity(total)
+    let mismatch = block_size == 0
+        || prev.width != cw
+        || prev.height != ch
+        || prev.uv_width != curr.uv_width
+        || prev.uv_height != curr.uv_height
+        || prev.y.len() != curr.y.len()
+        || prev.u.len() != curr.u.len()
+        || prev.v.len() != curr.v.len()
+    if mismatch {
+        for _i in 0..total {
+            dirty.push(true)
+        }
+        return dirty
+    }
+    let py_v = prev.y.view_of()
+    let cy_v = curr.y.view_of()
+    let pu_v = prev.u.view_of()
+    let cu_v = curr.u.view_of()
+    let pv_v = prev.v.view_of()
+    let cv_v = curr.v.view_of()
+    let uv_w = curr.uv_width
+    let uv_h = curr.uv_height
+    for by in 0..by_count {
+        let y0 = by * bs
+        let y1 = std.num.min(y0 + bs, ch)
+        let uy0 = y0 / 2
+        let uy1 = std.num.min((y1 + 1) / 2, uv_h)
+        for bx in 0..bx_count {
+            let x0 = bx * bs
+            let x1 = std.num.min(x0 + bs, cw)
+            let ux0 = x0 / 2
+            let ux1 = std.num.min((x1 + 1) / 2, uv_w)
+            let changed = false
+            for yy in y0..y1 {
+                if changed { break }
+                let row = yy * cw
+                for xx in x0..x1 {
+                    if py_v[row + xx] != cy_v[row + xx] {
+                        changed = true
+                        break
+                    }
+                }
+            }
+            if !changed {
+                for uyy in uy0..uy1 {
+                    if changed { break }
+                    let urow = uyy * uv_w
+                    for uxx in ux0..ux1 {
+                        if pu_v[urow + uxx] != cu_v[urow + uxx] || pv_v[urow + uxx] != cv_v[urow + uxx] {
+                            changed = true
+                            break
+                        }
+                    }
+                }
+            }
+            dirty.push(changed)
+        }
+    }
+    dirty
+}

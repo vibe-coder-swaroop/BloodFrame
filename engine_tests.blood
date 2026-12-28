@@ -537,3 +537,145 @@ test "pure-Blood encoders png bmp ppm qoi magic bytes, determinism, and error ha
     }
     assert rejected
 }
+
+test "core/yuv BT.709 TV range black white red, odd dims, packed, diff blocks, and parallel equality" {
+    let black = canvas_new(16, 12)
+    canvas_clear(mut black, Rgb { r: 0, g: 0, b: 0 })
+    let fb = canvas_to_i420(black)
+    assert fb.width == 16 && fb.height == 12 && fb.uv_width == 8 && fb.uv_height == 6
+    assert fb.y[0] == 16u8 && fb.u[0] == 128u8 && fb.v[0] == 128u8
+
+    let white = canvas_new(16, 12)
+    canvas_clear(mut white, Rgb { r: 255, g: 255, b: 255 })
+    let fw = canvas_to_i420(white)
+    assert fw.y[0] == 235u8 && fw.u[0] == 128u8 && fw.v[0] == 128u8
+
+    let red = canvas_new(16, 12)
+    canvas_clear(mut red, Rgb { r: 255, g: 0, b: 0 })
+    let fr = canvas_to_i420(red)
+    assert fr.y[0] == 63u8 && fr.u[0] == 102u8 && fr.v[0] == 240u8
+
+    // Odd dimensions clamp edge samples cleanly.
+    let odd = canvas_new(15, 9)
+    canvas_clear(mut odd, Rgb { r: 24, g: 120, b: 210 })
+    let fo1 = canvas_to_i420(odd)
+    let fo2 = canvas_to_i420(odd)
+    assert fo1.uv_width == 8 && fo1.uv_height == 5
+    assert fo1.y.len() == 15 * 9 && fo1.u.len() == 8 * 5 && fo1.v.len() == 8 * 5
+    let packed = i420_to_packed(fo1)
+    assert packed.len() == 15 * 9 + 2 * 8 * 5
+    assert packed[0] == fo2.y[0] && packed[15 * 9] == fo2.u[0]
+
+    // Diff mask reports unchanged vs modified blocks accurately.
+    let same_mask = i420_diff_blocks(fo1, fo2, 8)
+    assert same_mask.len() == 4
+    for i in 0..same_mask.len() { assert !same_mask[i] }
+    let odd_mod = canvas_new(15, 9)
+    canvas_clear(mut odd_mod, Rgb { r: 24, g: 120, b: 210 })
+    fill_rect(mut odd_mod, 0, 0, 4, 4, rgb_opaque(Rgb { r: 250, g: 10, b: 10 }))
+    let fm = canvas_to_i420(odd_mod)
+    let diff_mask = i420_diff_blocks(fo1, fm, 8)
+    assert diff_mask[0] && !diff_mask[3]
+
+    // Parallel conversion matches sequential bit-for-bit on tall canvas (>64 rows).
+    let tall = canvas_new(32, 96)
+    fill_gradient(mut tall, Rgb { r: 10, g: 40, b: 90 }, Rgb { r: 240, g: 180, b: 60 }, false)
+    let seq = canvas_to_i420(tall)
+    let par = provide { std.tasks.PoolTasks } {
+        canvas_to_i420_parallel(tall)
+    }
+    assert par.y.len() == seq.y.len() && par.u.len() == seq.u.len() && par.v.len() == seq.v.len()
+    for i in 0..seq.y.len() { assert par.y[i] == seq.y[i] }
+    for i in 0..seq.u.len() { assert par.u[i] == seq.u[i] && par.v[i] == seq.v[i] }
+}
+
+test "core/layer_fx 10 new CSS blend modes, blend_mode_supported, and parallel equality" {
+    let modes: Vec<str> = [
+        "hard_light", "soft_light", "color_dodge", "color_burn",
+        "difference", "exclusion", "hue", "saturation", "color", "luminosity",
+    ]
+    assert blend_mode_supported("") && blend_mode_supported("normal") && blend_mode_supported("overlay")
+    assert !blend_mode_supported("not_a_blend_mode")
+
+    let base = canvas_new(24, 80)
+    fill_gradient(mut base, Rgb { r: 30, g: 120, b: 200 }, Rgb { r: 220, g: 90, b: 40 }, false)
+    let src = canvas_new(24, 80)
+    fill_gradient(mut src, Rgb { r: 240, g: 210, b: 50 }, Rgb { r: 40, g: 20, b: 140 }, true)
+    let tr = LayerTrackState {
+        x: 0.0, y: 0.0, w: 24.0, h: 80.0, scale_x: 1.0, scale_y: 1.0,
+        angle_deg: 0.0, opacity: 0.85, radius: 0.0, value: 0.0,
+        thickness: 0.0, stroke_width: 0.0, reveal: 1.0, draw_on: 1.0,
+        zoom: 1.0, blur: 0.0, brightness: 1.0, contrast: 1.0, saturate: 1.0, hue_deg: 0.0,
+        has_color: false, color: Rgb { r: 0, g: 0, b: 0 },
+        has_bg: false, bg: Rgb { r: 0, g: 0, b: 0 },
+        has_border: false, border: Rgb { r: 0, g: 0, b: 0 },
+    }
+
+    let base_h = canvas_fnv1a_hash(base)
+    for m in 0..modes.len() {
+        let mode = modes[m]
+        assert blend_mode_supported(mode)
+        let layer = Layer { kind: "rect", blend_mode: mode.clone(), opacity: 0.85 }
+        let d1 = base.clone()
+        let d2 = base.clone()
+        composite_offscreen(mut d1, src, layer, tr)
+        composite_offscreen(mut d2, src, layer, tr)
+        let h1 = canvas_fnv1a_hash(d1)
+        assert h1 != base_h && h1 == canvas_fnv1a_hash(d2)
+        if mode == "difference" {
+            let dp = base.clone()
+            provide { std.tasks.PoolTasks } {
+                composite_offscreen_parallel(mut dp, src, layer, tr)
+            }
+            assert canvas_fnv1a_hash(dp) == h1
+        }
+    }
+}
+
+test "core/doctor fixed decimal formatting, report builders, and review frame selection" {
+    assert format_fixed_decimals(0.0005, 4) == "0.0005"
+    assert format_fixed_decimals(0.0, 3) == "0.000"
+    assert format_fixed_decimals(-1.25, 2) == "-1.25"
+    assert format_fixed_decimals(12.3, 0) == "12"
+
+    let checks: Vec<DoctorCheck> = [
+        DoctorCheck { name: "engine_bin", ok: true, detail: "present", hint: "", optional: false },
+        DoctorCheck { name: "ffmpeg", ok: false, detail: "missing", hint: "opt", optional: true },
+    ]
+    let doc_json = build_doctor_json("0.14.0", checks)
+    assert doc_json.contains("\"ok\": true") && doc_json.contains("\"version\": \"0.14.0\"")
+
+    let err_json = build_check_error_json("missing config")
+    assert err_json.contains("\"exit_code\": 2") && err_json.contains("\"ok\": false")
+
+    let cfg = Config {
+        style: "blueprint", width: 320, height: 180, fps_num: 30, fps_den: 1, audio_enabled: false,
+        layers: [
+            Layer { kind: "aurora_bg", from: 0, duration: 90 },
+            Layer { kind: "rich_text", from: 0, duration: 90, title: "Hello" },
+            Layer { kind: "dip_to_color", from: 40, duration: 10 },
+        ],
+    }
+    assert find_unknown_layer_kinds(cfg.layers.view_of()).len() == 0
+    let bad_layers: Vec<Layer> = [Layer { kind: "totally_unknown_kind_xyz", from: 0, duration: 10 }]
+    assert find_unknown_layer_kinds(bad_layers.view_of()).len() == 1
+    let ok_dx = try {
+        let ok_tb = timeline.Timebase.new(30, 1)?
+        let rev = build_review_frames_json(cfg, ok_tb)
+        assert rev.contains("\"frame\": 0") && rev.contains("\"frame\": 89") && rev.contains("cut_before:dip_to_color") && rev.contains("cut_after:dip_to_color")
+        let clean_rep = eval_config_check(
+            cfg, ok_tb, [], [], [],
+            CheckSectionStatus { status: "skipped", checked: 0, warnings: 0 }, [], [],
+        )
+        assert clean_rep.ok && clean_rep.exit_code == 0
+        let bad_rep = eval_config_check(
+            cfg, ok_tb, [], [], [],
+            CheckSectionStatus { status: "skipped", checked: 0, warnings: 0 }, ["missing a.png"], [],
+        )
+        assert !bad_rep.ok && bad_rep.exit_code == 1
+        true
+    } catch {
+        _ => false
+    }
+    assert ok_dx
+}
