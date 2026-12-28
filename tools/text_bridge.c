@@ -342,6 +342,11 @@ static int render_job(const TextJob *j, FILE *metrics) {
         cairo_pattern_add_color_stop_rgba(pat, 1.0, j->grad_end.r, j->grad_end.g, j->grad_end.b, j->grad_end.a);
         cairo_set_source(cr, pat);
         cairo_mask_surface(cr, fg_mask, 0, 0);
+        /* Colour emoji ignore the source colour, so a transparent source
+           repaints them over the gradient and leaves other glyphs as they are. */
+        cairo_move_to(cr, draw_x, draw_y);
+        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+        pango_cairo_show_layout(cr, layout);
         cairo_pattern_destroy(pat);
         cairo_surface_destroy(fg_mask);
     } else {
