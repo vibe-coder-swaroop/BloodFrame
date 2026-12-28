@@ -1,0 +1,172 @@
+// Derived from bikinmotion/bloodmotion (h264/guess.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.h264` to `engine.h264` (zero C FFI, zero deps).
+
+/// What a macroblock is predicted from: its neighbours or the picture before. A macroblock is 384 bytes in a row: 16 lines of brightness, then
+/// 8 lines with 8 bytes of the one colour and 8 of the other. Whole pictures are kept in lines: brightness, and below it lines with the one
+/// colour in the left half and the other in the right.
+namespace engine.h264
+
+/// How far a block is from a place in a picture. The compiler makes one instruction of the inner loop.
+@inline(always) @overflow(wrap) fn off_line(a: simd<u8, 16>, b: simd<u8, 16>) -> i32 {
+    let (p, q) = (std.simd.u8x16.to_array(a), std.simd.u8x16.to_array(b))
+    let s: i32 = 0
+    for i in 0..16u64 { let d = p[i].to_i32() - q[i].to_i32(); s += if d < 0 { -d } else { d } }
+    s
+}
+/// Bytes in a line of a kept picture. The usual widths have a number of their own, for which the compiler knows every place without looking.
+priv const NARROW: u64 = 1152
+priv const WIDE: u64 = 1984
+fn line_of(across: u64) -> u64 { let w = across * 16; if w <= NARROW && w > NARROW / 2 { NARROW } else if w <= WIDE && w > NARROW { WIDE } else { w } }
+
+@inline(never) fn off(s: [u8], r: [u8], at: u64, stride: u64) -> i32 { if stride == NARROW { off_at(s, r, at, NARROW) } else if stride == WIDE { off_at(s, r, at, WIDE) } else { off_at(s, r, at, stride) } }
+@inline(always) @overflow(wrap) fn off_at(s: [u8], r: [u8], at: u64, stride: u64) -> i32 {
+    let sum: i32 = 0
+    let (a, b) = (s[0..256], r[at..at + (stride * 15 + 16)])
+    for y in 0..16u64 { sum += off_line(std.simd.u8x16.load(a, y * 16), std.simd.u8x16.load(b, y * stride)) }
+    sum
+}
+/// The same against a prediction that lies like the block itself, from line `from` on.
+@inline @overflow(wrap) fn off_guess(s: [u8], p: [u8; 384], from: u64, lines: u64) -> i32 {
+    let sum: i32 = 0
+    for y in from..from + lines { sum += off_line(std.simd.u8x16.load(s, y * 16), std.simd.u8x16.load(p, y * 16)) }
+    sum
+}
+
+/// How far a block is from 16 lines that are all the same, and from lines that each have one value.
+@inline(never) @overflow(wrap) fn off_same(s: [u8], v: simd<u8, 16>) -> i32 { let (a, sum) = (s[0..256], 0i32); for y in 0..16u64 { sum += off_line(std.simd.u8x16.load(a, y * 16), v) }; sum }
+@inline(never) @overflow(wrap) fn off_side(s: [u8], v: [u8; 16]) -> i32 { let (a, sum) = (s[0..256], 0i32); for y in 0..16u64 { sum += off_line(std.simd.u8x16.load(a, y * 16), std.simd.u8x16.splat(v[y])) }; sum }
+
+/// No pixel of the brightness is further away than `most`.
+@inline(never) fn quiet(s: [u8], r: [u8], at: u64, stride: u64, most: u8) -> bool { if stride == NARROW { quiet_at(s, r, at, NARROW, most) } else if stride == WIDE { quiet_at(s, r, at, WIDE, most) } else { quiet_at(s, r, at, stride, most) } }
+@inline(always) @overflow(wrap) fn quiet_at(s: [u8], r: [u8], at: u64, stride: u64, most: u8) -> bool {
+    let (a, b) = (s[0..256], r[at..at + (stride * 15 + 16)])
+    let (worst, line) = (std.simd.u8x16.splat(0), std.simd.u8x16.splat(most))
+    for y in 0..16u64 {
+        let (p, q) = (std.simd.u8x16.load(a, y * 16), std.simd.u8x16.load(b, y * stride))
+        worst = worst | std.simd.u8x16.sat_sub(std.simd.u8x16.sat_sub(p, q) | std.simd.u8x16.sat_sub(q, p), line)
+        if y == 3 && std.simd.boolx16.bitmask(worst == std.simd.u8x16.splat(0)) != 65535 { return false }
+    }
+    std.simd.boolx16.bitmask(worst == std.simd.u8x16.splat(0)) == 65535
+}
+@inline(never) @overflow(wrap) fn quiet_colour(s: [u8], g: [u8; 384], most: u8) -> bool {
+    let (worst, line) = (std.simd.u8x16.splat(0), std.simd.u8x16.splat(most))
+    for y in 16..24u64 {
+        let (p, q) = (std.simd.u8x16.load(s, y * 16), std.simd.u8x16.load(g, y * 16))
+        worst = worst | std.simd.u8x16.sat_sub(std.simd.u8x16.sat_sub(p, q) | std.simd.u8x16.sat_sub(q, p), line)
+    }
+    std.simd.boolx16.bitmask(worst == std.simd.u8x16.splat(0)) == 65535
+}
+
+/// The brightness of the block at `at`.
+@inline(never) fn take_bright(r: [u8], at: u64, stride: u64, mut p: [u8; 384]) { if stride == NARROW { take_bright_at(r, at, NARROW, mut p) } else if stride == WIDE { take_bright_at(r, at, WIDE, mut p) } else { take_bright_at(r, at, stride, mut p) } }
+@inline(always) @overflow(wrap) fn take_bright_at(r: [u8], at: u64, stride: u64, mut p: [u8; 384]) {
+    let a = r[at..at + (stride * 15 + 16)]
+    for y in 0..16u64 { std.simd.u8x16.store(std.simd.u8x16.load(a, y * stride), mut p, y * 16) }
+}
+/// Puts a finished block into a picture, all of it or one part.
+@inline(never) fn put_bright(p: [u8; 384], mut to: [u8], at: u64, stride: u64) { if stride == NARROW { put_bright_at(p, mut to, at, NARROW) } else if stride == WIDE { put_bright_at(p, mut to, at, WIDE) } else { put_bright_at(p, mut to, at, stride) } }
+@inline(always) @overflow(wrap) fn put_bright_at(p: [u8; 384], mut to: [u8], at: u64, stride: u64) {
+    if at > to.len() || to.len() - at < stride * 15 + 16 { return }
+    for y in 0..16u64 { std.simd.u8x16.store(std.simd.u8x16.load(p, y * 16), mut to, at + y * stride) }
+}
+@inline(never) fn put_colour(p: [u8; 384], mut to: [u8], at: u64, stride: u64) { if stride == NARROW { put_colour_at(p, mut to, at, NARROW) } else if stride == WIDE { put_colour_at(p, mut to, at, WIDE) } else { put_colour_at(p, mut to, at, stride) } }
+@inline(always) @overflow(wrap) fn put_colour_at(p: [u8; 384], mut to: [u8], at: u64, stride: u64) {
+    if at > to.len() || to.len() - at < stride * 7 + stride / 2 + 8 { return }
+    for y in 0..8u64 {
+        std.bytes.store_u64_le_slice(mut to, at + y * stride, std.bytes.load_u64_le(p, 256 + y * 16))
+        std.bytes.store_u64_le_slice(mut to, at + y * stride + stride / 2, std.bytes.load_u64_le(p, 264 + y * 16))
+    }
+}
+
+/// Takes the colours of the block at `from`. `odd_x` and `odd_y` say whether they fall between pixels.
+@inline(never) fn take_colour(r: [u8], at: u64, stride: u64, odd_x: bool, odd_y: bool, mut p: [u8; 384]) {
+    if stride == NARROW { take_colour_at(r, at, NARROW, odd_x, odd_y, mut p) } else if stride == WIDE { take_colour_at(r, at, WIDE, odd_x, odd_y, mut p) } else { take_colour_at(r, at, stride, odd_x, odd_y, mut p) }
+}
+@inline(always) @overflow(wrap) fn take_colour_at(r: [u8], at: u64, stride: u64, odd_x: bool, odd_y: bool, mut p: [u8; 384]) {
+    let half = stride / 2
+    if !odd_x && !odd_y {
+        let a = r[at..at + (stride * 7 + half + 8)]
+        for y in 0..8u64 {
+            std.bytes.store_u64_le_slice(mut p, 256 + y * 16, std.bytes.load_u64_le(a, y * stride))
+            std.bytes.store_u64_le_slice(mut p, 264 + y * 16, std.bytes.load_u64_le(a, y * stride + half))
+        }
+        return
+    }
+    if !(odd_x && odd_y) {
+        // The mean of two pixels next to each other or one above the other.
+        let more = if odd_x { 1 } else { stride }
+        let (a, b) = (r[at..at + (stride * 7 + half + 8)], r[at + more..at + more + (stride * 7 + half + 8)])
+        for y in 0..8u64 { for k in 0..2u64 {
+            let (v, w) = (std.bytes.load_u64_le(a, y * stride + k * half), std.bytes.load_u64_le(b, y * stride + k * half))
+            std.bytes.store_u64_le_slice(mut p, 256 + y * 16 + k * 8, (v | w) - (((v ^ w) >> 1) & 0x7f7f7f7f7f7f7f7f))
+        } }
+        return
+    }
+    let a = r[at..at + (stride * 8 + half + 9)]
+    for k in 0..2u64 { for y in 0..8u64 {
+        let j = k * half + y * stride
+        for x in 0..8u64 { p[256 + y * 16 + k * 8 + x] = ((a[j + x].to_u32() + a[j + x + 1].to_u32() + a[j + stride + x].to_u32() + a[j + stride + x + 1].to_u32() + 2) >> 2).to_u8() }
+    } }
+}
+
+/// The four ways to guess 16 x 16 from the neighbours.
+priv const DOWN16: u32 = 0
+priv const ACROSS16: u32 = 1
+priv const MEAN16: u32 = 2
+priv const PLANE16: u32 = 3
+@overflow(wrap) fn guess16(r: [u8], at: u64, stride: u64, up: bool, left: bool, way: u32, mut p: [u8; 384]) {
+    if way == DOWN16 { let v = std.simd.u8x16.load(r, at - stride); for y in 0..16u64 { std.simd.u8x16.store(v, mut p, y * 16) }; return }
+    if way == ACROSS16 { for y in 0..16u64 { std.simd.u8x16.store(std.simd.u8x16.splat(r[at + y * stride - 1]), mut p, y * 16) }; return }
+    if way == MEAN16 {
+        let sum: u32 = 0
+        if up { for x in 0..16u64 { sum += r[at - stride + x].to_u32() } }
+        if left { for y in 0..16u64 { sum += r[at + y * stride - 1].to_u32() } }
+        let v = std.simd.u8x16.splat((if up && left { (sum + 16) >> 5 } else if up || left { (sum + 8) >> 4 } else { 128 }).to_u8())
+        for y in 0..16u64 { std.simd.u8x16.store(v, mut p, y * 16) }
+        return
+    }
+    let (h, v) = (0i32, 0i32)
+    for i in 1..9u64 {
+        h += i.to_i32() * (r[at - stride + 7 + i].to_i32() - r[at - stride + 7 - i].to_i32())
+        v += i.to_i32() * (r[at + (7 + i) * stride - 1].to_i32() - r[at + 7 * stride - i * stride - 1].to_i32())
+    }
+    let (b, c) = ((5 * h + 32) >> 6, (5 * v + 32) >> 6)
+    let a = 16 * (r[at + 15 * stride - 1].to_i32() + r[at - stride + 15].to_i32()) + 16 - 7 * b - 7 * c
+    // The numbers stay in 16 bits: 255 x 32 and at most 15 steps of a few hundred each way.
+    let ramp = std.simd.i16x16.from_array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) * all16(b.to_i16())
+    for y in 0..16u64 { std.simd.u8x16.store(to_bytes((ramp + all16((a + c * y.to_i32()).to_i16())) >> all16(5)), mut p, y * 16) }
+}
+/// The four ways for the colours, which have numbers of their own.
+priv const MEAN8: u32 = 0
+priv const ACROSS8: u32 = 1
+priv const DOWN8: u32 = 2
+priv const PLANE8: u32 = 3
+@overflow(wrap) fn guess8(r: [u8], base: u64, stride: u64, up: bool, left: bool, way: u32, mut p: [u8; 384]) {
+    for k in 0..2u64 {
+        let at = base + k * (stride / 2)
+        let to = 256 + k * 8
+        if way == DOWN8 { let v = std.bytes.load_u64_le(r, at - stride); for y in 0..8u64 { std.bytes.store_u64_le_slice(mut p, to + y * 16, v) }; continue }
+        if way == ACROSS8 { for y in 0..8u64 { std.bytes.store_u64_le_slice(mut p, to + y * 16, r[at + y * stride - 1].to_u64() * 0x0101010101010101) }; continue }
+        if way == MEAN8 {
+            let (t0, t1, l0, l1) = (0u32, 0u32, 0u32, 0u32)
+            if up { for x in 0..4u64 { t0 += r[at - stride + x].to_u32(); t1 += r[at - stride + 4 + x].to_u32() } }
+            if left { for y in 0..4u64 { l0 += r[at + y * stride - 1].to_u32(); l1 += r[at + (y + 4) * stride - 1].to_u32() } }
+            let (d0, d1, d2, d3) = if up && left { ((t0 + l0 + 4) >> 3, (t1 + 2) >> 2, (l1 + 2) >> 2, (t1 + l1 + 4) >> 3) }
+                else if up { ((t0 + 2) >> 2, (t1 + 2) >> 2, (t0 + 2) >> 2, (t1 + 2) >> 2) }
+                else if left { ((l0 + 2) >> 2, (l0 + 2) >> 2, (l1 + 2) >> 2, (l1 + 2) >> 2) }
+                else { (128u32, 128u32, 128u32, 128u32) }
+            let (first, then) = ((d0.to_u64() | d1.to_u64() << 32) * 0x01010101, (d2.to_u64() | d3.to_u64() << 32) * 0x01010101)
+            for y in 0..8u64 { std.bytes.store_u64_le_slice(mut p, to + y * 16, if y < 4 { first } else { then }) }
+            continue
+        }
+        let (h, v) = (0i32, 0i32)
+        for i in 1..5u64 {
+            h += i.to_i32() * (r[at - stride + 3 + i].to_i32() - r[at - stride + 3 - i].to_i32())
+            v += i.to_i32() * (r[at + (3 + i) * stride - 1].to_i32() - r[at + 3 * stride - i * stride - 1].to_i32())
+        }
+        let (b, c) = ((34 * h + 32) >> 6, (34 * v + 32) >> 6)
+        let a = 16 * (r[at + 7 * stride - 1].to_i32() + r[at - stride + 7].to_i32()) + 16 - 3 * b - 3 * c
+        for y in 0..8u64 { for x in 0..8u64 { p[to + y * 16 + x] = std.num.max(0i32, std.num.min(255i32, (a + b * x.to_i32() + c * y.to_i32()) >> 5)).to_u8() } }
+    }
+}

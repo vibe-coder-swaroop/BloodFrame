@@ -1,0 +1,106 @@
+// Derived from bikinmotion/bloodmotion (h264/cavlc.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.h264` to `engine.h264` (zero C FFI, zero deps).
+
+/// Coefficients of one block as CAVLC codes (ITU-T H.264, 9.2).
+namespace engine.h264
+
+@inline(always) fn Bits.code(mut b: Bits, c: u32) { b.put(c >> 16, c & 0xffff) }
+
+/// A block of the coefficients in `m`. `marks` says which are not zero in the order of coding, `at` where the block begins. With `most` 15 the
+/// first is left out, it is coded apart. `near` is what the blocks around it have. Gives how many this one has.
+@overflow(wrap) fn Bits.block(mut b: Bits, m: [i16; 512], at: u64, marks: u32, near: u64, most: u32) -> u32 {
+    if marks == 0 { b.code(TOKEN[token_at(near, 0, 0)]); return 0 }
+    if marks & (marks - 1) == 0 {
+        // A single one is the most common of all blocks.
+        let k = 31 - std.u32.leading_zeros(marks)
+        let x = m[(at + ZIGZAG[(k & 15).to_u64()].to_u64()) & 511]
+        if x == 1 || x == -1 {
+            let c = TOKEN[token_at(near, 1, 1)]
+            b.put((c >> 16) + 1, (c & 0xffff) << 1 | (if x < 0 { 1 } else { 0 }))
+            b.code(ZEROS[(16 + (if most == 15 { k - 1 } else { k }).to_u64()) & 255])
+            return 1
+        }
+    }
+    let v: [i32; 16] = [0; 16]
+    let left = marks
+    let n: u64 = 0
+    while left != 0 {
+        let k = 31 - std.u32.leading_zeros(left)
+        v[n & 15] = m[(at + ZIGZAG[(k & 15).to_u64()].to_u64()) & 511].to_i32()
+        n += 1
+        left = left ^ (1u32 << k)
+    }
+    b.levels(v, n, if most == 15 { marks >> 1 } else { marks }, near, most)
+}
+/// The DC of a macroblock (16, in the order of coding) or of a colour (4).
+@overflow(wrap) fn Bits.block_dc(mut b: Bits, dc: [i32; 16], near: u64, most: u32) {
+    let marks: u32 = 0
+    for i in 0..most { if dc[(i & 15).to_u64()] != 0 { marks = marks | (1u32 << i) } }
+    if marks == 0 { b.code(TOKEN[token_at(near, 0, 0)]); return }
+    let v: [i32; 16] = [0; 16]
+    let left = marks
+    let n: u64 = 0
+    while left != 0 {
+        let k = 31 - std.u32.leading_zeros(left)
+        v[n & 15] = dc[(k & 15).to_u64()]
+        n += 1
+        left = left ^ (1u32 << k)
+    }
+    let _ = b.levels(v, n, marks, near, most)
+}
+/// The four DC of a colour. Mostly there is none.
+@overflow(wrap) fn Bits.colour_dc(mut b: Bits, dc: [i32; 16]) { if dc[0] | dc[1] | dc[2] | dc[3] == 0 { b.put(2, 1) } else { b.block_dc(dc, FOR_DC, 4) } }
+/// `v` has the `total` numbers from the last to the first, `marks` their places.
+@overflow(wrap) fn Bits.levels(mut b: Bits, v: [i32; 16], total: u64, marks: u32, near: u64, most: u32) -> u32 {
+    let ones: u64 = 0
+    let signs: u32 = 0
+    while ones < total && ones < 3 && (v[ones & 15] == 1 || v[ones & 15] == -1) { signs = signs << 1 | (if v[ones & 15] < 0 { 1 } else { 0 }); ones += 1 }
+    let f = Few { v: 0, n: 0 }
+    f.code(mut b, TOKEN[token_at(near, total, ones)])
+    if ones > 0 { f.put(mut b, ones.to_u32(), signs) }
+    let size: u32 = if total > 10 && ones < 3 { 1 } else { 0 }
+    for i in ones..total {
+        let x = v[i & 15]
+        let c = if x > 0 { x.to_u32() * 2 - 2 } else { (-x).to_u32() * 2 - 1 }
+        if i == ones && ones < 3 { c -= 2 }
+        // A run of zeros and a one, then the rest of the number.
+        if size == 0 {
+            if c < 14 { f.put(mut b, c + 1, 1) } else if c < 30 { f.put(mut b, 19, 16 + c - 14) } else { f.put(mut b, 28, 4096 + std.num.min(4095u32, c - 30)) }
+            size = 1
+        } else {
+            let far = c >> size
+            if far < 15 { f.put(mut b, far + 1 + size, (1u32 << size) | (c & ((1u32 << size) - 1))) } else { f.put(mut b, 28, 4096 + std.num.min(4095u32, c - (15u32 << size))) }
+        }
+        if size < 6 && std.i32.abs(x).to_u32() > (3u32 << (size - 1)) { size += 1 }
+    }
+    let last = 31 - std.u32.leading_zeros(marks)
+    let zeros = last + 1 - total.to_u32()
+    if total.to_u32() < most {
+        f.code(mut b, if most == 4 { DC_ZEROS[(total * 4 + zeros.to_u64()) & 15] } else { ZEROS[(total * 16 + zeros.to_u64()) & 255] })
+    }
+    let rest = marks ^ (1u32 << last)
+    while zeros > 0 && rest != 0 {
+        let k = 31 - std.u32.leading_zeros(rest)
+        let run = last - 1 - k
+        f.code(mut b, RUNS[(zeros.to_u64() * 16 + run.to_u64()) & 255])
+        zeros -= run
+        last = k
+        rest = rest ^ (1u32 << k)
+    }
+    b.put(f.n, f.v)
+    total.to_u32()
+}
+
+test "a block from the books" {
+    // The worked example of many texts: 0 3 0 1 -1 -1 0 1 0 ... with no neighbours gives 000010001110010111101101.
+    let m: [i16; 512] = [0; 512]
+    let v: [i16; 8] = [0, 3, 0, 1, -1, -1, 0, 1]
+    let marks: u32 = 0
+    for i in 0..8u64 { m[ZIGZAG[i].to_u64()] = v[i]; if v[i] != 0 { marks = marks | (1u32 << i.to_u32()) } }
+    let b = Bits.new()
+    assert b.block(m, 0, marks, 0, 16) == 5
+    assert b.count() == 24
+    b.end()
+    assert b.buf[0..3] == [0b00001000u8, 0b11100101, 0b11101101]
+}

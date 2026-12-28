@@ -1,0 +1,239 @@
+// Derived from bikinmotion/bloodmotion (h264/turn.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.h264` to `engine.h264` (zero C FFI, zero deps).
+
+/// The 4 x 4 transform of H.264, forward, quantised and back, for four blocks next to each other at a time.
+/// Four rows of 16 numbers stand for a strip: block k has the lanes 4k to 4k + 3. Coefficients stay turned over: the row is the horizontal
+/// frequency and the lane the vertical one. That saves a turn on the way there and one on the way back.
+namespace engine.h264
+
+@derive(Copy)
+struct Strip { a: simd<i16, 16>, b: simd<i16, 16>, c: simd<i16, 16>, d: simd<i16, 16> }
+
+@inline(always) fn all16(v: i16) -> simd<i16, 16> { std.simd.i16x16.splat(v) }
+@inline(always) fn all32(v: i32) -> simd<i32, 8> { std.simd.i32x8.splat(v) }
+@inline(always) fn twos(v: simd<i16, 16>) -> [u32; 8] { let t: [u8; 32] = [0; 32]; std.simd.i16x16.store(v, mut t, 0); std.simd.u32x8.to_array(std.simd.u32x8.load(t, 0)) }
+@inline(always) fn of_twos(v: [u32; 8]) -> simd<i16, 16> { let t: [u8; 32] = [0; 32]; std.simd.u32x8.store(std.simd.u32x8.from_array(v), mut t, 0); std.simd.i16x16.load(t, 0) }
+@inline(always) fn of_i32(v: simd<i32, 8>) -> simd<i16, 16> { let t: [u8; 32] = [0; 32]; std.simd.i32x8.store(v, mut t, 0); std.simd.i16x16.load(t, 0) }
+
+/// Rows become columns in each of the four blocks.
+@inline(always) fn Strip.turn(s: Strip) -> Strip {
+    let (a, b, c, d) = (std.simd.i16x16.to_array(s.a), std.simd.i16x16.to_array(s.b), std.simd.i16x16.to_array(s.c), std.simd.i16x16.to_array(s.d))
+    // Numbers of two rows side by side, first those of the left half of each block, then those of the right.
+    let p = twos(std.simd.i16x16.from_array([a[0], b[0], a[1], b[1], a[2], b[2], a[3], b[3], a[8], b[8], a[9], b[9], a[10], b[10], a[11], b[11]]))
+    let q = twos(std.simd.i16x16.from_array([a[4], b[4], a[5], b[5], a[6], b[6], a[7], b[7], a[12], b[12], a[13], b[13], a[14], b[14], a[15], b[15]]))
+    let r = twos(std.simd.i16x16.from_array([c[0], d[0], c[1], d[1], c[2], d[2], c[3], d[3], c[8], d[8], c[9], d[9], c[10], d[10], c[11], d[11]]))
+    let t = twos(std.simd.i16x16.from_array([c[4], d[4], c[5], d[5], c[6], d[6], c[7], d[7], c[12], d[12], c[13], d[13], c[14], d[14], c[15], d[15]]))
+    Strip {
+        a: of_twos([p[0], r[0], q[0], t[0], p[4], r[4], q[4], t[4]])
+        b: of_twos([p[1], r[1], q[1], t[1], p[5], r[5], q[5], t[5]])
+        c: of_twos([p[2], r[2], q[2], t[2], p[6], r[6], q[6], t[6]])
+        d: of_twos([p[3], r[3], q[3], t[3], p[7], r[7], q[7], t[7]])
+    }
+}
+@inline(always) @overflow(wrap) fn Strip.sums(s: Strip) -> Strip {
+    let (p, q, r, t) = (s.a + s.d, s.b + s.c, s.b - s.c, s.a - s.d)
+    Strip { a: p + q, b: t + t + r, c: p - q, d: t - r - r }
+}
+/// From differences of pixels to coefficients.
+@inline(always) fn Strip.forward(s: Strip) -> Strip { s.sums().turn().sums() }
+@inline(always) @overflow(wrap) fn Strip.unsums(s: Strip) -> Strip {
+    let (p, q, r, t) = (s.a + s.c, s.a - s.c, (s.b >> all16(1)) - s.d, s.b + (s.d >> all16(1)))
+    Strip { a: p + t, b: q + r, c: q - r, d: p - t }
+}
+/// Back to differences of pixels, rounded as every decoder has to.
+@inline(always) @overflow(wrap) fn Strip.back(s: Strip) -> Strip {
+    let m = s.unsums().turn()
+    let t = Strip { a: m.a + all16(32), ..m }.unsums()
+    let six = all16(6)
+    Strip { a: t.a >> six, b: t.b >> six, c: t.c >> six, d: t.d >> six }
+}
+
+/// What a quantiser step means for each place of a block. Even rows have the places of kind a and b in turn, odd rows b and c.
+/// `up` multiplies back. `down` are for two halves of a product, so every other lane is empty.
+@derive(Copy)
+struct Step {
+    qp: u32
+    even_low: simd<i16, 16>
+    even_high: simd<i16, 16>
+    odd_low: simd<i16, 16>
+    odd_high: simd<i16, 16>
+    even_up: simd<i16, 16>
+    odd_up: simd<i16, 16>
+    /// What is added before the fraction falls off, in 65536ths: a third for whole pictures, less for differences from another one.
+    round: simd<i32, 8>
+    /// For the DC that are coded apart.
+    down: i64
+    up: i32
+    share: i64
+}
+priv const DOWN: [[i32; 3]; 6] = [[13107, 8066, 5243], [11916, 7490, 4660], [10082, 6554, 4194], [9362, 5825, 3647], [8192, 5243, 3355], [7282, 4559, 2893]]
+priv const UP: [[i32; 3]; 6] = [[10, 13, 16], [11, 14, 18], [13, 16, 20], [14, 18, 23], [16, 20, 25], [18, 23, 29]]
+fn every(a: i32, b: i32) -> simd<i16, 16> { let (x, y) = (a.to_i16(), b.to_i16()); std.simd.i16x16.from_array([x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y]) }
+/// `share` is what rounds up, in 64ths of a step.
+fn Step.new(qp: u32, share: i32) -> Step {
+    let (k, e) = ((qp % 6).to_u64(), (qp / 6).to_i32())
+    let half = (1i32 << e) >> 1
+    let d = [((DOWN[k][0] * 2) + half) >> e, ((DOWN[k][1] * 2) + half) >> e, ((DOWN[k][2] * 2) + half) >> e]
+    let u = [UP[k][0] << e, UP[k][1] << e, UP[k][2] << e]
+    Step { qp, even_low: every(d[0], 0), even_high: every(0, d[1]), odd_low: every(d[1], 0), odd_high: every(0, d[2]), even_up: every(u[0], u[1]), odd_up: every(u[1], u[2]), round: all32(share * 1024), down: DOWN[k][0].to_i64(), up: UP[k][0], share: share.to_i64() }
+}
+@inline(always) @overflow(wrap) fn cut_row(v: simd<i16, 16>, low: simd<i16, 16>, high: simd<i16, 16>, round: simd<i32, 8>) -> simd<i16, 16> {
+    let sign = v >> all16(15)
+    let x = (v ^ sign) - sign
+    let p = of_i32((std.simd.i16x16.madd(x, low) + round) >> all32(16)) & every(-1, 0)
+    let q = of_i32(std.simd.i16x16.madd(x, high) + round) & every(0, -1)
+    ((p | q) ^ sign) - sign
+}
+@inline(always) fn Strip.cut(s: Strip, q: Step) -> Strip {
+    Strip { a: cut_row(s.a, q.even_low, q.even_high, q.round), b: cut_row(s.b, q.odd_low, q.odd_high, q.round), c: cut_row(s.c, q.even_low, q.even_high, q.round), d: cut_row(s.d, q.odd_low, q.odd_high, q.round) }
+}
+@inline(always) @overflow(wrap) fn Strip.grow(s: Strip, q: Step) -> Strip { Strip { a: s.a * q.even_up, b: s.b * q.odd_up, c: s.c * q.even_up, d: s.d * q.odd_up } }
+
+@inline(always) fn Strip.load(m: [i16], at: u64) -> Strip { Strip { a: std.simd.i16x16.load_slice(m, at), b: std.simd.i16x16.load_slice(m, at + 16), c: std.simd.i16x16.load_slice(m, at + 32), d: std.simd.i16x16.load_slice(m, at + 48) } }
+@inline(always) fn Strip.store(s: Strip, mut m: [i16], at: u64) { std.simd.i16x16.store_slice(s.a, mut m, at); std.simd.i16x16.store_slice(s.b, mut m, at + 16); std.simd.i16x16.store_slice(s.c, mut m, at + 32); std.simd.i16x16.store_slice(s.d, mut m, at + 48) }
+@inline(always) fn bytes16(d: [u8], at: u64) -> simd<i16, 16> { std.simd.i16x16.widen_u8(std.simd.u8x16.load(d, at)) }
+/// The four rows of 16 pixels in `s` less those in `p`, whose lines are `wide` apart.
+@inline(always) @overflow(wrap) fn Strip.less(s: [u8], at: u64, p: [u8], from: u64, wide: u64) -> Strip {
+    Strip { a: bytes16(s, at) - bytes16(p, from), b: bytes16(s, at + 16) - bytes16(p, from + wide), c: bytes16(s, at + 32) - bytes16(p, from + wide * 2), d: bytes16(s, at + 48) - bytes16(p, from + wide * 3) }
+}
+/// Sixteen numbers as bytes, held between 0 and 255.
+@inline(always) fn to_bytes(v: simd<i16, 16>) -> simd<u8, 16> {
+    let x = std.simd.i16x16.max(all16(0), std.simd.i16x16.min(all16(255), v))
+    let t: [u8; 32] = [0; 32]
+    std.simd.i16x16.store(x, mut t, 0)
+    let low = std.simd.u8x32.from_array([0, 2, 4, 6, 8, 10, 12, 14, 255, 255, 255, 255, 255, 255, 255, 255, 0, 2, 4, 6, 8, 10, 12, 14, 255, 255, 255, 255, 255, 255, 255, 255])
+    std.simd.u8x32.store(std.simd.u8x32.swizzle(std.simd.u8x32.load(t, 0), low), mut t, 0)
+    let w = std.simd.u32x8.to_array(std.simd.u32x8.load(t, 0))
+    let o: [u8; 16] = [0; 16]
+    std.simd.u32x4.store(std.simd.u32x4.from_array([w[0], w[1], w[4], w[5]]), mut o, 0)
+    std.simd.u8x16.load(o, 0)
+}
+
+/// The largest difference of a pixel that leaves no coefficient in a moved block, for each quantiser. For the colours, whose DC are summed up once more, the second.
+const FAINT: [u8; 52] = faint([16, 24, 36], 15)
+const FAINT_DC: [u8; 52] = faint([64, 0, 0], 16)
+/// `most` is what a coefficient of each kind can come to when all pixels differ by one.
+priv fn faint(most: [i32; 3], bits: i32) -> [u8; 52] {
+    let t: [u8; 52] = [0; 52]
+    for qp in 0..52u64 {
+        let m: i32 = 0
+        while m < 60 {
+            let fits = true
+            for k in 0..3u64 { if ((m + 1) * most[k] * DOWN[qp % 6][k]).to_i64() >= (53i64 << (bits + (qp / 6).to_i32()).to_i64()) / 64 - (1i64 << 12) { fits = false } }
+            if !fits { break }
+            m += 1
+        }
+        t[qp] = m.to_u8()
+    }
+    t
+}
+
+/// Where the coefficients stand in a strip in the order they are coded, for the first block.
+const ZIGZAG: [u8; 16] = [0, 16, 1, 2, 17, 32, 48, 33, 18, 3, 19, 34, 49, 50, 35, 51]
+/// The marks of eight places, row by row, to marks in the order of coding. The second is for the third and fourth row.
+const MARKS_LOW: [u16; 256] = marks(0)
+const MARKS_HIGH: [u16; 256] = marks(8)
+priv fn marks(from: u64) -> [u16; 256] {
+    let t: [u16; 256] = [0; 256]
+    for i in 0..256u64 {
+        let m: u16 = 0
+        for j in 0..16u64 {
+            let place = (ZIGZAG[j].to_u64() >> 4) * 4 + (ZIGZAG[j].to_u64() & 3)
+            if place >= from && place < from + 8 && (i >> (place - from)) & 1 == 1 { m = m | (1u16 << j.to_u16()) }
+        }
+        t[i] = m
+    }
+    t
+}
+@inline(always) fn marked(v: simd<i16, 16>) -> u32 { std.simd.boolx16.bitmask(v != all16(0)) }
+/// Which coefficients of the four blocks are not zero, 16 bits per block in the order of coding.
+@inline(always) @overflow(wrap) fn Strip.marks(s: Strip) -> [u32; 4] {
+    let o: [u32; 4] = [0; 4]
+    if marked(s.a | s.b | s.c | s.d) == 0 { return o }
+    let (a, b, c, d) = (marked(s.a), marked(s.b), marked(s.c), marked(s.d))
+    for k in 0..4u32 {
+        let by = k * 4
+        let (x, y) = (((a >> by) & 15) | (((b >> by) & 15) << 4), ((c >> by) & 15) | (((d >> by) & 15) << 4))
+        o[k.to_u64()] = (MARKS_LOW[(x & 255).to_u64()] | MARKS_HIGH[(y & 255).to_u64()]).to_u32()
+    }
+    o
+}
+
+/// The 16 DC of a macroblock, in the order of the blocks row by row: the transform on top, halved. It undoes itself.
+@overflow(wrap) fn hadamard(v: [i32; 16]) -> [i32; 16] {
+    let t: [i32; 16] = [0; 16]
+    let o: [i32; 16] = [0; 16]
+    for i in 0..4u64 {
+        let (a, b, c, d) = (v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3])
+        t[i * 4] = a + b + c + d; t[i * 4 + 1] = a + b - c - d; t[i * 4 + 2] = a - b - c + d; t[i * 4 + 3] = a - b + c - d
+    }
+    for i in 0..4u64 {
+        let (a, b, c, d) = (t[i], t[4 + i], t[8 + i], t[12 + i])
+        o[i] = a + b + c + d; o[4 + i] = a + b - c - d; o[8 + i] = a - b - c + d; o[12 + i] = a - b + c - d
+    }
+    o
+}
+/// A sum of DC, quantised.
+@inline(always) @overflow(wrap) fn Step.cut_dc(q: Step, v: i32) -> i32 {
+    let bits = (16 + q.qp / 6).to_i64()
+    let x = (std.i32.abs(v).to_i64() * q.down + ((q.share << bits) >> 6)) >> bits
+    let n = std.num.min(2000i64, x).to_i32()
+    if v < 0 { -n } else { n }
+}
+/// The same for eight sums of the colours at once. They are small enough for 32 bits.
+@inline(always) @overflow(wrap) fn Step.cut_eight(q: Step, v: [i32; 8]) -> [i32; 8] {
+    let bits = (16 + q.qp / 6).to_i32()
+    let x = std.simd.i32x8.from_array(v)
+    let sign = x >> all32(31)
+    let n = (((x ^ sign) - sign) * all32(q.down.to_i32()) + all32(((q.share << bits.to_i64()) >> 6).to_i32())) >> all32(bits)
+    std.simd.i32x8.to_array((n ^ sign) - sign)
+}
+@inline(always) @overflow(wrap) fn Step.grow_dc(q: Step, v: i32) -> i16 { let e = (q.qp / 6).to_i32(); (if e >= 6 { (v * q.up * 16) << (e - 6) } else { (v * q.up * 16 + (1 << (5 - e))) >> (6 - e) }).to_i16() }
+@inline(always) @overflow(wrap) fn Step.grow_colour_dc(q: Step, v: i32) -> i16 { (((v * q.up * 16) << (q.qp / 6).to_i32()) >> 5).to_i16() }
+
+/// The quantiser of the colour planes for one of brightness.
+const COLOUR_QP: [u8; 52] = colour_qps()
+priv fn colour_qps() -> [u8; 52] { let t: [u8; 52] = [0; 52]; let high: [u8; 22] = [29, 30, 31, 32, 32, 33, 34, 34, 35, 35, 36, 36, 37, 37, 37, 38, 38, 38, 39, 39, 39, 39]; for i in 0..52u64 { t[i] = if i < 30 { i.to_u8() } else { high[i - 30] } }; t }
+
+test "a strip there and back" {
+    let s: [u8; 64] = [0; 64]
+    let p: [u8; 64] = [90; 64]
+    let k: u32 = 7
+    for i in 0..64u64 { k = (k * 73 + 41) % 251; s[i] = k.to_u8() }
+    for qp in [12u32, 17, 24, 30] {
+        let q = Step.new(qp, 21)
+        let c = Strip.less(s, 0, p, 0, 16).forward().cut(q)
+        let b = c.grow(q).back()
+        let m: [i16; 64] = [0; 64]
+        b.store(mut m, 0)
+        let worst: i32 = 0
+        for i in 0..64u64 { worst = std.num.max(worst, std.i32.abs(m[i].to_i32() + 90 - s[i].to_i32())) }
+        assert worst <= (3i32 << (qp / 6).to_i32()) / 2
+        // The marks say where numbers are.
+        c.store(mut m, 0)
+        let z = c.marks()
+        for j in 0..4u64 { for i in 0..16u64 { assert ((z[j] >> i.to_u32()) & 1 == 1) == (m[ZIGZAG[i].to_u64() + j * 4] != 0) } }
+    }
+}
+test "a flat difference has nothing but DC" {
+    let s: [u8; 64] = [130; 64]
+    let p: [u8; 64] = [100; 64]
+    let m: [i16; 64] = [0; 64]
+    Strip.less(s, 0, p, 0, 16).forward().store(mut m, 0)
+    for i in 0..64u64 { assert m[i] == if i < 16 && i % 4 == 0 { 480i16 } else { 0 } }
+}
+test "eight sums at once are cut like one" {
+    for qp in [12u32, 23, 30, 39, 51] { for share in [11i32, 21] {
+        let q = Step.new(qp, share)
+        let v = [0i32, 16320, -16320, 77, -400, 3, 5000, -9999]
+        let w = q.cut_eight(v)
+        for i in 0..8u64 { assert w[i] == q.cut_dc(v[i]) }
+    } }
+}
+test "sums of DC undo themselves" {
+    let v: [i32; 16] = [0; 16]
+    for i in 0..16u64 { v[i] = (i * i * 7 % 31).to_i32() - 9 }
+    let w = hadamard(hadamard(v))
+    for i in 0..16u64 { assert w[i] == v[i] * 16 }
+}

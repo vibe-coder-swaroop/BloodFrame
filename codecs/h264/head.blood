@@ -1,0 +1,62 @@
+// Derived from bikinmotion/bloodmotion (h264/head.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.h264` to `engine.h264` (zero C FFI, zero deps).
+
+/// What stands before the pictures: sizes, colours, level (ITU-T H.264, 7.3.2 and annex E).
+namespace engine.h264
+
+/// The level times ten: most macroblocks per second, per picture, and lines a block may move up or down.
+priv const LEVELS: [[u32; 4]; 16] = [[10, 1485, 99, 64], [11, 3000, 396, 128], [12, 6000, 396, 128], [13, 11880, 396, 128], [20, 11880, 396, 128], [21, 19800, 792, 256], [22, 20250, 1620, 256], [30, 40500, 1620, 256],
+    [31, 108000, 3600, 512], [32, 216000, 5120, 512], [40, 245760, 8192, 512], [42, 522240, 8704, 512], [50, 589824, 22080, 512], [51, 983040, 36864, 512], [52, 2073600, 36864, 512], [62, 16711680, 139264, 512]]
+/// The lowest level that takes pictures of this size at this rate.
+fn level_of(across: u32, down: u32, num: u64, den: u64) -> [u32; 4] {
+    let n = across * down
+    for l in LEVELS { if n <= l[2] && across * across <= l[2] * 8 && down * down <= l[2] * 8 && n.to_u64() * num <= l[1].to_u64() * den { return l } }
+    LEVELS[15]
+}
+/// The sequence and the picture parameters, both with their start codes.
+fn heads(w: u32, h: u32, num: u64, den: u64) -> Vec<u8> {
+    let (across, down) = ((w + 15) / 16, (h + 15) / 16)
+    let b = Bits.new()
+    b.put(8, 66); b.put(8, 0xc0); b.put(8, level_of(across, down, num, den)[0])
+    b.ue(0)
+    b.ue(4)  // numbers of pictures have 8 bits
+    b.ue(2)  // pictures are shown in the order they come
+    b.ue(1); b.put(1, 0)
+    b.ue(across - 1); b.ue(down - 1)
+    b.put(2, 3)
+    let (right, below) = ((across * 16 - w) / 2, (down * 16 - h) / 2)
+    if right + below > 0 { b.put(1, 1); b.ue(0); b.ue(right); b.ue(0); b.ue(below) } else { b.put(1, 0) }
+    b.put(1, 1)
+    b.put(1, 0); b.put(1, 0)
+    // Video signal: no special format, limited range, bt709 three times.
+    b.put(1, 1); b.put(3, 5); b.put(1, 0); b.put(1, 1); b.put(8, 1); b.put(8, 1); b.put(8, 1)
+    b.put(1, 0)
+    b.put(1, 1); b.put(32, den.to_u32()); b.put(32, (num * 2).to_u32()); b.put(1, 1)
+    b.put(2, 0); b.put(1, 0)
+    // One picture is kept, and none waits for another.
+    b.put(1, 1); b.put(1, 1); b.ue(0); b.ue(0); b.ue(11); b.ue(11); b.ue(0); b.ue(1)
+    b.end()
+    let out: Vec<u8> = []
+    wrap_up(mut out, 0x67, b.buf[0..])
+    b.clear()
+    // CAVLC, one group of slices, one reference, no weights, QP 26 to begin with, a word about deblocking in each slice.
+    b.ue(0); b.ue(0); b.put(2, 0); b.ue(0); b.ue(0); b.ue(0); b.put(3, 0); b.se(0); b.se(0); b.se(0); b.put(3, 4)
+    b.end()
+    wrap_up(mut out, 0x68, b.buf[0..])
+    out
+}
+/// The head of the only slice of a picture. `number` counts from the last whole picture.
+fn Bits.slice_head(mut b: Bits, whole: bool, number: u32, name: u32, qp: u32) {
+    b.ue(0); b.ue(if whole { 7 } else { 5 }); b.ue(0); b.put(8, number & 255)
+    if whole { b.ue(name); b.put(2, 0) } else { b.put(1, 0); b.put(1, 0); b.put(1, 0) }
+    b.se(qp.to_i32() - 26)
+    b.ue(1)  // no deblocking
+}
+
+test "levels" {
+    assert level_of(20, 12, 30, 1)[0] == 13
+    assert level_of(68, 120, 30, 1)[0] == 40
+    assert level_of(68, 120, 60, 1)[0] == 42
+    assert level_of(240, 135, 30, 1)[0] == 51
+}

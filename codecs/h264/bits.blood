@@ -1,0 +1,118 @@
+// Derived from bikinmotion/bloodmotion (h264/bits.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.h264` to `engine.h264` (zero C FFI, zero deps).
+
+/// Bits in the order H.264 wants them, and the wrapping of a finished run of them into a NAL unit.
+namespace engine.h264
+
+/// `held` has the last `n` bits, fewer than 32, that are not written yet. Finished bytes gather in `part`, `on` of them, and move to `buf` when there is time.
+struct Bits { buf: Vec<u8>, part: [u8; 4100], on: u64, held: u64, n: u32 }
+fn Bits.new() -> Bits { Bits { buf: [], part: [0; 4100], on: 0, held: 0, n: 0 } }
+/// Starts over, and keeps the room.
+fn Bits.clear(mut b: Bits) { b.buf.clear(); b.on = 0; b.held = 0; b.n = 0 }
+/// Makes room for 2000 bytes, which is more than a macroblock can take. The writers do not ask, so this has to be called before each one.
+@inline(always) fn Bits.rest(mut b: Bits) { if b.on > 2000 { b.flush() } }
+fn Bits.flush(mut b: Bits) {
+    let at = b.buf.len()
+    b.buf.resize_u8(at + b.on, 0)
+    let to = b.buf.view_of_mut()
+    let _ = std.slice.copy_bytes(mut to[at..], b.part[0..b.on])
+    b.on = 0
+}
+
+/// The lowest `n` bits of `v`, at most 32. Higher bits of `v` must be zero.
+@inline(always) @overflow(wrap) fn Bits.put(mut b: Bits, n: u32, v: u32) {
+    b.held = (b.held << n) | v.to_u64()
+    b.n += n
+    if b.n >= 32 {
+        b.n -= 32
+        std.bytes.store_u32_be_slice(mut b.part, b.on & 4095, ((b.held >> b.n) & 0xffffffff).to_u32())
+        b.on += 4
+    }
+}
+/// A few codes in a row are gathered here first, at most 32 bits, because going through memory for each of them takes long.
+@derive(Copy)
+struct Few { v: u32, n: u32 }
+@inline(always) @overflow(wrap) fn Few.put(mut f: Few, mut b: Bits, n: u32, v: u32) { if f.n + n > 32 { b.put(f.n, f.v); f.v = 0; f.n = 0 }; f.v = if n == 32 { v } else { (f.v << n) | v }; f.n += n }
+@inline(always) fn Few.code(mut f: Few, mut b: Bits, c: u32) { f.put(mut b, c >> 16, c & 0xffff) }
+@inline @overflow(wrap) fn Bits.ue(mut b: Bits, v: u32) {
+    let x = v + 1
+    let n = 32 - std.u32.leading_zeros(x)
+    if n > 16 { b.put(n - 1, 0); b.put(n, x) } else { b.put(2 * n - 1, x) }
+}
+@inline @overflow(wrap) fn Bits.se(mut b: Bits, v: i32) { b.ue(if v > 0 { v.to_u32() * 2 - 1 } else { (-v).to_u32() * 2 }) }
+/// The number of bits `ue` takes.
+@inline(always) @overflow(wrap) fn ue_len(v: u32) -> u32 { 63 - 2 * std.u32.leading_zeros(v + 1) }
+@inline(always) @overflow(wrap) fn se_len(v: i32) -> u32 { ue_len(if v > 0 { v.to_u32() * 2 - 1 } else { (-v).to_u32() * 2 }) }
+
+/// A one, then zeros up to the next whole byte, and everything that is held goes out.
+fn Bits.end(mut b: Bits) {
+    b.put(1, 1)
+    if b.n % 8 != 0 { b.put(8 - b.n % 8, 0) }
+    while b.n > 0 { b.n -= 8; b.part[b.on & 4095] = ((b.held >> b.n) & 255).to_u8(); b.on += 1 }
+    b.flush()
+}
+/// How many bits were written so far.
+fn Bits.count(b: Bits) -> u64 { (b.buf.len() + b.on) * 8 + b.n.to_u64() }
+
+/// Adds a NAL unit to a stream: start code, head byte, and the bytes with a 3 wherever two zeros would be followed by something below 4.
+fn wrap_up(mut out: Vec<u8>, head: u8, s: [u8]) {
+    let to = out.len()
+    let n = s.len()
+    out.resize_u8(to + 5 + n + n / 2 + 8, 0)
+    let d = out.view_of_mut()
+    d[to + 3] = 1
+    d[to + 4] = head
+    let o = to + 5
+    let (i, zeros) = (0u64, 0u64)
+    while i < n {
+        // Whole stretches without two zeros next to each other go over as they are.
+        if zeros == 0 && i + 32 <= n {
+            let v = std.simd.u8x32.load(s, i)
+            let m = std.simd.boolx32.bitmask(v == std.simd.u8x32.splat(0))
+            if m & (m >> 1) == 0 && m >> 31 == 0 {
+                std.simd.u8x32.store(v, mut d, o)
+                i += 32; o += 32
+                continue
+            }
+        }
+        let c = s[i]
+        if zeros >= 2 && c <= 3 { d[o] = 3; o += 1; zeros = 0 }
+        d[o] = c
+        zeros = if c == 0 { zeros + 1 } else { 0 }
+        i += 1; o += 1
+    }
+    out.truncate(o)
+}
+
+test "bits come out in order" {
+    let b = Bits.new()
+    b.put(1, 1); b.put(3, 2); b.put(32, 0xdeadbeef); b.put(12, 0x123)
+    assert b.count() == 48
+    b.end()
+    assert b.buf[0..] == [0xadu8, 0xea, 0xdb, 0xee, 0xf1, 0x23, 0x80]
+}
+test "numbers of any size" {
+    let b = Bits.new()
+    // 1, 010, 011, 00100, then signed 1 = 010, -1 = 011, 2 = 00100
+    b.ue(0); b.ue(1); b.ue(2); b.ue(3); b.se(1); b.se(-1); b.se(2)
+    assert b.count() == 23 && ue_len(3) == 5 && se_len(-1) == 3 && ue_len(0) == 1
+    b.end()
+    assert b.buf[0..] == [0xa6u8, 0x44, 0xc9]
+    let c = Bits.new()
+    c.ue(70000)
+    assert c.count() == 33 && ue_len(70000) == 33
+}
+test "two zeros never stand before a small byte" {
+    let out: Vec<u8> = []
+    wrap_up(mut out, 0x65, [0u8, 0, 0, 0, 0, 1, 9, 0, 0, 4, 0, 0, 3])
+    assert out == [0u8, 0, 0, 1, 0x65, 0, 0, 3, 0, 0, 3, 0, 1, 9, 0, 0, 4, 0, 0, 3, 3]
+    // Long runs, with the zeros on every place around the border of a stretch.
+    for k in 25u64..40 {
+        let s: Vec<u8> = Vec.filled<u8>(80, 7)
+        s[k] = 0; s[k + 1] = 0; s[k + 2] = 2
+        let o: Vec<u8> = []
+        wrap_up(mut o, 0x41, s)
+        assert o.len() == 86 && o[5 + k + 2] == 3 && o[5 + k + 3] == 2 && o[85] == 7
+    }
+}

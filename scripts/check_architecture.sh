@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Architecture boundary checks for blood-video-engine:
-#   1. Expected layout directories exist (`core/`, `styles_engine/`, `films/`, `styles/`).
+#   1. Expected layout directories exist (`core/`, `styles_engine/`, `films/`, `codecs/`, `styles/`).
 #   2. Zero C FFI keywords across `package.blood` and all `*.blood` files.
 #   3. Zero `.blood` files inside `styles/` (pure data packs only).
 #   4. Zero film-specific symbols (`draw_tilt_shift_city`, `"tilt_shift_city"`) inside `core/`.
@@ -14,11 +14,15 @@ fail() {
 }
 
 # 1. Expected directories
-for d in core styles_engine films styles; do
+for d in core styles_engine films codecs styles; do
     if [[ ! -d "$d" ]]; then
         fail "missing required directory: $d/"
     fi
 done
+
+if [[ -f codecs/h264/package.blood ]]; then
+    fail "codecs/h264/package.blood must not exist (keep single root package.blood)"
+fi
 
 if [[ ! -f package.blood ]]; then
     fail "missing package.blood"

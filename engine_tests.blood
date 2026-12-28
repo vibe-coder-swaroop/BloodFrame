@@ -679,3 +679,85 @@ test "core/doctor fixed decimal formatting, report builders, and review frame se
     }
     assert ok_dx
 }
+
+priv fn find_mp4_box(data: [u8], tag: [u8; 4]) -> Option<u64> {
+    let pos: u64 = 0
+    while pos + 8 <= data.len() {
+        let sz = (data[pos].to_u64() << 24)
+            | (data[pos + 1].to_u64() << 16)
+            | (data[pos + 2].to_u64() << 8)
+            | data[pos + 3].to_u64()
+        if data[pos + 4] == tag[0] && data[pos + 5] == tag[1] && data[pos + 6] == tag[2] && data[pos + 7] == tag[3] {
+            return .Some(pos)
+        }
+        if sz < 8 {
+            return .None
+        }
+        pos = pos + sz
+    }
+    .None
+}
+
+test "pure-Blood H.264 MP4 +faststart box order, byte determinism, and odd-dim/QP errors" {
+    let frames: Vec<Canvas> = []
+    for i in 0..6u64 {
+        let c = canvas_new(320, 180)
+        fill_gradient(mut c, Rgb { r: 12, g: 38, b: 84 }, Rgb { r: 28, g: 120, b: 196 }, false)
+        fill_rect(mut c, (20 + i * 32).to_i64(), 44, 72, 72, rgb_opaque(Rgb { r: 250, g: 204, b: 21 }))
+        fill_rect(mut c, (220 - i * 24).to_i64(), 80, 48, 48, rgb_opaque(Rgb { r: 244, g: 63, b: 94 }))
+        frames.push(c)
+    }
+
+    let ok = try {
+        let m1 = encode_pure_mp4_frames(frames.view_of(), 320, 180, 30, 1, 26.0f32)?
+        let m2 = encode_pure_mp4_frames(frames.view_of(), 320, 180, 30, 1, 26.0f32)?
+        assert m1.len() > 500 && m1.len() == m2.len()
+        for bi in 0..m1.len() {
+            assert m1[bi] == m2[bi]
+        }
+        let ftyp_at = find_mp4_box(m1.view_of(), [0x66u8, 0x74u8, 0x79u8, 0x70u8])
+        let moov_at = find_mp4_box(m1.view_of(), [0x6du8, 0x6fu8, 0x6fu8, 0x76u8])
+        let mdat_at = find_mp4_box(m1.view_of(), [0x6du8, 0x64u8, 0x61u8, 0x74u8])
+        let ok_boxes = match (ftyp_at, moov_at, mdat_at) {
+            (.Some(f), .Some(mv), .Some(md)) => f == 0 && mv > f && md > mv
+            _ => false
+        }
+        assert ok_boxes
+        true
+    } catch {
+        _ => false
+    }
+    assert ok
+
+    let odd_w = try {
+        let _e = pure_mp4_new(321, 180, 30, 1, 26.0f32)?
+        false
+    } catch {
+        CliError { .. } => true
+    }
+    assert odd_w
+
+    let odd_h = try {
+        let _e = pure_mp4_new(320, 179, 30, 1, 26.0f32)?
+        false
+    } catch {
+        CliError { .. } => true
+    }
+    assert odd_h
+
+    let bad_qp_lo = try {
+        let _e = pure_mp4_new(320, 180, 30, 1, 5.0f32)?
+        false
+    } catch {
+        CliError { .. } => true
+    }
+    assert bad_qp_lo
+
+    let bad_qp_hi = try {
+        let _e = pure_mp4_new(320, 180, 30, 1, 60.0f32)?
+        false
+    } catch {
+        CliError { .. } => true
+    }
+    assert bad_qp_hi
+}

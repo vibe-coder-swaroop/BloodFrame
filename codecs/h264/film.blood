@@ -1,0 +1,389 @@
+// Derived from bikinmotion/bloodmotion (h264/film.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.h264` to `engine.h264` (zero C FFI, zero deps).
+
+/// The MP4 file: takes the pieces of the pictures and the finished sound and writes what `ffmpeg -c copy -movflags +faststart` makes of them.
+/// The index comes first, then the data, each picture behind the sound that is heard before it.
+namespace engine.h264
+
+fn append(mut v: Vec<u8>, s: [u8]) { let at = v.len(); v.resize_u8(at + s.len(), 0); let to = v.view_of_mut(); let _ = std.slice.copy_bytes(mut to[at..], s) }
+
+/// A NAL unit in a piece: where it begins after its start code, where it ends, its kind, and whether a picture begins with it.
+@derive(Copy)
+struct Unit { from: u64, to: u64, kind: u8, first: bool }
+fn units(p: [u8]) -> Vec<Unit> {
+    let v: Vec<Unit> = []
+    let (i, n) = (0u64, p.len())
+    let from: u64 = n
+    while i + 2 < n {
+        // No start code ends at a byte above one, so most of the bytes need no look.
+        if p[i + 2] > 1 { i += 3; continue }
+        if p[i] != 0 || p[i + 1] != 0 || p[i + 2] != 1 { i += 1; continue }
+        if from < i { v.push(unit(p, from, i)) }
+        from = i + 3
+        i += 3
+    }
+    if from < n { v.push(unit(p, from, n)) }
+    v
+}
+fn unit(p: [u8], from: u64, to: u64) -> Unit {
+    let end = to
+    while end > from + 1 && p[end - 1] == 0 { end -= 1 }
+    let kind = p[from] & 31
+    Unit { from, to: end, kind, first: (kind == 1 || kind == 5) && end > from + 1 && p[from + 1] >= 128 }
+}
+
+pub struct Film {
+    w: u32
+    h: u32
+    num: u64
+    den: u64
+    sps: Vec<u8>
+    pps: Vec<u8>
+    /// Bytes of each picture, and which can be shown without another one.
+    sizes: Vec<u64>
+    keys: Vec<u64>
+    /// Turns false when a piece needs other settings than the first. One head cannot describe both.
+    pub fits: bool
+    sound: Option<Sound>
+    /// Pieces of sound and pictures that are written.
+    heard: u64
+    shown: u64
+}
+/// What a finished sound file says about itself.
+struct Sound { track: Vec<u8>, ms: u64, sizes: Vec<u64>, places: Vec<u64>, times: Vec<i64>, rate: u64 }
+
+pub fn Film.new(w: u32, h: u32, num: u64, den: u64) -> Film { Film { w, h, num, den, sps: [], pps: [], sizes: [], keys: [], fits: true, sound: .None, heard: 0, shown: 0 } }
+/// Notes the pictures of the next piece.
+pub fn Film.add(mut f: Film, p: [u8]) {
+    let waiting: u64 = 0
+    for u in units(p) {
+        let n = u.to - u.from
+        if u.kind == 9 { continue }
+        if u.kind == 7 || u.kind == 8 {
+            let own = p[u.from..u.to]
+            let known = if u.kind == 7 { f.sps[0..] } else { f.pps[0..] }
+            if known.len() == 0 { let v: Vec<u8> = []; append(mut v, own); if u.kind == 7 { f.sps = v } else { f.pps = v } } else if known != own { f.fits = false }
+            continue
+        }
+        if u.kind != 1 && u.kind != 5 { waiting += n + 4; continue }
+        if u.first { f.sizes.push(waiting + n + 4); if u.kind == 5 { f.keys.push(f.sizes.len()) } } else if f.sizes.len() > 0 { let k = f.sizes.len() - 1; f.sizes[k] += waiting + n + 4 }
+        waiting = 0
+    }
+}
+/// When picture `i` begins, in 90000ths of a second.
+fn Film.time(f: Film, i: u64) -> u64 { (i * 90000 * f.den + f.num / 2) / f.num }
+
+/// Everything before the data. `sound` is the finished sound file, or nothing. Gives nothing when that file is not as expected.
+pub fn Film.head(mut f: Film, sound: [u8]) -> Option<Vec<u8>> {
+    if !f.fits || f.sizes.len() == 0 || f.sps.len() < 4 { return .None }
+    if sound.len() > 0 { let s = Sound.read(sound); if s is .None { return .None }; f.sound = s }
+    let all: u64 = 16
+    for n in f.sizes { all += n }
+    if f.sound is .Some(s) { for n in s.sizes { all += n } }
+    if all > 4200000000 { return .None }
+    // The places of the data depend on how long the index is, and that not on the places.
+    let long = f.index(0).len()
+    let out = f.index(long + 8)
+    let b = Boxes { out: [], open: [] }
+    b.word(all - 8); b.text("mdat")
+    out.append_copy(b.out)
+    .Some(move out)
+}
+/// The data of a piece, with the sound that belongs in between. The pieces come in the same order as for `add`.
+pub fn Film.body(mut f: Film, p: [u8], sound: [u8], mut out: Vec<u8>) {
+    let b = Boxes { out: [], open: [] }
+    let noted = false
+    for u in units(p) {
+        if u.kind == 7 || u.kind == 8 || u.kind == 9 { continue }
+        // A picture begins with its first unit, or with a note in front of it.
+        let own = u.kind == 1 || u.kind == 5
+        if !noted && (!own || u.first) { f.hear(f.shown, sound, mut b.out); f.shown += 1 }
+        noted = !own
+        b.word(u.to - u.from)
+        append(mut b.out, p[u.from..u.to])
+    }
+    out.append_copy(b.out)
+}
+/// The sound after the last picture.
+pub fn Film.tail(mut f: Film, sound: [u8], mut out: Vec<u8>) { f.hear(f.sizes.len(), sound, mut out) }
+/// Is piece of sound `k` heard before picture `i`?
+fn Film.before(f: Film, s: Sound, k: u64, i: u64) -> bool { i >= f.sizes.len() || s.times[k] * 90000 < (f.time(i) * s.rate).to_i64() }
+fn Film.hear(mut f: Film, i: u64, sound: [u8], mut out: Vec<u8>) {
+    let k = f.heard
+    if f.sound is .Some(s) { while k < s.sizes.len() && f.before(s, k, i) { append(mut out, sound[s.places[k]..s.places[k] + s.sizes[k]]); k += 1 } }
+    f.heard = k
+}
+
+/// Boxes in boxes. The size of one is filled in when it ends.
+struct Boxes { out: Vec<u8>, open: Vec<u64> }
+fn Boxes.word(mut b: Boxes, v: u64) { for k in 0..4u32 { b.out.push(((v >> (24 - k * 8)) & 255).to_u8()) } }
+fn Boxes.half(mut b: Boxes, v: u64) { b.out.push(((v >> 8) & 255).to_u8()); b.out.push((v & 255).to_u8()) }
+fn Boxes.text(mut b: Boxes, s: str) { for i in 0..s.len() { b.out.push(s.byte(i)) } }
+fn Boxes.words(mut b: Boxes, v: [u64]) { for x in v { b.word(x) } }
+fn Boxes.start(mut b: Boxes, name: str) { b.open.push(b.out.len()); b.word(0); b.text(name) }
+fn Boxes.stop(mut b: Boxes) { let at = b.open.pop() ?? 0; let n = b.out.len() - at; for k in 0..4u32 { b.out[at + k.to_u64()] = ((n >> (24 - k * 8)) & 255).to_u8() } }
+/// A box of numbers and nothing else.
+fn Boxes.plain(mut b: Boxes, name: str, v: [u64]) { b.start(name); b.words(v); b.stop() }
+priv const EVEN: [u64; 9] = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000]
+
+fn Film.index(f: Film, from: u64) -> Vec<u8> {
+    let n = f.sizes.len()
+    let long = f.time(n)
+    let ms = (long + 89) / 90
+    let both = if f.sound is .Some(s) { std.num.max(ms, s.ms) } else { ms }
+    let b = Boxes { out: [], open: [] }
+    b.start("ftyp"); b.text("isom"); b.word(512); b.text("isomiso2avc1mp41"); b.stop()
+    b.start("moov")
+    b.start("mvhd"); b.words([0, 0, 0, 1000, both, 0x10000, 0x1000000, 0, 0]); b.words(EVEN); b.words([0, 0, 0, 0, 0, 0, if f.sound is .Some(_) { 3 } else { 2 }]); b.stop()
+    b.start("trak")
+    b.start("tkhd"); b.words([3, 0, 0, 1, 0, ms, 0, 0, 0, 0]); b.words(EVEN); b.words([f.w.to_u64() << 16, f.h.to_u64() << 16]); b.stop()
+    b.start("edts"); b.plain("elst", [0, 1, ms, 0, 0x10000]); b.stop()
+    b.start("mdia")
+    b.plain("mdhd", [0, 0, 0, 90000, long, 0x55c40000])
+    b.start("hdlr"); b.words([0, 0]); b.text("vide"); b.words([0, 0, 0]); b.text("VideoHandler"); b.out.push(0); b.stop()
+    b.start("minf")
+    b.plain("vmhd", [1, 0, 0])
+    b.start("dinf"); b.start("dref"); b.words([0, 1]); b.plain("url ", [1]); b.stop(); b.stop()
+    b.start("stbl")
+    f.describe(mut b, long)
+    // Runs of pictures that last equally long.
+    let runs: Vec<u64> = []
+    for i in 0..n {
+        let d = f.time(i + 1) - f.time(i)
+        let k = runs.len()
+        if k > 0 && runs[k - 1] == d { runs[k - 2] += 1 } else { runs.push(1); runs.push(d) }
+    }
+    b.start("stts"); b.words([0, runs.len() / 2]); b.words(runs); b.stop()
+    b.start("stss"); b.words([0, f.keys.len()]); b.words(f.keys); b.stop()
+    b.plain("stsc", [0, 1, 1, 1, 1])
+    b.start("stsz"); b.words([0, 0, n]); b.words(f.sizes); b.stop()
+    // Every picture is a chunk, and so is all sound between two of them.
+    let (at, k) = (from, 0u64)
+    let chunks: Vec<u64> = []
+    let sound: Vec<u64> = []
+    let many: Vec<u64> = []
+    for i in 0..n + 1 {
+        if f.sound is .Some(s) {
+            let (first, here) = (k, at)
+            while k < s.sizes.len() && f.before(s, k, i) { at += s.sizes[k]; k += 1 }
+            if k > first { sound.push(here); let m = many.len(); if m == 0 || many[m - 2] != k - first { many.push(sound.len()); many.push(k - first); many.push(1) } }
+        }
+        if i < n { chunks.push(at); at += f.sizes[i] }
+    }
+    b.start("stco"); b.words([0, n]); b.words(chunks); b.stop()
+    b.stop(); b.stop(); b.stop(); b.stop()
+    if f.sound is .Some(s) { s.write(mut b, sound, many) }
+    b.sign()
+    b.stop()
+    b.out
+}
+/// Who made the file.
+fn Boxes.sign(mut b: Boxes) {
+    b.start("udta"); b.start("meta"); b.word(0)
+    b.start("hdlr"); b.words([0, 0]); b.text("mdirappl"); b.words([0, 0]); b.out.push(0); b.stop()
+    b.start("ilst"); b.open.push(b.out.len()); b.word(0); b.out.push(0xa9); b.text("too"); b.start("data"); b.words([1, 0]); b.text("bloodmotion"); b.stop(); b.stop(); b.stop(); b.stop(); b.stop()
+}
+/// The sound file of AAC frames with their ADTS heads, 48000 times a second and in two channels, as `ffmpeg -c copy` makes it.
+/// The first frame only fills the decoder: it stands before zero. The last ends with the sound, after `n` values.
+pub fn sound_file(frames: [u8], n: u64) -> Vec<u8> {
+    let (sizes, bits, at): (Vec<u64>, u64, u64) = ([], 0, 0)
+    let b = Boxes { out: [], open: [] }
+    b.start("ftyp"); b.text("M4A "); b.word(512); b.text("M4A isomiso2"); b.stop()
+    b.start("free"); b.stop()
+    b.start("mdat")
+    let from = b.out.len()
+    while at + 7 <= frames.len() {
+        let size = (frames[at + 3].to_u64() & 3) << 11 | frames[at + 4].to_u64() << 3 | frames[at + 5].to_u64() >> 5
+        if size < 7 || at + size > frames.len() { break }
+        append(mut b.out, frames[at + 7..at + size])
+        sizes.push(size - 7)
+        bits += (size - 7) * 8
+        at += size
+    }
+    b.stop()
+    let (count, all) = (sizes.len(), n + 1024)
+    let ms = (n + 47) / 48
+    let rate = bits * 48000 / all
+    b.start("moov")
+    b.start("mvhd"); b.words([0, 0, 0, 1000, ms, 0x10000, 0x1000000, 0, 0]); b.words(EVEN); b.words([0, 0, 0, 0, 0, 0, 2]); b.stop()
+    b.start("trak")
+    b.start("tkhd"); b.words([3, 0, 0, 1, 0, ms, 0, 0, 1, 0x1000000]); b.words(EVEN); b.words([0, 0]); b.stop()
+    b.start("edts"); b.plain("elst", [0, 1, (all + 47) / 48 - 22, 1024, 0x10000]); b.stop()
+    b.start("mdia")
+    b.plain("mdhd", [0, 0, 0, 48000, all, 0x55c40000])
+    b.start("hdlr"); b.words([0, 0]); b.text("soun"); b.words([0, 0, 0]); b.text("SoundHandler"); b.out.push(0); b.stop()
+    b.start("minf")
+    b.plain("smhd", [0, 0])
+    b.start("dinf"); b.start("dref"); b.words([0, 1]); b.plain("url ", [1]); b.stop(); b.stop()
+    b.start("stbl")
+    b.start("stsd"); b.words([0, 1])
+    b.start("mp4a"); b.words([0, 1, 0, 0, 0x20010, 0, 48000 << 16])
+    b.start("esds"); b.words([0, 0x03808080, 0x22000100, 0x04808080, 0x14401500]); b.half(0); b.words([std.num.max(rate, 192000u64), rate, 0x05808080, 0x02119006, 0x80808001]); b.out.push(2); b.stop()
+    b.stop(); b.stop()
+    let before = std.num.max(count, 1u64) * 1024 - 1024
+    let last = if all > before { all - before } else { 0 }
+    if last == 1024 || count < 2 { b.plain("stts", [0, 1, count, 1024]) } else { b.plain("stts", [0, 2, count - 1, 1024, 1, last]) }
+    b.plain("stsc", [0, 1, 1, count, 1])
+    b.start("stsz"); b.words([0, 0, count]); b.words(sizes); b.stop()
+    b.plain("stco", [0, 1, from])
+    b.start("sgpd"); b.word(0x1000000); b.text("roll"); b.words([2, 1]); b.half(0xffff); b.stop()
+    b.start("sbgp"); b.word(0); b.text("roll"); b.words([1, count, 1]); b.stop()
+    b.stop(); b.stop(); b.stop(); b.stop()
+    b.sign()
+    b.stop()
+    b.out
+}
+/// What a decoder has to know before the first picture.
+fn Film.describe(f: Film, mut b: Boxes, long: u64) {
+    b.start("stsd"); b.words([0, 1])
+    b.start("avc1"); b.words([0, 1, 0, 0, 0, 0]); b.half(f.w.to_u64()); b.half(f.h.to_u64()); b.words([0x480000, 0x480000, 0]); b.half(1)
+    for i in 0..8 { b.word(0) }
+    b.half(24); b.half(0xffff)
+    b.start("avcC"); for v in [1u8, f.sps[1], f.sps[2], f.sps[3], 0xff, 0xe1] { b.out.push(v) }
+    b.half(f.sps.len()); b.out.append_copy(f.sps); b.out.push(1); b.half(f.pps.len()); b.out.append_copy(f.pps)
+    if f.sps[1] != 66 && f.sps[1] != 77 && f.sps[1] != 88 { let (c, l, h) = colours_in(f.sps); for v in [0xfc | c, 0xf8 | l, 0xf8 | h, 0] { b.out.push(v) } }
+    b.stop()
+    b.start("colr"); b.text("nclx"); b.half(1); b.half(1); b.half(1); b.out.push(0); b.stop()
+    let all: u64 = 0
+    for n in f.sizes { all += n }
+    let rate = std.num.min(0xffffffffu64, all * 8 * 90000 / std.num.max(1u64, long))
+    b.plain("btrt", [0, rate, rate])
+    b.stop(); b.stop()
+}
+/// How the colours lie, and the bits of a number beyond eight, from the settings of a stream of the higher profiles.
+fn colours_in(sps: [u8]) -> (u8, u8, u8) {
+    let r = Reader { b: [], at: 32 }
+    append(mut r.b, sps)
+    let _ = r.number()
+    let c = r.number()
+    if c == 3 { let _ = r.bit() }
+    let l = r.number()
+    (c.to_u8(), l.to_u8(), r.number().to_u8())
+}
+/// Reads single bits.
+struct Reader { b: Vec<u8>, at: u64 }
+fn Reader.bit(mut r: Reader) -> u32 { let k = r.at; r.at += 1; if k / 8 >= r.b.len() { return 1 }; (r.b[k / 8].to_u32() >> (7 - (k % 8).to_u32())) & 1 }
+fn Reader.number(mut r: Reader) -> u32 {
+    let n: u32 = 0
+    while n < 31 && r.bit() == 0 { n += 1 }
+    let v: u32 = 1
+    for i in 0..n { v = v * 2 + r.bit() }
+    v - 1
+}
+
+fn word_at(b: [u8], at: u64) -> u64 { if at + 4 > b.len() { return 0 }; (b[at].to_u64() << 24) | (b[at + 1].to_u64() << 16) | (b[at + 2].to_u64() << 8) | b[at + 3].to_u64() }
+/// The box called `name` among those from `from` to `to`: where its content begins and ends.
+fn box_in(b: [u8], from: u64, to: u64, name: str) -> Option<(u64, u64)> {
+    let at = from
+    while at + 8 <= to {
+        let n = word_at(b, at)
+        if n < 8 || at + n > to { return .None }
+        if b[at + 4] == name.byte(0) && b[at + 5] == name.byte(1) && b[at + 6] == name.byte(2) && b[at + 7] == name.byte(3) { return .Some((at + 8, at + n)) }
+        at += n
+    }
+    .None
+}
+fn box_at(b: [u8], path: [str]) -> Option<(u64, u64)> {
+    let (from, to) = (0u64, b.len())
+    for name in path { let .Some(x) = box_in(b, from, to, name) else { return .None }; from = x.0; to = x.1 }
+    .Some((from, to))
+}
+fn Sound.read(b: [u8]) -> Option<Sound> {
+    let .Some(track) = box_at(b, ["moov", "trak"]) else { return .None }
+    let t: Vec<u8> = []
+    append(mut t, b[track.0..track.1])
+    let .Some(head) = box_at(t, ["tkhd"]) else { return .None }
+    let .Some(clock) = box_at(t, ["mdia", "mdhd"]) else { return .None }
+    let .Some(stbl) = box_at(t, ["mdia", "minf", "stbl"]) else { return .None }
+    let .Some(runs) = box_in(t, stbl.0, stbl.1, "stts") else { return .None }
+    let .Some(many) = box_in(t, stbl.0, stbl.1, "stsc") else { return .None }
+    let .Some(size) = box_in(t, stbl.0, stbl.1, "stsz") else { return .None }
+    let .Some(place) = box_in(t, stbl.0, stbl.1, "stco") else { return .None }
+    let early: i64 = if box_at(t, ["edts", "elst"]) is .Some(e) { word_at(t, e.0 + 12).to_i64() } else { 0 }
+    let s = Sound { track: [], ms: word_at(t, head.0 + 20), sizes: [], places: [], times: [], rate: word_at(t, clock.0 + 12) }
+    // Files this program makes have no 64 bit times and a size for every piece.
+    if t[head.0] != 0 || t[clock.0] != 0 || s.rate == 0 || word_at(t, size.0 + 4) != 0 { return .None }
+    for i in 0..word_at(t, size.0 + 8) { s.sizes.push(word_at(t, size.0 + 12 + i * 4)) }
+    let when = 0 - early
+    for i in 0..word_at(t, runs.0 + 4) { for k in 0..word_at(t, runs.0 + 8 + i * 8) { s.times.push(when); when += word_at(t, runs.0 + 12 + i * 8).to_i64() } }
+    let (row, rows) = (0u64, word_at(t, many.0 + 4))
+    for c in 0..word_at(t, place.0 + 4) {
+        while row + 1 < rows && word_at(t, many.0 + 8 + (row + 1) * 12) <= c + 1 { row += 1 }
+        let at = word_at(t, place.0 + 8 + c * 4)
+        for k in 0..word_at(t, many.0 + 12 + row * 12) { let i = s.places.len(); if i >= s.sizes.len() { break }; s.places.push(at); at += s.sizes[i] }
+        if at > b.len() { return .None }
+    }
+    if s.places.len() != s.sizes.len() || s.times.len() != s.sizes.len() { return .None }
+    s.track = move t
+    .Some(move s)
+}
+/// The track as it was, as the second one of the film and with new places.
+fn Sound.write(s: Sound, mut b: Boxes, places: [u64], many: [u64]) { b.start("trak"); s.carry(mut b, 0, s.track.len(), places, many); b.stop() }
+fn Sound.carry(s: Sound, mut b: Boxes, from: u64, to: u64, places: [u64], many: [u64]) {
+    let at = from
+    while at + 8 <= to {
+        let n = word_at(s.track, at)
+        if n < 8 || at + n > to { return }
+        let four: Vec<u8> = []
+        append(mut four, s.track[at + 4..at + 8])
+        let name = std.text.from_utf8(four) ?? ""
+        match name {
+            "mdia" | "minf" | "stbl" => { b.start(name); s.carry(mut b, at + 8, at + n, places, many); b.stop() }
+            "stsc" => { b.start(name); b.words([0, many.len() / 3]); b.words(many); b.stop() }
+            "stco" => { b.start(name); b.words([0, places.len()]); b.words(places); b.stop() }
+            _ => { let to = b.out.len(); append(mut b.out, s.track[at..at + n]); if name == "tkhd" { b.out[to + 23] = 2 } }
+        }
+        at += n
+    }
+}
+
+test "a film file of two pieces" {
+    let c = Coder.new(64, 48, 30000, 1001, Taste { crf: 28.0 })
+    let (p, q): (Vec<u8>, Vec<u8>) = ([], [])
+    let px: Vec<u8> = Vec.filled<u8>(64 * 48 * 3 / 2, 90)
+    for n in 0..3u64 { px[n * 100] = 200; c.add(px, [], mut p) }
+    c.restart()
+    c.add(px, [], mut q)
+    let f = Film.new(64, 48, 30000, 1001)
+    f.add(p); f.add(q)
+    assert f.fits && f.sizes.len() == 4 && f.keys == [1u64, 4]
+    let .Some(out) = f.head([]) else { assert false; return }
+    f.body(p, [], mut out); f.body(q, [], mut out); f.tail([], mut out)
+    // Every box ends where the next begins, and the index comes before the data.
+    let .Some(moov) = box_at(out, ["moov"]) else { assert false; return }
+    let .Some(mdat) = box_at(out, ["mdat"]) else { assert false; return }
+    assert moov.1 < mdat.0 && mdat.1 == out.len()
+    let .Some(stco) = box_at(out, ["moov", "trak", "mdia", "minf", "stbl", "stco"]) else { assert false; return }
+    let .Some(stts) = box_at(out, ["moov", "trak", "mdia", "minf", "stbl", "stts"]) else { assert false; return }
+    assert word_at(out, stts.0 + 4) == 1 && word_at(out, stts.0 + 8) == 4 && word_at(out, stts.0 + 12) == 3003
+    // Each place points to a length in front of a picture that ends where the next begins.
+    for i in 0..4u64 {
+        let at = word_at(out, stco.0 + 8 + i * 4)
+        assert word_at(out, at) + 4 == f.sizes[i] && out[at + 4] & 31 == (if i % 3 == 0 { 5u8 } else { 1u8 })
+    }
+    // Another size cannot share the head.
+    let other = Coder.new(80, 48, 30, 1, Taste { crf: 28.0 })
+    let r: Vec<u8> = []
+    other.add(Vec.filled<u8>(80 * 48 * 3 / 2, 90), [], mut r)
+    f.add(r)
+    assert !f.fits
+}
+test "a sound file is read as it was written" {
+    // Frames of 9, 10, 11 and 12 bytes with their heads, for 2500 values.
+    let v: Vec<u8> = []
+    for k in 0..4u64 { append(mut v, [0xffu8, 0xf1, 0x4c, 0x80, 1, ((k + 1) << 5).to_u8(), 0xfc]); for i in 0..k + 2 { v.push((k * 16 + i).to_u8()) } }
+    let out = sound_file(v, 2500)
+    let .Some(s) = Sound.read(out) else { assert false; return }
+    assert s.sizes == [2u64, 3, 4, 5] && s.times == [-1024i64, 0, 1024, 2048] && s.rate == 48000 && s.ms == 53
+    for k in 0..4u64 { assert out[s.places[k]].to_u64() == k * 16 }
+    let .Some(runs) = box_at(out, ["moov", "trak", "mdia", "minf", "stbl", "stts"]) else { assert false; return }
+    assert word_at(out, runs.0 + 4) == 2 && word_at(out, runs.0 + 16) == 1 && word_at(out, runs.0 + 20) == 452
+}
+test "where units begin and end" {
+    let s = [0u8, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x65, 0x88, 0, 0, 0, 1, 0x41, 0x9a, 5]
+    let u = units(s)
+    assert u.len() == 3 && u[0].kind == 7 && u[1].kind == 5 && u[1].first && u[1].to - u[1].from == 2 && u[2].kind == 1 && u[2].to == s.len()
+    // High 4:4:4 with eight bits: the number of the settings, then 3, a flag, and two zeros.
+    assert colours_in([0x67u8, 244, 0, 40, 0b10010001, 0b11000000]) == (3u8, 0u8, 0u8)
+}

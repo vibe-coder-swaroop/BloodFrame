@@ -261,7 +261,7 @@ priv fn load_active_config(
 
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--export-seq DIR] [--seq-fmt png|bmp|ppm|qoi] [--doctor | --check-json | --review-frames | --info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
+        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--export-seq DIR] [--seq-fmt png|bmp|ppm|qoi] [--pure-mp4 OUT.mp4] [--pure-qp 12..51] [--doctor | --check-json | --review-frames | --info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n  note: --pure-mp4 writes a video-only Constrained Baseline draft MP4 without FFmpeg (use render.sh / render_parallel.sh for final libx264 masters with audio).\n",
     )?
 }
 
@@ -298,6 +298,8 @@ pub fn main() fails {
         let range_spec = ""
         let export_seq_dir = ""
         let seq_fmt = "png"
+        let pure_mp4_out = ""
+        let pure_qp: f32 = 24.0f32
 
         let i: u64 = 0
         // Optional BUILD_PLAN Phase 0 friendly subcommands: render, still, list.
@@ -374,6 +376,19 @@ pub fn main() fails {
                 i = i + 2
             } else if a == "--seq-fmt" && i + 1 < args.len() {
                 seq_fmt = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--pure-mp4" && i + 1 < args.len() {
+                pure_mp4_out = args[i + 1].clone()
+                if pure_mp4_out.is_empty() {
+                    fail CliError { msg: "--pure-mp4 output path must not be empty" }
+                }
+                i = i + 2
+            } else if a == "--pure-qp" && i + 1 < args.len() {
+                let qp_f = parse_f64_field(args[i + 1], "--pure-qp")?
+                if qp_f < 12.0 || qp_f > 51.0 {
+                    fail CliError { msg: "--pure-qp must be between 12 and 51" }
+                }
+                pure_qp = qp_f.to_f32()
                 i = i + 2
             } else if a == "--text-manifest" && i + 1 < args.len() {
                 mode = "text_manifest"
@@ -800,6 +815,44 @@ pub fn main() fails {
             }
             report.push("\n  ]\n}\n")
             std.sys.write_text(out_path, report)?
+            return
+        }
+
+        if !pure_mp4_out.is_empty() {
+            if !export_seq_dir.is_empty() {
+                fail CliError { msg: "cannot combine --pure-mp4 and --export-seq in one invocation" }
+            }
+            let enc = pure_mp4_new(cfg.width, cfg.height, tb.num(), tb.den(), pure_qp)?
+            if mode == "frame" {
+                if single_frame >= total {
+                    fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
+                }
+                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas)
+                let yuv = provide { std.tasks.PoolTasks } { canvas_to_i420_parallel(canvas) }
+                pure_mp4_push_i420(mut enc, yuv)?
+            } else if mode == "range" {
+                let spec = parse_range(range_spec)?
+                let end = std.num.min(spec.end, total)
+                let n = spec.start
+                while n < end {
+                    render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                    let yuv = provide { std.tasks.PoolTasks } { canvas_to_i420_parallel(canvas) }
+                    pure_mp4_push_i420(mut enc, yuv)?
+                    n = n + spec.step
+                }
+            } else {
+                let step = std.num.max(1, cfg.output.every_nth_frame)
+                let n: u64 = 0
+                while n < total {
+                    render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                    let yuv = provide { std.tasks.PoolTasks } { canvas_to_i420_parallel(canvas) }
+                    pure_mp4_push_i420(mut enc, yuv)?
+                    n = n + step
+                }
+            }
+            let nframes = enc.frame_count
+            let nbytes = write_pure_mp4_file(mut enc, pure_mp4_out)?
+            std.sys.Stdio.write_out("wrote pure MP4 ${pure_mp4_out} (${nframes} frames, ${cfg.width}x${cfg.height}, ${nbytes} bytes, video-only draft H.264)\n")?
             return
         }
 
