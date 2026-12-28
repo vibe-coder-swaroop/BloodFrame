@@ -1,0 +1,305 @@
+// Derived from bikinmotion/bloodmotion (media/mp4.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.media` to `engine.mp4_probe`, Pipe test removed,
+// and `head_of_bytes` added for zero-ffprobe in-memory probing (zero C FFI).
+
+/// The head of an MP4 file, read here. Starting ffprobe takes longer than drawing several frames, and most clips are of one kind:
+/// H.264 with 8 bits and halved colors, one stretch of time, not turned. What is not of that kind is left to ffprobe.
+namespace engine.mp4_probe
+
+priv fn be16(b: [u8], i: u64) -> u64 { if i + 2 > b.len() { return 0 }; (b[i].to_u64() << 8) | b[i + 1].to_u64() }
+priv fn be32(b: [u8], i: u64) -> u64 { (be16(b, i) << 16) | be16(b, i + 2) }
+priv fn be64(b: [u8], i: u64) -> u64 { (be32(b, i) << 32) | be32(b, i + 4) }
+/// The four letters of a box as a number.
+priv fn word_of(s: str) -> u64 { let v = 0u64; for i in 0..4u64 { v = (v << 8) | s.byte(i).to_u64() }; v }
+
+/// A stretch of a file's head: what is inside a box.
+@derive(Copy)
+priv struct Room { from: u64, to: u64 }
+/// The boxes inside a stretch, by name.
+priv fn boxes_of(b: [u8], r: Room) -> Vec<(u64, Room)> {
+    let out: Vec<(u64, Room)> = []
+    let at = r.from
+    while at + 8 <= r.to {
+        let (n, name, head) = (be32(b, at), be32(b, at + 4), 8u64)
+        if n == 1 { n = be64(b, at + 8); head = 16 } else if n == 0 { n = r.to - at }
+        if n < head || n > r.to - at { break }
+        out.push((name, Room { from: at + head, to: at + n }))
+        at += n
+    }
+    out
+}
+priv fn box_in(b: [u8], r: Room, name: str) -> Option<Room> { let w = word_of(name); for x in boxes_of(b, r) { if x.0 == w { return .Some(x.1) } }; .None }
+
+/// The box that says how a film is stored. Nothing for a file that is written in pieces, or is no MP4.
+priv fn moov_of(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let f = (try std.sys.Fs.open(path, .Read)).ok()?
+    let got = moov_in(f)
+    let _ = (try std.sys.Fs.close(move f)).ok()
+    got
+}
+priv fn moov_in(f: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let all = (try std.sys.Fs.size(f)).ok()?
+    let (at, first) = (0u64, true)
+    while at + 8 <= all {
+        let head = std.bytes.Bytes.new()
+        let _ = (try std.sys.Fs.read_at(f, at, 16, mut head)).ok()?
+        let (n, name, skip) = (be32(head.view_of(), 0), be32(head.view_of(), 4), 8u64)
+        if n == 1 { n = be64(head.view_of(), 8); skip = 16 } else if n == 0 { n = all - at }
+        if n < skip || n > all - at || (first && name != word_of("ftyp")) || name == word_of("moof") { return .None }
+        if name == word_of("moov") {
+            if n > 100000000 { return .None }
+            let b = std.bytes.Bytes.new()
+            let got = (try std.sys.Fs.read_at(f, at + skip, n - skip, mut b)).ok()?
+            return if got == n - skip { .Some(b.into_vec()) } else { .None }
+        }
+        first = false
+        at += n
+    }
+    .None
+}
+
+/// Whether a 3 x 3 matrix leaves everything where it is.
+priv fn stays(b: [u8], at: u64) -> bool {
+    for i in 0..9u64 { if be32(b, at + i * 4) != (if i == 8 { 0x40000000u64 } else if i % 4 == 0 { 0x10000u64 } else { 0u64 }) { return false } }
+    true
+}
+/// `a * b / c`, rounded to the nearest.
+priv fn scaled(a: u64, b: u64, c: u64) -> u64 { a / c * b + (a % c * b + c / 2) / c }
+
+/// When a track starts and how long it lasts, in its own units.
+priv struct Span { scale: u64, start: u64, long: u64, skip: u64, edited: bool }
+/// Reads the clock of a track. Nothing when it is cut into several stretches or runs at another speed.
+priv fn span_of(b: [u8], trak: Room, mdia: Room, film_scale: u64) -> Option<Span> {
+    let m = box_in(b, mdia, "mdhd")?
+    let wide = b[m.from] == 1
+    let s = Span { scale: be32(b, m.from + if wide { 20 } else { 12 }), start: 0, long: if wide { be64(b, m.from + 24) } else { be32(b, m.from + 16) }, skip: 0, edited: false }
+    if s.scale == 0 || s.long == 0 || s.long > 0xffffffffffff { return .None }
+    let .Some(edts) = box_in(b, trak, "edts") else { return .Some(s) }
+    let .Some(e) = box_in(b, edts, "elst") else { return .Some(s) }
+    let (big, n) = (b[e.from] == 1, be32(b, e.from + 4))
+    let (at, sum) = (e.from + 8, 0u64)
+    if n > 16 || at + n * if big { 20 } else { 12 } > e.to { return .None }
+    for i in 0..n {
+        let long = if big { be64(b, at) } else { be32(b, at) }
+        let time = if big { be64(b, at + 8) } else { be32(b, at + 4) }
+        if be32(b, at + if big { 16 } else { 8 }) != 0x10000 || long == 0 || long > 0xffffffffffff { return .None }
+        let empty = time == if big { 0xffffffffffffffffu64 } else { 0xffffffffu64 }
+        if empty { if s.edited { return .None }; s.start += scaled(long, s.scale, film_scale) }
+        else {
+            if s.edited || time > 0x7fffffff { return .None }
+            s.edited = true
+            s.skip = time
+            s.long = std.num.min(s.long, s.start + scaled(long, s.scale, film_scale))
+        }
+        at += if big { 20 } else { 12 }
+    }
+    if n > 0 && !s.edited { return .None }
+    .Some(s)
+}
+
+/// Bits of a header, from the highest on. What lies past the end reads as zero.
+priv struct Reader { b: Vec<u8>, at: u64 }
+priv fn Reader.bit(mut r: Reader) -> u32 { let k = r.at / 8; let v = if k < r.b.len() { (r.b[k].to_u32() >> (7 - r.at % 8).to_u32()) & 1 } else { 0 }; r.at += 1; v }
+priv fn Reader.bits(mut r: Reader, n: u32) -> u32 { let v = 0u32; for _ in 0..n { v = (v << 1) | r.bit() }; v }
+priv fn Reader.ue(mut r: Reader) -> u32 { let n = 0u32; while r.bit() == 0 && n < 31 && r.at < r.b.len() * 8 { n += 1 }; (1u32 << n) - 1 + r.bits(n) }
+priv fn Reader.se(mut r: Reader) -> i32 { let v = r.ue().to_i32(); if v % 2 == 1 { (v + 1) / 2 } else { 0 - v / 2 } }
+/// What the encoder says about its pictures.
+priv struct Sps { w: u32, h: u32, plain: bool, sar: (u32, u32), full: i32, matrix: i32 }
+priv const SHAPES: [(u32, u32); 17] = [(0, 0), (1, 1), (12, 11), (10, 11), (16, 11), (40, 33), (24, 11), (20, 11), (32, 11), (80, 33), (18, 11), (15, 11), (64, 33), (160, 99), (4, 3), (3, 2), (2, 1)]
+priv fn sps_of(nal: [u8]) -> Sps {
+    let v: Vec<u8> = []
+    // A 3 after two zeros only keeps apart what would look like a mark.
+    for i in 1..nal.len() { if !(nal[i] == 3 && i > 2 && nal[i - 1] == 0 && nal[i - 2] == 0) { v.push(nal[i]) } }
+    let r = Reader { b: move v, at: 0 }
+    let kind = r.bits(8)
+    let _ = r.bits(16)
+    let _ = r.ue()
+    let (chroma, deep) = (1u32, 0u32)
+    if kind == 100 || kind == 110 || kind == 122 || kind == 244 || kind == 44 || kind == 83 || kind == 86 || kind == 118 || kind == 128 || kind == 138 || kind == 139 || kind == 134 || kind == 135 {
+        chroma = r.ue()
+        if chroma == 3 { deep += r.bit() }
+        deep += r.ue() + r.ue()
+        let _ = r.bit()
+        if r.bit() == 1 {
+            for i in 0..if chroma == 3 { 12u32 } else { 8u32 } {
+                if r.bit() == 0 { continue }
+                let (last, next) = (8i32, 8i32)
+                for _ in 0..if i < 6 { 16u32 } else { 64u32 } { if next != 0 { next = (last + r.se() + 256) % 256 }; if next != 0 { last = next } }
+            }
+        }
+    }
+    let _ = r.ue()
+    let order = r.ue()
+    if order == 0 { let _ = r.ue() } else if order == 1 {
+        let _ = r.bit()
+        let _ = r.se()
+        let _ = r.se()
+        for _ in 0..std.num.min(255u32, r.ue()) { let _ = r.se() }
+    }
+    let _ = r.ue()
+    let _ = r.bit()
+    let (across, down, whole) = (r.ue() + 1, r.ue() + 1, r.bit())
+    if whole == 0 { let _ = r.bit() }
+    let _ = r.bit()
+    let (w, h) = (across * 16, (2 - whole) * down * 16)
+    if r.bit() == 1 {
+        let (left, right, top, bottom) = (r.ue(), r.ue(), r.ue(), r.ue())
+        w -= std.num.min(w, 2 * (left + right))
+        h -= std.num.min(h, 2 * (2 - whole) * (top + bottom))
+    }
+    let s = Sps { w, h, plain: chroma == 1 && deep == 0, sar: (0, 0), full: -1, matrix: -1 }
+    if r.bit() == 1 {
+        if r.bit() == 1 { let k = r.bits(8); s.sar = if k == 255 { (r.bits(16), r.bits(16)) } else if k < 17 { SHAPES[k.to_u64()] } else { (0, 0) } }
+        if r.bit() == 1 { let _ = r.bit() }
+        if r.bit() == 1 {
+            let _ = r.bits(3)
+            s.full = r.bit().to_i32()
+            if r.bit() == 1 { let _ = r.bits(16); s.matrix = r.bits(8).to_i32() }
+        }
+    }
+    s
+}
+priv fn matrix_name(k: i32) -> str { match k { 1 => "bt709", 4 => "fcc", 5 => "bt470bg", 6 => "smpte170m", 7 => "smpte240m", 9 => "bt2020nc", 10 => "bt2020c", _ => "unknown" } }
+/// Millionths, the way ffprobe writes a time.
+priv fn seconds_of(n: u64, scale: u64) -> str {
+    let us = std.f64.floor(n.to_f64() * (1.0 / scale.to_f64()) * 1000000.0 + 0.5).to_u64()
+    let rest = "${us % 1000000}"
+    while rest.len() < 6 { rest = "0$rest" }
+    "${us / 1000000}.$rest"
+}
+priv fn gcd(m: u64, n: u64) -> u64 { let (a, b) = (m, n); while b > 0 { let c = a % b; a = b; b = c }; a }
+
+/// What `ASKED` asks about a file, in the words of ffprobe, and one line more: when its key frames are shown. Nothing when ffprobe has to say it.
+pub fn head_of(path: str) -> Option<str> needs { std.sys.Fs } { head_in(moov_of(path)?) }
+priv fn head_in(b: Vec<u8>) -> Option<str> {
+    let all = Room { from: 0, to: b.len() }
+    let mvhd = box_in(b, all, "mvhd")?
+    if box_in(b, all, "mvex") is .Some(_) { return .None }
+    let wide = b[mvhd.from] == 1
+    let film_scale = be32(b, mvhd.from + if wide { 20 } else { 12 })
+    if film_scale == 0 || !stays(b, mvhd.from + if wide { 48 } else { 36 }) { return .None }
+    let said: Option<str> = .None
+    let first: Option<f64> = .None
+    for t in boxes_of(b, all) {
+        if t.0 != word_of("trak") { continue }
+        let mdia = box_in(b, t.1, "mdia")?
+        let kind = be32(b, box_in(b, mdia, "hdlr")?.from + 8)
+        if kind != word_of("vide") && kind != word_of("soun") { return .None }
+        let s = span_of(b, t.1, mdia, film_scale)?
+        let start = s.start.to_f64() * (1.0 / s.scale.to_f64())
+        first = .Some(std.num.min(first ?? start, start))
+        if kind == word_of("vide") && said is .None { said = .Some(picture_of(b, t.1, mdia, s)?) }
+    }
+    let from = std.f64.floor((first?) * 1000000.0 + 0.5).to_u64()
+    .Some("${said?}format_name=mov,mp4,m4a,3gp,3g2,mj2\nstart_time=${seconds_of(from, 1000000)}\n")
+}
+priv fn picture_of(b: [u8], trak: Room, mdia: Room, s: Span) -> Option<str> {
+    let tkhd = box_in(b, trak, "tkhd")?
+    if !stays(b, tkhd.from + if b[tkhd.from] == 1 { 52 } else { 40 }) { return .None }
+    let stbl = box_in(b, box_in(b, mdia, "minf")?, "stbl")?
+    let stsd = box_in(b, stbl, "stsd")?
+    let entry = boxes_of(b, Room { from: stsd.from + 8, to: stsd.to })
+    if entry.len() != 1 || entry[0].0 != word_of("avc1") { return .None }
+    let e = entry[0].1
+    if e.to < e.from + 78 { return .None }
+    let inner = Room { from: e.from + 78, to: e.to }
+    let avc = box_in(b, inner, "avcC")?
+    let n = be16(b, avc.from + 6)
+    if avc.from + 8 + n > avc.to || (b[avc.from + 5] & 31) != 1 || n < 4 || box_in(b, inner, "clap") is .Some(_) || box_in(b, inner, "sinf") is .Some(_) { return .None }
+    let q = sps_of(b[avc.from + 8..avc.from + 8 + n])
+    if !q.plain || q.w.to_u64() != be16(b, e.from + 24) || q.h.to_u64() != be16(b, e.from + 26) || q.matrix == 0 || q.matrix == 8 { return .None }
+    // What the pictures say about themselves counts more than what the file says.
+    if box_in(b, inner, "colr") is .Some(c) {
+        let k = be32(b, c.from)
+        if k == word_of("nclx") || k == word_of("nclc") {
+            if q.matrix < 0 { q.matrix = be16(b, c.from + 8).to_i32(); if q.matrix == 0 || q.matrix == 8 || q.matrix > 10 { return .None } }
+            if q.full < 0 && k == word_of("nclx") { if c.from + 10 >= c.to { return .None }; q.full = (b[c.from + 10] >> 7).to_i32() }
+        }
+    }
+    if box_in(b, inner, "pasp") is .Some(p) {
+        let (x, y) = (be32(b, p.from), be32(b, p.from + 4))
+        if y > 0 && x > 0 { let g = gcd(x, y); if x / g > 32767 || y / g > 32767 { return .None }; q.sar = ((x / g).to_u32(), (y / g).to_u32()) }
+    }
+    // Pictures are shown in another order than they are stored when the file says by how much each one waits.
+    let stts = box_in(b, stbl, "stts")?
+    let ctts = box_in(b, stbl, "ctts")
+    if ctts is .Some(_) && !s.edited { return .None }
+    let (count, long, at) = (0u64, 0u64, stts.from + 8)
+    for i in 0..be32(b, stts.from + 4) { if at + 8 > stts.to { return .None }; count += be32(b, at); long += be32(b, at) * be32(b, at + 4); at += 8 }
+    if count == 0 || long == 0 { return .None }
+    let g = gcd(s.scale * count, long)
+    let (num, den) = (s.scale * count / g, long / g)
+    if num > 0x7fffffff || den > 0x7fffffff { return .None }
+    let range = if q.full < 0 { "unknown" } else if q.full == 1 { "pc" } else { "tv" }
+    let keys = keys_of(b, stbl, stts, ctts, s)
+    .Some("codec_name=h264\nwidth=${q.w}\nheight=${q.h}\nsample_aspect_ratio=${if q.sar.0 == 0 || q.sar.1 == 0 { "N/A" } else { "${q.sar.0}:${q.sar.1}" }}\npix_fmt=${if q.full == 1 { "yuvj420p" } else { "yuv420p" }}\ncolor_range=$range\ncolor_space=${matrix_name(q.matrix)}\navg_frame_rate=$num/$den\nstart_time=${seconds_of(s.start, s.scale)}\nduration=${seconds_of(std.num.min(s.long, long), s.scale)}\n$keys")
+}
+/// When the key frames are shown, in seconds from the start of the file. Without a list of them every frame is one.
+priv fn keys_of(b: [u8], stbl: Room, stts: Room, ctts: Option<Room>, s: Span) -> str {
+    let .Some(stss) = box_in(b, stbl, "stss") else { return "keys=all\n" }
+    let n = be32(b, stss.from + 4)
+    if n == 0 || n > 4000 || stss.from + 8 + n * 4 > stss.to { return "" }
+    let out: str = "keys="
+    // Both lists of times are walked along with the list of key frames.
+    let (i, left, step, time) = (stts.from + 8, 0u64, 0u64, 0u64)
+    let (j, more, late) = (if ctts is .Some(c) { c.from + 8 } else { 0 }, 0u64, 0u64)
+    let k = 1u64
+    for x in 0..n {
+        let to = be32(b, stss.from + 8 + x * 4)
+        while true {
+            while left == 0 { if i + 8 > stts.to { return "" }; left = be32(b, i); step = be32(b, i + 4); i += 8 }
+            if ctts is .Some(c) { while more == 0 { if j + 8 > c.to { return "" }; more = be32(b, j); late = be32(b, j + 4); j += 8 } }
+            if k >= to { break }
+            // Whole stretches at once: neither of the two lists changes on the way.
+            let go = std.num.min(to - k, if ctts is .Some(_) { std.num.min(left, more) } else { left })
+            time += go * step
+            left -= go
+            if ctts is .Some(_) { more -= go }
+            k += go
+        }
+        // A wait below zero is written as a large number.
+        let shown = (time + if late > 0x7fffffff { 0 } else { late } + s.start).to_i64() - s.skip.to_i64()
+        out.push(if x == 0 { "" } else { " " })
+        out.push(seconds_of(std.num.max(0i64, shown).to_u64(), s.scale))
+    }
+    out.push("\n")
+    out
+}
+
+/// Locates and copies the `moov` box payload from an in-memory MP4 byte slice (rejects fragmented MP4s).
+priv fn moov_from_bytes(data: [u8]) -> Option<Vec<u8>> {
+    let all = data.len()
+    let (at, first) = (0u64, true)
+    while at + 8 <= all {
+        let (n, name, skip) = (be32(data, at), be32(data, at + 4), 8u64)
+        if n == 1 {
+            if at + 16 > all { return .None }
+            n = be64(data, at + 8)
+            skip = 16
+        } else if n == 0 {
+            n = all - at
+        }
+        if n < skip || n > all - at || (first && name != word_of("ftyp")) || name == word_of("moof") {
+            return .None
+        }
+        if name == word_of("moov") {
+            if n > 100000000 { return .None }
+            let out: Vec<u8> = []
+            let body_len = n - skip
+            out.resize_u8(body_len, 0)
+            let dst = out.view_of_mut()
+            let _ = std.slice.copy_bytes(mut dst, data[at + skip..at + n])
+            return .Some(out)
+        }
+        first = false
+        at += n
+    }
+    .None
+}
+
+/// Probes an in-memory MP4 byte slice for codec, dimensions, color tags, fps, duration, and keyframes.
+/// Pure Blood (zero filesystem, zero `ffprobe`). Returns `.None` for unsupported/corrupt streams.
+pub fn head_of_bytes(data: [u8]) -> Option<str> {
+    head_in(moov_from_bytes(data)?)
+}

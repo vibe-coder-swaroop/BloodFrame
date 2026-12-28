@@ -1,0 +1,186 @@
+// Derived from bikinmotion/bloodmotion (sound/time.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.sound` to `engine.sound`; zero `Pipe`/FFI deps.
+
+/// Effects that remember: echoes, chorus, phaser, pitch and rooms. Chrome's own nodes do the first three and the last in HyperFrames, so its habits are copied, down to the 32-bit numbers it finds its place with.
+namespace engine.sound
+
+/// Chrome works in blocks of so many samples.
+priv const BLOCK: u64 = 128
+
+/// A line of past samples that is read between two of them.
+struct Line { past: Vec<f32>, at: u64 }
+priv fn Line.new(seconds: f64) -> Line { Line { past: Vec.filled<f32>((seconds * RATE).to_u64() + BLOCK, 0.0f32), at: 0 } }
+@inline(always) fn Line.push(mut d: Line, x: f32, seconds: f32) -> f32 {
+    let n = d.past.len()
+    d.past[d.at] = x
+    // In this order, because each step is rounded: Chrome takes the delay off the length first and then adds the place.
+    let from = d.at.to_f32() + (n.to_f32() - seconds * 48000.0f32)
+    if from >= n.to_f32() { from -= n.to_f32() }
+    let k = from.to_u64()
+    let f = from - k.to_f32()
+    let (a, b) = (d.past[if k >= n { k - n } else { k }], d.past[if k + 1 >= n { k + 1 - n } else { k + 1 }])
+    d.at = if d.at + 1 == n { 0 } else { d.at + 1 }
+    a + f * (b - a)
+}
+/// Echoes. What comes back into the line is one block late, because Chrome gives a loop the sound of the block before.
+fn Effect.echoes(e: Effect, mut w: Wave) {
+    let n = w.len()
+    let (time, back, mix) = (e.turned(0, n, 0.001), e.knob(1, n), e.knob(2, n))
+    echo(mut w.l, time, back, mix)
+    echo(mut w.r, time, back, mix)
+}
+priv fn echo(mut x: Vec<f32>, time: Knob, back: Knob, mix: Knob) {
+    let line = Line.new(5.0)
+    let last: Vec<f32> = Vec.filled<f32>(BLOCK, 0.0f32)
+    for i in 0..x.len() {
+        let k = i % BLOCK
+        let y = line.push(x[i] + last[k] * back.at(i), time.at(i))
+        last[k] = y
+        let m = mix.at(i)
+        x[i] = y * m + x[i] * (1.0f32 - m)
+    }
+}
+
+/// A slow wave of one second that is played faster or slower. Its speed changes only between blocks.
+struct Wobble { wave: Vec<f32>, at: f64, by: f64 }
+priv fn Wobble.new(sine: bool) -> Wobble {
+    let v: Vec<f32> = Vec.with_capacity<f32>(48000)
+    for i in 0..48000u64 { let c = i.to_f64() / RATE; v.push((if sine { std.f64.sin(2.0 * PI * c) } else { let q = c + 0.75; 4.0 * std.f64.abs(q - std.f64.floor(q) - 0.5) - 1.0 }).to_f32()) }
+    Wobble { wave: v, at: 0.0, by: 0.0 }
+}
+@inline(always) fn Wobble.next(mut o: Wobble, i: u64, speed: Knob) -> f32 {
+    if i % BLOCK == 0 { o.by = speed.at(i).to_f64() }
+    let k = o.at.to_u64()
+    let f = o.at - k.to_f64()
+    let v = (1.0 - f) * o.wave[k].to_f64() + f * o.wave[if k + 1 == 48000 { 0 } else { k + 1 }].to_f64()
+    o.at += o.by
+    if o.at >= RATE { o.at -= RATE }
+    v.to_f32()
+}
+fn Effect.chorus(e: Effect, mut w: Wave) {
+    let n = w.len()
+    let (delay, depth, speed, mix) = (e.turned(0, n, 0.001), e.turned(1, n, 0.001), e.knob(2, n), e.knob(3, n))
+    let o = Wobble.new(true)
+    let (l, r) = (Line.new(0.5), Line.new(0.5))
+    for i in 0..n {
+        let late = std.f32.clamp(delay.at(i) + o.next(i, speed) * depth.at(i), 0.0f32, 0.5f32)
+        let m = mix.at(i)
+        let (a, b) = (w.l[i], w.r[i])
+        w.l[i] = l.push(a, late) * m + a * (1.0f32 - m)
+        w.r[i] = r.push(b, late) * m + b * (1.0f32 - m)
+    }
+}
+
+@derive(Copy)
+struct Held { x1: f64, x2: f64, y1: f64, y2: f64 }
+@inline(always) fn Held.push(mut h: Held, f: Biquad, x: f32) -> f32 {
+    let a = x.to_f64()
+    let y = f.b0 * a + f.b1 * h.x1 + f.b2 * h.x2 - f.a1 * h.y1 - f.a2 * h.y2
+    h.x2 = h.x1; h.x1 = a; h.y2 = h.y1; h.y1 = y
+    y.to_f32()
+}
+/// Six filters in a row that only turn the phase, all swept by one slow wave, over the sound itself.
+fn Effect.phaser(e: Effect, mut w: Wave) {
+    let n = w.len()
+    let (into, out, speed) = (e.knob(0, n), e.knob(1, n), e.knob(4, n))
+    let mid = 1000.0 / std.f64.max(0.1, e.at[2])
+    let (base, reach) = (mid.to_f32(), (mid * e.at[3]).to_f32())
+    let o = Wobble.new(e.at[5] == 1.0)
+    let still = Held { x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 }
+    let (l, r) = ([still; 6], [still; 6])
+    for i in 0..n {
+        let freq = std.f32.clamp(base + o.next(i, speed) * reach, 0.0f32, 24000.0f32).to_f64()
+        let (a, b) = (w.l[i] * into.at(i), w.r[i] * into.at(i))
+        let (c, d) = (a, b)
+        if freq > 0.0 && freq < 24000.0 {
+            let turn = 2.0 * PI * freq / RATE
+            let al = std.f64.sin(turn) / (2.0 * 0.7071f32.to_f64())
+            let f = over(1.0 - al, -2.0 * std.f64.cos(turn), 1.0 + al, 1.0 + al, -2.0 * std.f64.cos(turn), 1.0 - al)
+            for k in 0..6u64 { c = l[k].push(f, c); d = r[k].push(f, d) }
+        } else {
+            let f = Biquad { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 }
+            for k in 0..6u64 { c = l[k].push(f, c); d = r[k].push(f, d) }
+        }
+        w.l[i] = (c + a) * out.at(i)
+        w.r[i] = (d + b) * out.at(i)
+    }
+}
+
+/// Two readers run through the last tenth of a second at another speed, each fading while it jumps back.
+fn Effect.pitch(e: Effect, mut w: Wave) {
+    let mix = e.at[1]
+    if e.at[0] == 0.0 || mix == 0.0 { return }
+    let grain: u64 = 4800
+    let size = grain * 2
+    let g = grain.to_f64()
+    let by = (1.0 - std.f64.pow(2.0, e.at[0] / 12.0)) / g
+    let keep = std.f64.exp(-1.0 / (RATE * 0.015))
+    let (l, r): (Vec<f32>, Vec<f32>) = (Vec.filled<f32>(size, 0.0f32), Vec.filled<f32>(size, 0.0f32))
+    let (phase, wet, at): (f64, f64, u64) = (0.0, 0.0, 0)
+    for i in 0..w.len() {
+        phase += by
+        phase -= std.f64.floor(phase)
+        let other = if phase >= 0.5 { phase - 0.5 } else { phase + 0.5 }
+        let (fade, rise) = (std.f64.sin(PI * phase), std.f64.sin(PI * other))
+        wet = mix + keep * (wet - mix)
+        let much = wet * (if i >= grain { 1.0 } else { i.to_f64() / g })
+        let (a, b) = (w.l[i], w.r[i])
+        l[at] = a
+        r[at] = b
+        w.l[i] = (a.to_f64() * (1.0 - much) + (tap(l, at, phase * g) * fade + tap(l, at, other * g) * rise) * much).to_f32()
+        w.r[i] = (b.to_f64() * (1.0 - much) + (tap(r, at, phase * g) * fade + tap(r, at, other * g) * rise) * much).to_f32()
+        at = if at + 1 == size { 0 } else { at + 1 }
+    }
+}
+@inline(always) fn tap(ring: Vec<f32>, at: u64, back: f64) -> f64 {
+    let n = ring.len()
+    let p = (at + n).to_f64() - 1.0 - back
+    if p >= n.to_f64() { p -= n.to_f64() }
+    let k = p.to_u64()
+    let f = p - k.to_f64()
+    ring[k].to_f64() * (1.0 - f) + ring[if k + 1 == n { 0 } else { k + 1 }].to_f64() * f
+}
+
+/// The sound of a room: noise that dies away, the same for the same size and damping.
+fn room(size: f64, damping: f64) -> Vec<f32> {
+    let n = (RATE * (0.6 + std.f64.clamp(size, 0.0, 1.0) * 2.6)).to_u64()
+    let word: u64 = ((std.f64.floor(size * 1000.0 + 0.5) * 2654435761.0 + std.f64.floor(damping * 1000.0 + 0.5) * 40503.0).to_u64()) & 0xffffffff
+    let keep = std.f64.max(0.001, 1.0 - std.f64.clamp(damping, 0.0, 1.0))
+    let (low, sum): (f64, f64) = (0.0, 0.0)
+    let o: Vec<f32> = Vec.with_capacity<f32>(n)
+    for i in 0..n {
+        word = word * 1664525 + 1013904223 & 0xffffffff
+        low += keep * (word.to_f64() / 4294967295.0 * 2.0 - 1.0 - low)
+        let v = low * std.f64.pow(1.0 - i.to_f64() / n.to_f64(), 2.5)
+        o.push(v.to_f32())
+        sum += v * v
+    }
+    let p = std.f64.sqrt(sum)
+    if p > 0.0 { for i in 0..n { o[i] = (o[i].to_f64() / p).to_f32() } }
+    o
+}
+fn Effect.reverb(e: Effect, mut w: Wave) needs { std.tasks.Tasks } {
+    let n = w.len()
+    let (wet, dry) = (e.knob(2, n), e.knob(3, n))
+    let far = w.clone()
+    folded(mut far, room(e.at[0], e.at[1]))
+    for i in 0..n { let (a, b) = (wet.at(i), dry.at(i)); w.l[i] = far.l[i] * a + w.l[i] * b; w.r[i] = far.r[i] * a + w.r[i] * b }
+}
+test "an echo comes back after its time, and every further one a block later" {
+    let w = Wave.still(4800)
+    w.l[0] = 1.0f32
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } { chain([Effect { kind: "delay", at: [10.0, 0.5, 1.0], lanes: [] }], mut w, 0.0) }
+    assert w.l[0] == 0.0f32 && std.f32.abs(w.l[480] - 1.0f32) < 0.001f32 && std.f32.abs(w.l[1088] - 0.5f32) < 0.001f32 && w.r[480] == 0.0f32
+}
+test "a room is the same every time, holds one unit of energy and rings on" {
+    let a = room(0.3, 0.5)
+    assert a == room(0.3, 0.5) && a.len() == 66240
+    let sum: f64 = 0.0
+    for v in a { sum += v.to_f64() * v.to_f64() }
+    assert std.f64.abs(sum - 1.0) < 0.00001
+    let w = Wave.still(100)
+    w.l[0] = 1.0f32
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } { chain([Effect { kind: "reverb", at: [0.3, 0.5, 1.0, 0.0], lanes: [] }], mut w, 1.38) }
+    assert w.len() >= 66340 && std.f32.abs(w.l[5000] - a[5000]) < 0.00001f32
+}

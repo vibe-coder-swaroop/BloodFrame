@@ -3,14 +3,16 @@
 </p>
 
 
-# <img src="assets/logo.svg" alt="" width="36" align="absmiddle" /> blood-video-engine (v0.16.0)
+# <img src="assets/logo.svg" alt="" width="36" align="absmiddle" /> blood-video-engine (v0.17.0)
 
-A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **100 original style packs across 15 categories ([`styles/INDEX.md`](styles/INDEX.md))**, **pure-Blood zero-FFmpeg draft H.264 `+faststart` MP4 & image sequence export**, parallel chunked rendering, `std.tasks` multi-core row bands, Agent DX JSON CLI modes, interactive HTML5 Studio player, HTTP render job queue API, AI scene writer CLI, Whisper.cpp transcription wrapper, software 3D, Lottie, bilingual captions, spectral audio reactivity, and cinema post-FX:
+A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **100 original style packs across 15 categories ([`styles/INDEX.md`](styles/INDEX.md))**, **pure-Blood zero-FFmpeg draft H.264 + 48 kHz stereo AAC-LC `+faststart` MP4 export, MP4 header probe, and image sequence export**, parallel chunked rendering, `std.tasks` multi-core row bands, Agent DX JSON CLI modes, interactive HTML5 Studio player, HTTP render job queue API, AI scene writer CLI, Whisper.cpp transcription wrapper, software 3D, Lottie, bilingual captions, spectral audio reactivity, and cinema post-FX:
 
-- **Enforced Modular Architecture ([`scripts/check_architecture.sh`](scripts/check_architecture.sh))**: 42 pure-Blood files with zero C FFI split into `core/` (27 files incl. `yuv.blood`, `doctor.blood`, `encoders.blood`, zero film symbols), `codecs/h264/` (8 files under `namespace engine.h264`, Apache-2.0 port with no `package.blood`), `styles_engine/` (3 files), `films/` (2 files via `film_registry.blood`), and pure-data `styles/` (100 packs).
+- **Enforced Modular Architecture ([`scripts/check_architecture.sh`](scripts/check_architecture.sh))**: 51 pure-Blood files with zero `Pipe` or C FFI split into `core/` (27 files, zero film symbols), `codecs/h264/` (8 files, `namespace engine.h264`), `codecs/sound/` (8 files, `namespace engine.sound`), `codecs/mp4_probe.blood` (1 file, `namespace engine.mp4_probe`), `styles_engine/` (3 files), `films/` (2 files via `film_registry.blood`), root (`package.blood`, `engine_tests.blood`), and pure-data `styles/` (100 packs).
 - **100 Original Style Packs ([`styles/INDEX.md`](styles/INDEX.md))**: `styles/<slug>/{style.json,GUIDE.md,demo.json}` covering 15 categories — 100% original MIT-licensed guides and 10s demos (zero CC BY-NC text copied). Verified 100/100 by [`scripts/verify_styles.sh`](scripts/verify_styles.sh) + [`styles/hashes.json`](styles/hashes.json).
-- **Pure-Blood Zero-FFmpeg Video & Sequence Export ([`codecs/h264/`](codecs/h264), [`core/encoders.blood`](core/encoders.blood), [`core/yuv.blood`](core/yuv.blood))**:
-  - `--pure-mp4 OUT.mp4 [--pure-qp 12..51]` writes a video-only Constrained Baseline H.264 `+faststart` (`moov` before `mdat`) draft MP4 directly via `engine.h264` + BT.709 TV-range `core/yuv.blood` with zero FFmpeg calls (tested with blocking `ffmpeg`/`ffprobe` shims in [`scripts/test_pure_mp4.sh`](scripts/test_pure_mp4.sh)). Use `render.sh` / `scripts/render_parallel.sh` (`libx264`) for final masters with audio.
+- **Pure-Blood Zero-FFmpeg Video, Audio, Probe & Sequence Export ([`codecs/`](codecs/mp4_probe.blood), [`core/encoders.blood`](core/encoders.blood), [`core/yuv.blood`](core/yuv.blood))**:
+  - `--pure-mp4 OUT.mp4 [--pure-qp 12..51]` writes a Constrained Baseline H.264 `+faststart` (`moov` before `mdat`) draft MP4 with **48 kHz stereo AAC-LC audio @ 192 kbps (`-1.0 dBTP` true-peak limiter)** automatically when `audio_enabled` and unmuted (or video-only with `--muted`), with zero FFmpeg calls (tested with blocking `ffmpeg`/`ffprobe` shims in [`scripts/test_pure_mp4.sh`](scripts/test_pure_mp4.sh) and [`scripts/test_pure_mp4_audio.sh`](scripts/test_pure_mp4_audio.sh)). Use `render.sh` / `scripts/render_parallel.sh` (`libx264`) for final masters since `engine.h264` omits deblocking, CABAC, and B-frames.
+  - `--probe-mp4 PATH` inspects MP4 headers without `ffprobe` via [`codecs/mp4_probe.blood`](codecs/mp4_probe.blood), printing JSON metadata.
+  - `codecs/sound/mp3.blood` provides pure-Blood MP3 decoding (CC0 1.0 `minimp3`-derived; ISO/IEC 11172-3/14496-3 tables in `codecs/sound/tables.blood`).
   - `--export-seq DIR --seq-fmt png|bmp|ppm|qoi` exports deterministic frame sequences via `pkg/image` with zero FFmpeg calls (tested by [`scripts/test_encoders.sh`](scripts/test_encoders.sh)).
 - **Speed, Agent DX, Determinism, Studio, API, Writer & Captions**:
   - 17 CSS/Skia blend modes + `std.tasks.par_for_chunks_mut` parallel row bands ([`core/layer_fx.blood`](core/layer_fx.blood), [`core/yuv.blood`](core/yuv.blood))
@@ -31,6 +33,8 @@ See [`NOTICE.md`](NOTICE.md), [`styles/INDEX.md`](styles/INDEX.md), [`styles/LIC
 ```text
 core/               27 pure-Blood engine modules (incl. yuv, doctor, encoders, scene, main)
 codecs/h264/         8 pure-Blood H.264 encoder & +faststart MP4 muxer files (engine.h264, Apache-2.0)
+codecs/sound/        8 pure-Blood AAC-LC / MP3 codec files (engine.sound, Apache-2.0 + CC0 minimp3 + ISO)
+codecs/mp4_probe.blood  Zero-ffprobe MP4 header probe (engine.mp4_probe, Apache-2.0)
 styles_engine/       3 style-engine modules (styles.blood, style_strokes.blood, custom_defs.blood)
 films/               2 film modules (film_registry.blood, tilt_shift_film.blood)
 styles/            100 pure-data MIT style packs (style.json, GUIDE.md, demo.json) + hashes.json
@@ -38,12 +42,12 @@ templates/         Ready scene templates (quote, product_promo, lower_third, bar
 examples/          Showcase configs incl. harbor_morning.json (1080p60, 38s) & batch_demo.csv
 tools/             text_bridge.c, studio_player.py, render_api.py, scene_writer.py
 scripts/           check_architecture.sh, verify_styles.sh, render_parallel.sh, bench_costs.sh,
-                   transcribe.sh, test_*.sh
+                   transcribe.sh, test_*.sh (9 suites)
 docs/              COMPARISON.md, GUIDE.md, PLATFORM_SUPPORT.md
 .github/workflows/ ci.yml (ubuntu-24.04, pinned checkout SHA & Blood 0.0.25 SHA-256)
 package.blood      Zero-FFI Blood package manifest
-engine_tests.blood 24 engine unit tests (+ 18 in codecs/h264/ = 42 total)
-NOTICE.md          Apache-2.0 attributions & MIT / zero CC BY-NC / zero GPL/LGPL boundaries
+engine_tests.blood 25 engine tests (+ 18 in codecs/h264/ + 10 in codecs/sound/ = 53 total)
+NOTICE.md          Apache-2.0, CC0 1.0 minimp3 & ISO table notices; MIT / zero CC BY-NC / zero GPL/LGPL
 render.sh          Primary ffmpeg encode/mux wrapper
 ```
 
@@ -56,13 +60,13 @@ render.sh          Primary ffmpeg encode/mux wrapper
 
 - [Blood compiler](https://github.com/anomalyco/blood) `0.0.25+` (with Clang 16+)
 - `python3` (for `tools/*.py`, `scripts/transcribe.sh`, `scripts/verify_styles.sh`, and test suites)
-- `ffmpeg` (for final-master encoding/muxing in `render.sh` and `scripts/render_parallel.sh`; **not** required for `--pure-mp4` or `--export-seq`)
+- `ffmpeg` (for final-master encoding/muxing in `render.sh` and `scripts/render_parallel.sh`; **not** required for `--pure-mp4`, `--probe-mp4`, or `--export-seq`)
 - Optional: `libpango1.0-dev`, `libcairo2-dev`, `fonts-inter`, `fonts-noto-core`, `fonts-noto-color-emoji`, and external `whisper-cli` / `whisper-cpp` for live speech transcription
 
 ## Quick Start
 
 ```sh
-# Validate, test (42/42), lint, and check architecture + 100/100 style hashes
+# Validate, test (53/53), lint, and check architecture + 100/100 style hashes
 blood check
 blood test
 blood lint
@@ -74,8 +78,12 @@ blood build -o engine-bin
 bash render.sh out/glass.mp4 video.json
 bash render.sh out/harbor_morning.mp4 examples/harbor_morning.json
 
-# Pure-Blood zero-FFmpeg draft H.264 +faststart MP4 (video-only; --pure-qp 12..51)
-./engine-bin --config templates/quote.json --scale 0.5 --range 0:15:1 --pure-mp4 out/draft.mp4 --pure-qp 24
+# Pure-Blood zero-FFmpeg draft H.264 + 48 kHz stereo AAC-LC +faststart MP4 (--muted for video-only)
+./engine-bin --config examples/build_plan_showcase.json --scale 0.25 --range 0:30:1 --pure-mp4 out/draft.mp4 --pure-qp 24
+./engine-bin --config templates/quote.json --scale 0.5 --range 0:15:1 --muted --pure-mp4 out/draft_muted.mp4
+
+# Pure-Blood zero-ffprobe MP4 header probe (JSON output)
+./engine-bin --probe-mp4 out/draft.mp4
 
 # Pure-Blood zero-FFmpeg image sequence export (png | bmp | ppm | qoi)
 ./engine-bin --config templates/quote.json --scale 0.5 --range 0:3:1 --export-seq out/seq --seq-fmt png
@@ -107,6 +115,7 @@ Run the standalone verification suites:
 
 ```sh
 bash scripts/test_pure_mp4.sh
+bash scripts/test_pure_mp4_audio.sh
 bash scripts/test_dx.sh
 bash scripts/test_determinism.sh
 bash scripts/test_encoders.sh
@@ -119,6 +128,7 @@ bash scripts/test_scene_writer.sh
 ## CLI Modes
 
 ```sh
+./engine-bin --probe-mp4 out/draft.mp4
 ./engine-bin --doctor
 ./engine-bin --config video.json --check-json
 ./engine-bin --config video.json --review-frames

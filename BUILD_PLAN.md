@@ -1,4 +1,4 @@
-# Build plan (`v0.16.0` progress)
+# Build plan (`v0.17.0` progress)
 
 Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add features of our own.
 
@@ -6,16 +6,16 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 
 1. A frame depends only on frame number and input data.
 2. Reuse Blood's `pkg/` libraries before writing our own (`motion`, `timeline`, `color`, `image`, `svg`, `audio`, `audio.sfx`).
-3. FFmpeg handles final-master video encoding/decoding behind `render.sh` and `scripts/render_parallel.sh`; pure-Blood image-sequence export and Constrained Baseline draft MP4 export live in `core/encoders.blood` and `codecs/h264/`.
+3. FFmpeg handles final-master video encoding/decoding behind `render.sh` and `scripts/render_parallel.sh`; pure-Blood image sequences, draft H.264 + AAC-LC `+faststart` MP4s, and MP4 header probing live in `core/encoders.blood` and `codecs/`.
 4. Every phase ends with tests and a rendered demo.
-5. Architecture boundaries are enforced by [`scripts/check_architecture.sh`](scripts/check_architecture.sh): `core/` (27 files, zero film symbols), `styles_engine/` (3 files), `films/` (2 files), `codecs/h264/` (8 files, `namespace engine.h264`, no `package.blood`), `styles/` (100 pure-data packs), and zero C FFI inside the Blood package (42 total `.blood` files).
+5. Architecture boundaries are enforced by [`scripts/check_architecture.sh`](scripts/check_architecture.sh): `core/` (27 files, zero film symbols), `styles_engine/` (3 files), `films/` (2 files), `codecs/h264/` (8 files, `namespace engine.h264`), `codecs/sound/` (8 files, `namespace engine.sound`), `codecs/mp4_probe.blood` (1 file, `namespace engine.mp4_probe`), root (`package.blood`, `engine_tests.blood`), `styles/` (100 pure-data packs), zero nested `codecs/*/package.blood`, zero `Pipe`/C FFI inside the Blood package (51 total `.blood` files).
 
 ## Phase 0: foundation
-- [x] Split code into focused modules and enforced directories (`core/`: 27 files incl. `yuv`, `doctor`, `encoders`, `schema`, `scene`, `canvas`, `tracks`, `layer_fx`, `remotion_sdk`, `interpolation`, `post_fx`, `mesh3d`, `lottie`, `batch`, `captions`, `audio_mix`, `cues`, `readcheck`, `props`, `main`; `styles_engine/`: `styles`, `style_strokes`, `custom_defs`; `films/`: `tilt_shift_film`, `film_registry`; `codecs/h264/`: 8 files under `namespace engine.h264`; checked by `scripts/check_architecture.sh`)
+- [x] Split code into focused modules and enforced directories (`core/`: 27 files incl. `yuv`, `doctor`, `encoders`, `schema`, `scene`, `canvas`, `tracks`, `layer_fx`, `remotion_sdk`, `interpolation`, `post_fx`, `mesh3d`, `lottie`, `batch`, `captions`, `audio_mix`, `cues`, `readcheck`, `props`, `main`; `styles_engine/`: `styles`, `style_strokes`, `custom_defs`; `films/`: `tilt_shift_film`, `film_registry`; `codecs/h264/`: 8 files; `codecs/sound/`: 8 files; `codecs/mp4_probe.blood`; checked by `scripts/check_architecture.sh`)
 - [x] Composition struct with width, height, fps, duration, layers (incl. vertical 1080×1920)
 - [x] Input validation rejecting invalid sizes, durations, playback rates, and missing paths cleanly
 - [x] Typed JSON scene list decoded via `std.json`
-- [x] CLI `render`, `still`, `list` subcommands + full flag suite + Agent DX JSON modes (`--doctor`, `--check-json`, `--review-frames`, tested by `scripts/test_dx.sh`)
+- [x] CLI `render`, `still`, `list` subcommands + full flag suite + Agent DX JSON modes (`--doctor`, `--check-json`, `--review-frames`, `--probe-mp4`, tested by `scripts/test_dx.sh` and `scripts/test_pure_mp4_audio.sh`)
 
 ## Phase 1: animation and timeline
 - [x] Closed-form `pkg/motion` springs + custom numeric harmonic `spring_custom`
@@ -44,7 +44,7 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 - [x] Per-word staggered text animation (`stagger_mode: "word"`, `stagger_ms`)
 
 ## Phase 4: media and captions
-- [x] `pkg/audio` & `audio.sfx` mastering (`-14 LUFS`), trim, speed, loop, fades, J/L-cut `lead_ms`, ducking, silence windows; FFmpeg for MP3/AAC
+- [x] `pkg/audio` & `audio.sfx` mastering (`-14 LUFS`), trim, speed, loop, fades, J/L-cut `lead_ms`, ducking, silence windows; FFmpeg for MP3/AAC masters
 - [x] Video clip layers (`kind: "video"`, pre-decoded via `render.sh` FFmpeg bridge)
 - [x] GIF export (`--codec gif`) and decode (`pkg/image`)
 - [x] SRT and WebVTT (`.vtt`) parser/writer + karaoke active-word highlight
@@ -56,7 +56,7 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 - [x] Self-contained HTML5 frame-scrubber preview (`render.sh --preview`)
 - [x] Parallel chunked rendering & SHA-256 disk frame cache (`scripts/render_parallel.sh`, tested by `scripts/test_parallel_studio.sh`) + in-process `std.tasks` `par_for_chunks_mut` row bands in `core/yuv.blood` and `core/layer_fx.blood` — see [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md) for Blood `0.0.25` notes
 - [x] Interactive HTML5 Studio & Timeline Player (`tools/studio_player.py`, tested by `scripts/test_parallel_studio.sh`) — note: native desktop `pkg/ui` (requires C FFI) and a `Stdio`-only `wasm32` / WASI player entry remain future items in [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md)
-- [x] Linux CI workflow with pinned `actions/checkout` SHA & Blood `0.0.25` SHA-256 (`.github/workflows/ci.yml`, Apache-2.0 attribution in [`NOTICE.md`](NOTICE.md))
+- [x] Linux CI workflow with pinned `actions/checkout` SHA & Blood `0.0.25` SHA-256 (`.github/workflows/ci.yml`, Apache-2.0 / CC0 / ISO notices in [`NOTICE.md`](NOTICE.md))
 
 ## Phase 6: advanced
 - [x] Pure-Blood software 3D triangle renderer (`core/mesh3d.blood`: `cube`, `pyramid`, `octahedron`, Lambertian shading, wireframe)
@@ -74,14 +74,17 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 
 ## Phase 8: replace FFmpeg (in progress)
 - [x] Pure-Blood zero-FFmpeg image sequence export (`core/encoders.blood`, `--export-seq DIR --seq-fmt png|bmp|ppm|qoi`, tested by `scripts/test_encoders.sh` with `ffmpeg` blocked)
-- [x] Pure-Blood zero-FFmpeg H.264 Constrained Baseline draft encoder & `+faststart` MP4 muxer (`codecs/h264/`, Apache-2.0 port from `bikinmotion/bloodmotion`, `--pure-mp4 OUT.mp4` / `--pure-qp 12..51`, video-only; tested by `scripts/test_pure_mp4.sh` with `ffmpeg`/`ffprobe` blocked; keep `render.sh` / `scripts/render_parallel.sh` with `libx264` for final masters with audio)
-- [ ] Multi-frame GIF, MJPEG AVI, and pure-Blood AAC encoder (see [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md) for `pkg/image` single-frame GIF limit and early `pkg/ffv1` / `pkg/flac` notes)
+- [x] Pure-Blood zero-FFmpeg H.264 Constrained Baseline draft encoder & `+faststart` MP4 muxer (`codecs/h264/`, Apache-2.0 port from `bikinmotion/bloodmotion`, `--pure-mp4 OUT.mp4` / `--pure-qp 12..51`; tested by `scripts/test_pure_mp4.sh` with `ffmpeg`/`ffprobe` blocked; keep `render.sh` / `scripts/render_parallel.sh` with `libx264` for final masters since `engine.h264` omits deblocking, CABAC, and B-frames)
+- [x] Pure-Blood 48 kHz stereo AAC-LC encoder @ 192 kbps + `-1.0 dBTP` true-peak limiter (`codecs/sound/aac.blood`, `codecs/sound/deliver.blood`, auto-muxed by `--pure-mp4` when unmuted and video-only with `--muted`; tested by `scripts/test_pure_mp4_audio.sh` with `ffmpeg`/`ffprobe` blocked)
+- [x] Pure-Blood MP3 decoder (`codecs/sound/mp3.blood`, CC0 1.0 `minimp3`-derived, ISO/IEC 11172-3/14496-3 tables in `codecs/sound/tables.blood`)
+- [x] Pure-Blood zero-`ffprobe` MP4 header probe (`codecs/mp4_probe.blood`, `--probe-mp4 PATH`, tested by `scripts/test_pure_mp4_audio.sh` with `ffprobe` blocked)
+- [ ] Multi-frame GIF and MJPEG AVI pure-Blood encoders (see [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md) for `pkg/image` single-frame GIF limit and early `pkg/ffv1` / `pkg/flac` notes)
 
 ## Phase 9: features learned from bloodmotion
 
 Source: https://github.com/bikinmotion/bloodmotion (Apache-2.0; keep notices in `NOTICE.md` for any port). Its speed and accuracy figures are its own claims, not tested here.
 
-Already here: H.264 draft encoder (ported), `--doctor`, `--check-json`, review frames, CSV batch, preview, chunk cache, unknown-key checker (`tools/check_fields.py`).
+Already here: H.264 draft encoder, AAC-LC encoder, MP3 decoder, MP4 header probe (all ported), `--doctor`, `--check-json`, review frames, CSV batch, preview, chunk cache, unknown-key checker (`tools/check_fields.py`).
 
 ### 9a: speed and trust (do first)
 
@@ -100,7 +103,7 @@ Already here: H.264 draft encoder (ported), `--doctor`, `--check-json`, review f
 | [ ] Transparent WebM, MOV, PNG sequence | Keep alpha to the encoder; current ProRes and VP9 paths need checking |
 | [ ] `--resolution` and `--fps` overrides | Scale the composition and remap time |
 | [ ] Batch from JSON rows, `{name}` in output path | Extend `core/batch.blood` |
-| [ ] Pure-Blood AAC writer, WAV and MP3 reader | Study its `sound/` package |
+| [x] Pure-Blood AAC writer, WAV and MP3 reader | Ported in `codecs/sound/` (AAC-LC @ 192 kbps + `deliver.blood` + `mp3.blood`; WAV via `pkg/audio`) |
 
 ### 9c: tools for users and agents
 

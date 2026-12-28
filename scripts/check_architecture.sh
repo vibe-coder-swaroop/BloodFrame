@@ -20,8 +20,12 @@ for d in core styles_engine films codecs styles; do
     fi
 done
 
-if [[ -f codecs/h264/package.blood ]]; then
-    fail "codecs/h264/package.blood must not exist (keep single root package.blood)"
+if [[ -f codecs/h264/package.blood || -f codecs/sound/package.blood ]]; then
+    fail "nested codecs/*/package.blood must not exist (keep single root package.blood)"
+fi
+
+if [[ ! -d codecs/sound || ! -f codecs/mp4_probe.blood ]]; then
+    fail "missing codecs/sound/ or codecs/mp4_probe.blood"
 fi
 
 if [[ ! -f package.blood ]]; then
@@ -35,7 +39,7 @@ if [[ ${#blood_files[@]} -eq 0 ]]; then
 fi
 
 # 2. Zero C FFI keywords in package.blood and all *.blood files
-ffi_pattern='extern service|allow_ffi|@export|@c_fn|std\.os\.Libc'
+ffi_pattern='extern service|allow_ffi|@export|@c_fn|std\.os\.Libc|kilat\.media\.Pipe'
 ffi_hits="$(grep -rnE "$ffi_pattern" "${blood_files[@]}" || true)"
 if [[ -n "$ffi_hits" ]]; then
     echo "$ffi_hits" >&2

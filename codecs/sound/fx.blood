@@ -1,0 +1,416 @@
+// Derived from bikinmotion/bloodmotion (sound/fx.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.sound` to `engine.sound`; zero `Pipe`/FFI deps.
+
+/// The effects a track, a group or the whole film can carry. The sums are those of the HyperFrames effect worklets and of WebAudio filters.
+namespace engine.sound
+
+pub const RATE: f64 = 48000.0
+priv const PI: f64 = 3.141592653589793
+
+/// Two channels of sound at 48 kHz.
+pub struct Wave { pub l: Vec<f32>, pub r: Vec<f32> }
+pub fn Wave.still(n: u64) -> Wave { Wave { l: Vec.filled<f32>(n, 0.0f32), r: Vec.filled<f32>(n, 0.0f32) } }
+pub fn Wave.len(w: Wave) -> u64 { w.l.len() }
+
+/// A value that moves: times and values of its points, joined by straight lines and held at both ends.
+pub struct Lane { pub key: u64, pub t: Vec<f64>, pub v: Vec<f64> }
+/// The place in a lane while time runs forward.
+struct Walk { k: u64 }
+fn Lane.at(l: Lane, mut w: Walk, t: f64) -> f64 {
+    let n = l.t.len()
+    if t <= l.t[0] { return l.v[0] }
+    if t >= l.t[n - 1] { return l.v[n - 1] }
+    while w.k + 2 < n && t >= l.t[w.k + 1] { w.k += 1 }
+    let span = l.t[w.k + 1] - l.t[w.k]
+    if span <= 0.0 { return l.v[w.k + 1] }
+    l.v[w.k] + (l.v[w.k + 1] - l.v[w.k]) * std.f64.clamp((t - l.t[w.k]) / span, 0.0, 1.0)
+}
+
+pub struct Effect { pub kind: str, pub at: Vec<f64>, pub lanes: Vec<Lane> }
+
+pub fn db(v: f64) -> f64 { std.f64.pow(10.0, v / 20.0) }
+
+/// Follows how loud a channel is, quicker up than down or the other way round.
+@derive(Copy)
+struct Follow { up: f64, down: f64, now: f64 }
+priv fn keeps(ms: f64) -> f64 { std.f64.exp(-1.0 / (RATE * std.f64.max(0.00001, ms / 1000.0))) }
+priv fn Follow.new(attack: f64, release: f64) -> Follow { Follow { up: keeps(attack), down: keeps(release), now: 0.0 } }
+@inline(always) fn Follow.push(mut f: Follow, x: f64) -> f64 {
+    let m = std.f64.abs(x)
+    let c = if m > f.now { f.up } else { f.down }
+    f.now = m + c * (f.now - m)
+    f.now
+}
+
+/// Runs effects one after the other, the way a graph of them runs in a browser. The sound may ring on for `tail` seconds after its end.
+pub fn chain(fx: Vec<Effect>, mut w: Wave, tail: f64) needs { std.tasks.Tasks } {
+    let late: u64 = 0
+    for e in fx { if e.kind == "truepeak" { late += e.delay() } }
+    w.stretch(w.len() + std.f64.ceil(tail * RATE).to_u64() + late)
+    let k: u64 = 0
+    while k < fx.len() {
+        if fx[k].kind != "blend" { fx[k].run(mut w); k += 1; continue }
+        let dry = w.clone()
+        let end = std.num.min(fx.len(), k + 1 + fx[k].at[1].to_u64())
+        for j in k + 1..end { fx[j].run(mut w) }
+        blend(mut w, dry, fx[k].knob(0, w.len()))
+        k = end
+    }
+    if late > 0 { w.back(late) }
+}
+fn Wave.stretch(mut w: Wave, n: u64) { while w.l.len() < n { w.l.push(0.0f32); w.r.push(0.0f32) } }
+/// Drops what stands before `n`.
+fn Wave.back(mut w: Wave, n: u64) {
+    let keep = w.len() - n
+    for i in 0..keep { w.l[i] = w.l[i + n]; w.r[i] = w.r[i + n] }
+    w.l.truncate(keep)
+    w.r.truncate(keep)
+}
+/// A setting over time: one value, or one for every sample.
+struct Knob { v: f32, run: Vec<f32> }
+@inline(always) fn Knob.at(k: Knob, i: u64) -> f32 { if k.run.len() > 0 { k.run[i] } else { k.v } }
+fn Effect.knob(e: Effect, key: u64, n: u64) -> Knob { e.turned(key, n, 1.0) }
+/// The same for a setting that is multiplied by a number first.
+fn Effect.turned(e: Effect, key: u64, n: u64, by: f64) -> Knob {
+    let k = Knob { v: (e.at[key] * by).to_f32(), run: [] }
+    for l in e.lanes { if l.key == key { if l.t.len() == 1 { k.v = (l.v[0] * by).to_f32() } else { k.run = l.ramps(n, by) } } }
+    k
+}
+/// A lane sample by sample, as Chrome moves a setting: in blocks of 128 it takes four samples at a time and adds the same step in 32 bits, what is left before a corner is worked out one by one.
+fn Lane.ramps(l: Lane, n: u64, by: f64) -> Vec<f32> {
+    let o: Vec<f32> = Vec.with_capacity<f32>(n)
+    let last = l.t.len() - 1
+    let k: u64 = 0
+    while o.len() < n {
+        let i = o.len()
+        let t = i.to_f64() / RATE
+        if t < l.t[0] { o.push((l.v[0] * by).to_f32()); continue }
+        while k < last && l.t[k + 1] <= t { k += 1 }
+        if k == last { o.push((l.v[last] * by).to_f32()); continue }
+        let (a, b) = ((l.v[k] * by).to_f32(), (l.v[k + 1] * by).to_f32())
+        let (from, rate, high) = (l.t[k], 1.0 / (l.t[k + 1] - l.t[k]), (b - a).to_f64())
+        let end = std.num.min(n, std.num.min((i / 128 + 1) * 128, std.f64.ceil(l.t[k + 1] * RATE).to_u64()))
+        let four: [f32; 4] = [0.0f32; 4]
+        for q in 0..4u64 { four[q] = (a.to_f64() + ((i + q).to_f64() / RATE - from) * rate * high).to_f32() }
+        let step = 4.0f32 * (b - a) * (rate / RATE).to_f32()
+        while o.len() + 4 <= end { for q in 0..4u64 { o.push(four[q]); four[q] += step } }
+        while o.len() < end { o.push((a.to_f64() + (o.len().to_f64() / RATE - from) * rate * high).to_f32()) }
+        if o.len() == i { o.push(b) }
+    }
+    o
+}
+/// The sound with effects over the sound without them.
+fn blend(mut w: Wave, dry: Wave, much: Knob) {
+    for i in 0..w.len() { let m = much.at(i); w.l[i] = w.l[i] * m + dry.l[i] * (1.0f32 - m); w.r[i] = w.r[i] * m + dry.r[i] * (1.0f32 - m) }
+}
+priv fn Effect.run(e: Effect, mut w: Wave) needs { std.tasks.Tasks } {
+    match e.kind {
+        "truepeak" => peaks(e, mut w)
+        "saturate" => e.saturate(mut w)
+        "pitchshift" => e.pitch(mut w)
+        "delay" => e.echoes(mut w)
+        "chorus" => e.chorus(mut w)
+        "phaser" => e.phaser(mut w)
+        "reverb" => e.reverb(mut w)
+        _ => { e.channel(mut w.l); e.channel(mut w.r) }
+    }
+}
+fn Effect.channel(e: Effect, mut x: Vec<f32>) {
+    match e.kind {
+        "gain" => e.gain(mut x)
+        "limiter" => e.limiter(mut x)
+        "compressor" => e.compressor(mut x)
+        "gate" => e.gate(mut x)
+        "bitcrush" => e.crush(mut x)
+        _ => e.filter(mut x)
+    }
+}
+fn Effect.gain(e: Effect, mut x: Vec<f32>) {
+    if e.lanes.len() == 0 {
+        let g = db(e.at[0]).to_f32()
+        for i in 0..x.len() { x[i] *= g }
+        return
+    }
+    let w = Walk { k: 0 }
+    for i in 0..x.len() { x[i] *= e.lanes[0].at(mut w, i.to_f64() / RATE).to_f32() }
+}
+fn Effect.limiter(e: Effect, mut x: Vec<f32>) {
+    let f = Follow.new(e.at[1], e.at[2])
+    let top = db(e.at[0])
+    let out = db(e.at[3])
+    for i in 0..x.len() {
+        let v = x[i].to_f64()
+        let level = f.push(v)
+        x[i] = (v * (if level > top { top / level } else { 1.0 }) * out).to_f32()
+    }
+}
+fn Effect.compressor(e: Effect, mut x: Vec<f32>) {
+    let (threshold, ratio, makeup, mix) = (e.at[0], e.at[1], db(e.at[5]), e.at[6])
+    let f = Follow.new(e.at[2], e.at[3])
+    let knee = 20.0 * std.f64.log10(std.f64.max(1.0001, e.at[4]))
+    let from = db(threshold - knee)
+    for i in 0..x.len() {
+        let v = x[i].to_f64()
+        let level = f.push(v)
+        let g: f64 = 1.0
+        if level > from {
+            let over = 20.0 * std.f64.log10(level) - threshold
+            let bent = (over + knee) / (2.0 * knee)
+            g = db(if over > -knee && over < knee { -((1.0 - 1.0 / ratio) * knee * bent * bent) } else if over > 0.0 { -(over * (1.0 - 1.0 / ratio)) } else { 0.0 })
+        }
+        x[i] = (v * g * makeup * mix + v * (1.0 - mix)).to_f32()
+    }
+}
+fn Effect.gate(e: Effect, mut x: Vec<f32>) {
+    let (threshold, floor, ratio) = (db(e.at[0]), db(e.at[1]), e.at[2])
+    let f = Follow.new(e.at[3], e.at[4])
+    let held: f64 = 1.0
+    for i in 0..x.len() {
+        let v = x[i].to_f64()
+        let level = f.push(v)
+        let to: f64 = 1.0
+        if level < threshold { to = std.f64.max(floor, 1.0 / std.f64.pow(if level > 0.000000001 { threshold / level } else { 1000000000.0 }, ratio - 1.0)) }
+        let c = if to < held { f.down } else { f.up }
+        held = to + c * (held - to)
+        x[i] = (v * held).to_f32()
+    }
+}
+
+/// The five numbers of a second order filter.
+@derive(Copy)
+struct Biquad { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64 }
+priv fn over(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Biquad { Biquad { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 } }
+/// The numbers for a kind of filter, by the formulas WebAudio gives.
+fn biquad(kind: str, freq: f64, gain: f64, q: f64) -> Biquad {
+    let w = 2.0 * PI * std.f64.clamp(freq / RATE, 0.0, 0.5)
+    let (s, c) = (std.f64.sin(w), std.f64.cos(w))
+    if kind == "highpass1" || kind == "lowpass1" {
+        let r = std.f64.tan(w / 2.0)
+        if kind == "highpass1" { return over(1.0, -1.0, 0.0, 1.0 + r, r - 1.0, 0.0) }
+        return over(r, r, 0.0, 1.0 + r, r - 1.0, 0.0)
+    }
+    if kind == "highpass" || kind == "lowpass" {
+        let al = s / (2.0 * db(q))
+        if kind == "highpass" { return over((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al) }
+        return over((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al)
+    }
+    let a = std.f64.pow(10.0, gain / 40.0)
+    if kind == "peaking" {
+        let al = s / (2.0 * q)
+        return over(1.0 + al * a, -2.0 * c, 1.0 - al * a, 1.0 + al / a, -2.0 * c, 1.0 - al / a)
+    }
+    let k = 2.0 * (s / 2.0 * std.f64.sqrt(2.0)) * std.f64.sqrt(a)
+    if kind == "lowshelf" { return over(a * ((a + 1.0) - (a - 1.0) * c + k), 2.0 * a * ((a - 1.0) - (a + 1.0) * c), a * ((a + 1.0) - (a - 1.0) * c - k), (a + 1.0) + (a - 1.0) * c + k, -2.0 * ((a - 1.0) + (a + 1.0) * c), (a + 1.0) + (a - 1.0) * c - k) }
+    over(a * ((a + 1.0) + (a - 1.0) * c + k), -2.0 * a * ((a - 1.0) + (a + 1.0) * c), a * ((a + 1.0) + (a - 1.0) * c - k), (a + 1.0) - (a - 1.0) * c + k, 2.0 * ((a - 1.0) - (a + 1.0) * c), (a + 1.0) - (a - 1.0) * c - k)
+}
+fn Effect.numbers(e: Effect, v: Vec<f64>) -> Biquad {
+    let gained = e.kind == "peaking" || e.kind.ends_with("shelf")
+    biquad(e.kind, v[0], if gained { v[1] } else { 0.0 }, if e.kind == "peaking" { v[2] } else if gained { 1.0 } else { v[1] })
+}
+fn Effect.filter(e: Effect, mut x: Vec<f32>) {
+    let v = e.at.clone()
+    let walks: Vec<Walk> = []
+    for l in e.lanes { walks.push(Walk { k: 0 }) }
+    let f = e.numbers(v)
+    let (x1, x2, y1, y2): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+    for i in 0..x.len() {
+        if e.lanes.len() > 0 {
+            let moved = false
+            for k in 0..e.lanes.len() {
+                let to = e.lanes[k].at(mut walks[k], i.to_f64() / RATE)
+                if to != v[e.lanes[k].key] { v[e.lanes[k].key] = to; moved = true }
+            }
+            if moved { f = e.numbers(v) }
+        }
+        let a = x[i].to_f64()
+        let y = f.b0 * a + f.b1 * x1 + f.b2 * x2 - f.a1 * y1 - f.a2 * y2
+        x2 = x1; x1 = a; y2 = y1; y1 = y
+        x[i] = y.to_f32()
+    }
+}
+
+/// Weights that give the sound at four places between two samples.
+priv const TAPS: u64 = 33
+priv fn bessel(x: f64) -> f64 {
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    for k in 1..40 { let h = x / (2.0 * k.to_f64()); term *= h * h; sum += term }
+    sum
+}
+fn branches() -> Vec<f64> {
+    let out: Vec<f64> = []
+    for p in 0..4 {
+        let row: Vec<f64> = []
+        let sum: f64 = 0.0
+        for j in 0..33 {
+            let k = (p + 4 * j).to_f64()
+            let tap: f64 = 0.0
+            if k <= 128.0 {
+                let t = (k - 64.0) / 4.0
+                let r = (k - 64.0) / 64.0
+                tap = (if t == 0.0 { 1.0 } else { std.f64.sin(PI * t) / (PI * t) }) * (bessel(6.0 * std.f64.sqrt(std.f64.max(0.0, 1.0 - r * r))) / bessel(6.0))
+            }
+            row.push(tap)
+            sum += tap
+        }
+        for t in row { out.push(t / sum) }
+    }
+    out
+}
+/// The weights ffmpeg's loudness meter uses between samples. HyperFrames reads the peaks of the encoded film from it.
+fn meter() -> Vec<f64> {
+    let out: Vec<f64> = []
+    let sum: f64 = 0.0
+    for p in 0..4 {
+        for i in 0..32 {
+            let x = i.to_f64() - 15.0 - p.to_f64() / 4.0
+            let r = x / 16.0
+            let tap = (if x == 0.0 { 1.0 } else { std.f64.sin(PI * x) / (PI * x) }) * bessel(9.0 * std.f64.sqrt(std.f64.max(0.0, 1.0 - r * r)))
+            out.push(tap)
+            if p == 0 { sum += tap }
+        }
+        out.push(0.0)
+    }
+    for i in 0..out.len() { out[i] /= sum }
+    out
+}
+/// The most a sample of size one can become between samples.
+priv fn reach_of(taps: Vec<f64>) -> f64 {
+    let reach: f64 = 0.0
+    for p in 0..4u64 { let s: f64 = 0.0; for j in 0..TAPS { s += std.f64.abs(taps[p * TAPS + j]) }; reach = std.f64.max(reach, s) }
+    reach
+}
+/// The loudest point, in between samples too.
+pub fn Wave.peak(w: Wave) -> f64 {
+    let taps = meter()
+    let reach = reach_of(taps)
+    let best: f64 = 0.0
+    let at: u64 = 0
+    while at < w.len() {
+        let to = std.num.min(at + 64, w.len())
+        let loud: f32 = 0.0f32
+        for i in (if at > TAPS { at - TAPS } else { 0 })..to { loud = std.f32.max(loud, std.f32.max(std.f32.abs(w.l[i]), std.f32.abs(w.r[i]))) }
+        if loud.to_f64() * reach > best { for i in at..to { best = std.f64.max(best, std.f64.max(between(w.l, i, taps), between(w.r, i, taps))) } }
+        at = to
+    }
+    best
+}
+/// How many samples late the true peak limiter gives its sound.
+fn Effect.delay(e: Effect) -> u64 { std.f64.max(1.0, std.f64.floor(e.at[1] * RATE / 1000.0 + 0.5)).to_u64() + 16 }
+/// Holds the peaks between samples under a ceiling, both channels together, looking ahead so that the gain is down before the peak comes.
+fn peaks(e: Effect, mut w: Wave) {
+    let top = db(e.at[0])
+    let look = e.delay() - 16
+    let late = e.delay()
+    let back = 1.0 - std.f64.exp(-1.0 / (RATE * std.f64.max(0.0001, e.at[2] / 1000.0)))
+    let n = w.len()
+    let taps = branches()
+    let reach = reach_of(taps)
+    // The gain every moment asks for. Stretches too quiet to ask are skipped.
+    let ask: Vec<f64> = Vec.filled<f64>(n, 1.0)
+    let block: u64 = 64
+    let at: u64 = 0
+    while at < n {
+        let to = std.num.min(at + block, n)
+        let loud: f32 = 0.0f32
+        for i in (if at > TAPS { at - TAPS } else { 0 })..to { loud = std.f32.max(loud, std.f32.max(std.f32.abs(w.l[i]), std.f32.abs(w.r[i]))) }
+        if loud.to_f64() * reach > top {
+            for i in at..to {
+                let peak = std.f64.max(between(w.l, i, taps), between(w.r, i, taps))
+                if peak > top { ask[i] = top / peak }
+            }
+        }
+        at = to
+    }
+    // The lowest ask in reach, then its running average, then a slow way back up.
+    let q: Vec<u64> = Vec.filled<u64>(look + 2, 0)
+    let (head, tail): (u64, u64) = (0, 0)
+    let ring: Vec<f64> = Vec.filled<f64>(look + 1, 1.0)
+    let pos: u64 = 0
+    let sum = (look + 1).to_f64()
+    let rel: f64 = 1.0
+    let size = q.len()
+    for i in 0..n {
+        while tail != head && ask[q[(tail + size - 1) % size]] >= ask[i] { tail = (tail + size - 1) % size }
+        q[tail] = i
+        tail = (tail + 1) % size
+        while q[head] + look + 1 <= i { head = (head + 1) % size }
+        let low = ask[q[head]]
+        sum += low - ring[pos]
+        ring[pos] = low
+        pos = if pos == look { 0 } else { pos + 1 }
+        let mean = std.f64.min(1.0, sum / (look + 1).to_f64())
+        rel = std.f64.min(rel + (1.0 - rel) * back, mean)
+        if mean >= 1.0 && rel > 0.9999999 { rel = 1.0 }
+        if i >= late {
+            w.l[i - late] = (w.l[i - late].to_f64() * rel).to_f32()
+            w.r[i - late] = (w.r[i - late].to_f64() * rel).to_f32()
+        }
+    }
+    let i = n
+    while i > 0 { i -= 1; w.l[i] = if i >= late { w.l[i - late] } else { 0.0f32 }; w.r[i] = if i >= late { w.r[i - late] } else { 0.0f32 } }
+}
+/// The loudest of four places between samples near `i`.
+@inline(always) fn between(x: Vec<f32>, i: u64, taps: Vec<f64>) -> f64 {
+    let peak: f64 = 0.0
+    let first = if i >= x.len() { i - x.len() + 1 } else { 0 }
+    let last = std.num.min(TAPS, i + 1)
+    for p in 0..4u64 {
+        let sum: f64 = 0.0
+        for j in first..last { sum += taps[p * TAPS + j] * x[i - j].to_f64() }
+        peak = std.f64.max(peak, std.f64.abs(sum))
+    }
+    peak
+}
+
+test "a tone over the ceiling comes out under it and a quiet one untouched" {
+    let w = Wave.still(9600)
+    for i in 0..9600u64 { let v = (0.2 * std.f64.sin(i.to_f64() * 0.3)).to_f32(); w.l[i] = v; w.r[i] = if i > 4800 { v * 6.0f32 } else { v } }
+    let quiet = w.l[1000]
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } { chain([Effect { kind: "truepeak", at: [-1.0, 3.0, 80.0], lanes: [] }], mut w, 0.0) }
+    assert w.l[1000] == quiet
+    let top: f32 = 0.0f32
+    for v in w.r { top = std.f32.max(top, std.f32.abs(v)) }
+    assert top <= 0.8926f32 && top > 0.85f32
+}
+test "a flat peaking filter changes nothing" {
+    let w = Wave.still(100)
+    for i in 0..100u64 { w.l[i] = (i % 7).to_f32() / 7.0f32 }
+    let was = w.l.clone()
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } { chain([Effect { kind: "peaking", at: [1000.0, 0.0, 1.0], lanes: [] }], mut w, 0.0) }
+    for i in 0..100u64 { assert std.f32.abs(w.l[i] - was[i]) < 0.00001f32 }
+}
+test "a limiter pulls a loud tone down" {
+    let w = Wave.still(4800)
+    for i in 0..4800u64 { w.l[i] = 1.2f32 }
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } { chain([Effect { kind: "limiter", at: [-1.5, 5.0, 50.0, 0.0], lanes: [] }], mut w, 0.0) }
+    assert w.l[0] == 1.2f32 && std.f32.abs(w.l[4799] - 0.8414f32) < 0.001f32
+}
+
+/// Builds a stereo `Wave` by copying left and right `f32` channel slices.
+pub fn Wave.from_stereo_f32(left: [f32], right: [f32]) -> Wave {
+    let n = std.num.min(left.len(), right.len())
+    let l: Vec<f32> = Vec.with_capacity<f32>(n)
+    let r: Vec<f32> = Vec.with_capacity<f32>(n)
+    for i in 0..n {
+        l.push(left[i])
+        r.push(right[i])
+    }
+    Wave { l, r }
+}
+
+/// The samples of both channels interleaved as little-endian `f32` bytes (copied from `sound/mix.blood`).
+pub fn Wave.bytes(w: Wave) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(w.len() * 8)
+    for i in 0..w.len() {
+        for v in [w.l[i], w.r[i]] {
+            let b = v.to_bits()
+            out.push((b & 255).to_u8())
+            out.push((b >> 8 & 255).to_u8())
+            out.push((b >> 16 & 255).to_u8())
+            out.push((b >> 24).to_u8())
+        }
+    }
+    out
+}

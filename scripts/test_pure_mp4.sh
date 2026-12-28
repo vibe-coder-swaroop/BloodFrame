@@ -73,7 +73,7 @@ echo "[1/6] Checking --help documents --pure-mp4 and --pure-qp..."
 HELP_OUT="$(./engine-bin --help)"
 grep -q -- '--pure-mp4' <<< "$HELP_OUT"
 grep -q -- '--pure-qp' <<< "$HELP_OUT"
-grep -qi 'video-only' <<< "$HELP_OUT"
+grep -qi 'draft H.264' <<< "$HELP_OUT"
 
 echo "[2/6] Checking odd dimensions, invalid --pure-qp, and empty path fail cleanly..."
 if PATH="$FAKE_BIN:$PATH" ./engine-bin --config "$ODD_CFG" --range 0:2:1 --pure-mp4 "$TMP_DIR/odd.mp4" >/dev/null 2>&1; then

@@ -1,0 +1,693 @@
+// Derived from bikinmotion/bloodmotion (sound/aac.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.sound` to `engine.sound`; zero `Pipe`/FFI deps.
+
+/// Stereo sound at 48 kHz to AAC (low complexity, 192 kbit/s), and at the same time what a decoder makes of it.
+/// A film is cut into stretches that are worked on side by side. Every stretch starts over, so the bytes do not depend on how many run at once.
+namespace engine.sound
+
+/// Lines of the spectrum in a frame, and new samples a channel brings with it.
+const LINES: u64 = 1024
+/// What a frame may take on average and at most, in bits: 192 kbit/s, and the buffer every decoder has for two channels.
+priv const MEAN: i64 = 4096
+priv const MOST: i64 = 12288
+priv const SAVED: i64 = 8192
+/// Bands of a long and of a short block.
+priv const LONGS: u64 = 49
+priv const SHORTS: u64 = 14
+
+/// Transforms of `m` values, eight side by side: every number stands there eight times, once for each.
+struct Folds { m: u64, pre: Spec, post: Spec, turns: Spec, order: Vec<u64>, slope: Vec<f32> }
+fn Folds.new(m: u64) -> Folds {
+    let h = m / 2
+    let f = Folds { m, pre: Spec { re: [], im: [] }, post: Spec { re: [], im: [] }, turns: turns(h), order: [], slope: [] }
+    for n in 0..h {
+        let (a, b) = (PI * (4.0 * n.to_f64() + 1.0) / (4.0 * m.to_f64()), PI * n.to_f64() / m.to_f64())
+        f.pre.re.push(std.f64.cos(a).to_f32()); f.pre.im.push(std.f64.sin(a).to_f32())
+        f.post.re.push(std.f64.cos(b).to_f32()); f.post.im.push(std.f64.sin(b).to_f32())
+        let (k, r, b2): (u64, u64, u64) = (n, 0, 1)
+        while b2 < h { r = r * 2 + k % 2; k /= 2; b2 *= 2 }
+        f.order.push(r)
+    }
+    for n in 0..m { f.slope.push(std.f64.sin(PI * (n.to_f64() + 0.5) / (2.0 * m.to_f64())).to_f32()) }
+    f
+}
+/// The cosine transform that is its own way back, up to a factor of `m / 2`.
+fn Folds.turn(f: Folds, mut x: [f32], mut re: [f32], mut im: [f32]) {
+    let h = f.m / 2
+    for n in 0..h {
+        let (a, b, c, s) = (eight(x, n * 2), eight(x, f.m - 1 - n * 2), all8(f.pre.re[n]), all8(f.pre.im[n]))
+        put8(a * c + b * s, mut re, n)
+        put8(b * c - a * s, mut im, n)
+    }
+    let half = h / 2
+    while half > 0 {
+        let from: u64 = 0
+        while from < h {
+            for j in 0..half {
+                let (p, q) = (from + j, from + j + half)
+                let (a, b, c, d, u, v) = (eight(re, p), eight(im, p), eight(re, q), eight(im, q), all8(f.turns.re[half + j]), all8(f.turns.im[half + j]))
+                let (s, t) = (a - c, b - d)
+                put8(a + c, mut re, p)
+                put8(b + d, mut im, p)
+                put8(s * u - t * v, mut re, q)
+                put8(s * v + t * u, mut im, q)
+            }
+            from += half * 2
+        }
+        half /= 2
+    }
+    for k in 0..h {
+        let (a, b, c, s) = (eight(re, f.order[k]), eight(im, f.order[k]), all8(f.post.re[k]), all8(f.post.im[k]))
+        put8(a * c + b * s, mut x, k * 2)
+        put8(a * s - b * c, mut x, f.m - 1 - k * 2)
+    }
+}
+@inline(always) fn eight(x: [f32], at: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(x, at * 8) }
+@inline(always) fn put8(v: simd<f32, 8>, mut x: [f32], at: u64) { std.simd.f32x8.store_slice(v, mut x, at * 8) }
+
+/// How a frame is cut: one long block, eight short ones, or a long one that leads to or from short ones.
+priv const LONG: u8 = 0
+priv const START: u8 = 1
+priv const SHORT: u8 = 2
+priv const STOP: u8 = 3
+
+/// Where a sudden sound begins in the middle of frame `k`: the number of the short block, or 8 for none.
+fn attack(x: [f32], k: i64) -> u64 {
+    let n = x.len().to_i64()
+    let from = k * 1024 - 448 - 8 * 128
+    let (was, high, calm): (f32, f32, f64) = (0.0f32, 0.0f32, 0.0)
+    let first: u64 = 8
+    // The filter settles before its values count.
+    for i in from - 32..from { let v = if i >= 0 && i < n { x[i.to_u64()] } else { 0.0f32 }; high = 0.7548f32 * (v - was) + 0.5095f32 * high; was = v }
+    for j in 0..16u64 {
+        let at = from + j.to_i64() * 128
+        let sum: f32 = 0.0f32
+        for i in at..at + 128 { let v = if i >= 0 && i < n { x[i.to_u64()] } else { 0.0f32 }; high = 0.7548f32 * (v - was) + 0.5095f32 * high; was = v; sum += high * high }
+        let now = sum.to_f64()
+        // Louder than -51 dB, and ten times what went on before.
+        if j >= 8 && first == 8 && now > 0.00093 && now > calm * 10.0 { first = j - 8 }
+        calm = if j == 0 { now } else { calm * 0.7 + now * 0.3 }
+    }
+    first
+}
+/// How a frame is cut that has attacks at `a`, with `z` in the frame before it and `b` in the one behind. A long block cannot come from short ones and lead to short ones.
+fn cut_of(z: u64, a: u64, b: u64) -> u8 { if a < 8 || (z < 8 && b < 8) { SHORT } else if b < 8 { START } else if z < 8 { STOP } else { LONG } }
+/// Short blocks that share their scale factors, by where the attack is.
+priv fn groups_of(at: u64) -> [u8; 4] { [[1u8, 3, 3, 1], [1u8, 1, 3, 3], [2u8, 1, 3, 2], [3u8, 1, 3, 1], [3u8, 1, 1, 3], [3u8, 2, 1, 2], [3u8, 3, 1, 1], [3u8, 3, 1, 1]][at] }
+
+/// The bands of a frame in the order in which they are written, `per` for every group of blocks, `more` blocks in each.
+struct Shape { short: bool, kind: u8, per: u64, groups: Vec<u64>, at: Vec<u64> }
+fn Shape.of(kind: u8, attack: u64) -> Shape {
+    let s = Shape { short: kind == SHORT, kind, per: if kind == SHORT { SHORTS } else { LONGS }, groups: [], at: [0] }
+    if !s.short { s.groups.push(1); for b in 1..LONGS + 1 { s.at.push(AAC_LONG[b].to_u64()) }; return s }
+    let from: u64 = 0
+    if attack < 8 { for g in groups_of(attack) { s.groups.push(g.to_u64()) } } else { s.groups.push(8) }
+    for g in s.groups { for b in 1..SHORTS + 1 { s.at.push(from + AAC_SHORT[b].to_u64() * g) }; from += 128 * g }
+    s
+}
+/// Moves the lines of eight short blocks into the order in which they are written, or back.
+fn Shape.order(s: Shape, x: [f32], mut out: [f32], back: bool) {
+    if !s.short { for i in 0..LINES { out[i] = x[i] }; return }
+    let (k, first): (u64, u64) = (0, 0)
+    for g in s.groups {
+        for b in 0..SHORTS { for w in first..first + g { for i in AAC_SHORT[b].to_u64()..AAC_SHORT[b + 1].to_u64() { if back { out[w * 128 + i] = x[k] } else { out[k] = x[w * 128 + i] }; k += 1 } } }
+        first += g
+    }
+}
+
+/// What the ear lets pass in each band, worked out from the band's place: how far a loud band covers the ones beside it, and what nobody hears at all.
+struct Ear { up: Vec<f64>, down: Vec<f64>, quiet: Vec<f64> }
+priv fn bark(f: f64) -> f64 { 13.0 * std.f64.atan(0.00076 * f) + 3.5 * std.f64.atan(f / 7500.0 * (f / 7500.0)) }
+fn Ear.new(short: bool) -> Ear {
+    let e = Ear { up: [], down: [], quiet: [] }
+    let n = if short { SHORTS } else { LONGS }
+    let line: f64 = if short { 187.5 } else { 23.4375 }
+    for b in 0..n {
+        let (from, to) = if short { (AAC_SHORT[b].to_f64(), AAC_SHORT[b + 1].to_f64()) } else { (AAC_LONG[b].to_f64(), AAC_LONG[b + 1].to_f64()) }
+        let before = if b == 0 { 0.0 } else if short { AAC_SHORT[b - 1].to_f64() } else { AAC_LONG[b - 1].to_f64() }
+        let d = if b == 0 { 1.0 } else { bark((from + to) / 2.0 * line) - bark((before + from) / 2.0 * line) }
+        e.up.push(std.f64.pow(10.0, -1.5 * d))
+        e.down.push(std.f64.pow(10.0, -3.0 * d))
+        // The quietest sound at the most open frequency of the band. A full sine counts as 96 dB.
+        let low: f64 = 1000.0
+        for i in 0..5 {
+            let f = std.f64.max(0.02, (from + (to - from) * i.to_f64() / 4.0) * line / 1000.0)
+            low = std.f64.min(low, 3.64 * std.f64.pow(f, -0.8) - 6.5 * std.f64.exp(-0.6 * (f - 3.3) * (f - 3.3)) + 0.001 * f * f * f * f)
+        }
+        // A full sine has a power of 0.44 (N / 2)^2 in its strongest line, in samples of size one.
+        let full = 0.6 * (if short { 128.0 * 128.0 } else { 1024.0 * 1024.0 })
+        // Nobody plays a film so loud that the highest tones need more than this to be heard.
+        e.quiet.push(full * std.f64.pow(10.0, (std.f64.min(low, 30.0) - 96.0) / 10.0))
+    }
+    e
+}
+
+/// Bits on their way into a file.
+struct Bits { out: Vec<u8>, hold: u64, n: u64 }
+@inline(always) fn Bits.put(mut b: Bits, v: u32, n: u64) { b.hold = b.hold << n | v.to_u64(); b.n += n; while b.n >= 8 { b.n -= 8; b.out.push((b.hold >> b.n & 255).to_u8()) }; b.hold = b.hold & 255 }
+@inline(always) fn Bits.word(mut b: Bits, w: u32, shift: u32) { b.put(w & ((1u32 << shift) - 1), (w >> shift).to_u64()) }
+
+/// Everything one stretch works with. Two channels, left and right or middle and side, are kept side by side.
+struct Desk {
+    x: Vec<f32>, up: Vec<f32>, q: Vec<i32>, back: Vec<f32>,
+    power: [[f64; 60]; 4], roots: [[f64; 60]; 4], may: [[f64; 60]; 4], before: [[f64; 60]; 2],
+    mid: [bool; 60], step: [[i32; 60]; 2], book: [[u8; 60]; 2], cubes: Vec<f32>,
+    ears: Vec<Ear>, spare: i64, easy: f64, tmp: Vec<f32>,
+}
+fn Desk.new() -> Desk {
+    let cubes: Vec<f32> = Vec.with_capacity<f32>(8208)
+    for i in 0..8208u64 { cubes.push(std.f64.pow(i.to_f64(), 4.0 / 3.0).to_f32()) }
+    let none: [f64; 60] = [0.0; 60]
+    Desk {
+        x: Vec.filled<f32>(LINES * 2, 0.0f32), up: Vec.filled<f32>(LINES * 2, 0.0f32), q: Vec.filled<i32>(LINES * 2, 0), back: Vec.filled<f32>(LINES * 2, 0.0f32),
+        power: [none; 4], roots: [none; 4], may: [none; 4], before: [none; 2],
+        mid: [false; 60], step: [[0i32; 60]; 2], book: [[0u8; 60]; 2], cubes,
+        ears: [Ear.new(false), Ear.new(true)], spare: SAVED / 2, easy: 0.0, tmp: Vec.filled<f32>(LINES, 0.0f32),
+    }
+}
+
+/// Bits a band asks for when its noise may be `may`: more for each line the further the band stands above it.
+priv fn asks(power: f64, may: f64, roots: f64, wide: f64) -> f64 {
+    if power <= may || may <= 0.0 { return 0.0 }
+    let lines = roots / std.f64.sqrt(std.f64.sqrt(power / wide))
+    let over = std.f64.log2(power / may)
+    lines * (if over >= 3.0 { over } else { 1.3219 + 0.5593 * over })
+}
+
+/// Finds out how loud every band is and how much noise it covers.
+fn Desk.listen(mut d: Desk, s: Shape) {
+    let bands = s.at.len() - 1
+    for b in 0..bands {
+        let p: [f64; 4] = [0.0; 4]
+        let r: [f64; 4] = [0.0; 4]
+        for i in s.at[b]..s.at[b + 1] {
+            let (l, t) = (d.x[i], d.x[LINES + i])
+            let (m, q) = ((l + t) * 0.5f32, (l - t) * 0.5f32)
+            let v = [l, t, m, q]
+            for c in 0..4u64 { p[c] += (v[c] * v[c]).to_f64(); r[c] += std.f32.sqrt(std.f32.abs(v[c])).to_f64() }
+        }
+        for c in 0..4u64 { d.power[c][b] = p[c]; d.roots[c][b] = r[c] }
+    }
+    let ear = if s.short { 1u64 } else { 0 }
+    for c in 0..2u64 {
+        let from: u64 = 0
+        for g in s.groups {
+            for b in 0..s.per { d.may[c][from + b] = d.power[c][from + b] * 0.00125893 }
+            for b in 1..s.per { d.may[c][from + b] = std.f64.max(d.may[c][from + b], d.may[c][from + b - 1] * d.ears[ear].up[b]) }
+            for b in 1..s.per { let k = from + s.per - 1 - b; d.may[c][k] = std.f64.max(d.may[c][k], d.may[c][k + 1] * d.ears[ear].down[s.per - b]) }
+            for b in 0..s.per { d.may[c][from + b] = std.f64.max(d.may[c][from + b], d.ears[ear].quiet[b] * g.to_f64()) }
+            from += s.per
+        }
+        // Noise that covers more than it did a frame ago would be heard before the sound that covers it.
+        if !s.short { for b in 0..bands { let now = d.may[c][b]; if d.before[c][b] > 0.0 { d.may[c][b] = std.f64.max(now * 0.01, std.f64.min(now, d.before[c][b] * 2.0)) }; d.before[c][b] = now } }
+        else { for b in 0..60u64 { d.before[c][b] = 0.0 } }
+    }
+    // Middle and side in place of left and right where that takes fewer bits. Both add to the noise of either channel.
+    for b in 0..bands {
+        let wide = (s.at[b + 1] - s.at[b]).to_f64()
+        let low = std.f64.min(d.may[0][b], d.may[1][b]) * 0.5
+        let apart = asks(d.power[0][b], d.may[0][b], d.roots[0][b], wide) + asks(d.power[1][b], d.may[1][b], d.roots[1][b], wide)
+        let both = asks(d.power[2][b], low, d.roots[2][b], wide) + asks(d.power[3][b], low, d.roots[3][b], wide)
+        d.mid[b] = both < apart || (both == apart && d.power[3][b] < d.power[1][b])
+        if d.mid[b] {
+            for c in 0..2u64 { d.power[c][b] = d.power[2 + c][b]; d.roots[c][b] = d.roots[2 + c][b]; d.may[c][b] = low }
+            for i in s.at[b]..s.at[b + 1] { let (l, r) = (d.x[i], d.x[LINES + i]); d.x[i] = (l + r) * 0.5f32; d.x[LINES + i] = (l - r) * 0.5f32 }
+        }
+    }
+    for i in 0..LINES * 2 { let a = std.f32.abs(d.x[i]); d.up[i] = std.f32.sqrt(a * std.f32.sqrt(a)) }
+}
+
+/// A step of the scale factors is a quarter of a doubling.
+priv fn size_of(step: i32) -> f64 { std.f64.pow(2.0, step.to_f64() / 4.0) }
+/// Rounds a band to steps of a size and gives the noise that makes.
+fn Desk.round(mut d: Desk, c: u64, from: u64, to: u64, step: i32) -> f64 {
+    let size = size_of(step).to_f32()
+    let fine = std.f64.pow(2.0, -3.0 * step.to_f64() / 16.0).to_f32()
+    let sum: f32 = 0.0f32
+    for i in c * LINES + from..c * LINES + to {
+        let v = std.num.min((d.up[i] * fine + 0.4054f32).to_i32(), 8191)
+        d.q[i] = v
+        let off = std.f32.abs(d.x[i]) - d.cubes[v.to_u64()] * size
+        sum += off * off
+    }
+    sum.to_f64()
+}
+priv const NONE: i32 = -1000
+/// Finds the coarsest step whose noise stays under what a band covers.
+fn Desk.fit(mut d: Desk, c: u64, b: u64, from: u64, to: u64, may: f64) {
+    if d.power[c][b] <= may || d.power[c][b] < 0.000000000001 { d.step[c][b] = NONE; for i in c * LINES + from..c * LINES + to { d.q[i] = 0 }; return }
+    let most: f32 = 0.0f32
+    for i in c * LINES + from..c * LINES + to { most = std.f32.max(most, d.up[i]) }
+    // The largest number that can be written is 8191.
+    let floor = std.f64.ceil(16.0 / 3.0 * std.f64.log2(most.to_f64() / 8190.0)).to_i32()
+    let step = std.num.max(floor, std.f64.floor(8.0 / 3.0 * std.f64.log2(6.75 * may / d.roots[c][b])).to_i32())
+    let noise = d.round(c, from, to, step)
+    if noise > may {
+        let tries: u64 = 0
+        while noise > may && step > floor && tries < 6 { step -= 1; tries += 1; noise = d.round(c, from, to, step) }
+    } else {
+        let tries: u64 = 0
+        while tries < 4 { if d.round(c, from, to, step + 1) > may { let _ = d.round(c, from, to, step); break }; step += 1; tries += 1 }
+    }
+    let any = false
+    for i in c * LINES + from..c * LINES + to { if d.q[i] != 0 { any = true } }
+    d.step[c][b] = if any { step } else { NONE }
+}
+priv fn delta_bits(d: i32) -> i32 { if d < -60 || d > 60 { 1000 } else { (AAC_STEPS[(d + 60).to_u64()] >> 24).to_i32() } }
+/// Gives a band the step of a neighbour where writing the difference costs more than the finer step.
+fn Desk.smooth(mut d: Desk, c: u64, s: Shape) {
+    let used: Vec<u64> = []
+    for b in 0..s.at.len() - 1 { if d.step[c][b] != NONE { used.push(b) } }
+    if used.len() == 0 { return }
+    // Two neighbours can be 60 steps apart at most.
+    for k in 1..used.len() * 2 - 1 {
+        let (i, j) = if k < used.len() { (k, k - 1) } else { (used.len() * 2 - 2 - k, used.len() * 2 - 1 - k) }
+        let (b, least) = (used[i], d.step[c][used[j]] - 60)
+        if d.step[c][b] < least { d.step[c][b] = least; let _ = d.round(c, s.at[b], s.at[b + 1], least) }
+    }
+    for i in 0..used.len() {
+        let b = used[i]
+        let now = d.step[c][b]
+        let (l, r) = (if i > 0 { d.step[c][used[i - 1]] } else { now }, if i + 1 < used.len() { d.step[c][used[i + 1]] } else { now })
+        let (best, gain): (i32, f64) = (now, 0.0)
+        for to in [l, r] {
+            if to >= now || now - to > 12 { continue }
+            let saved = (if i > 0 { delta_bits(now - l) - delta_bits(to - l) } else { 0 }) + (if i + 1 < used.len() { delta_bits(r - now) - delta_bits(r - to) } else { 0 })
+            let cost = 0.19 * (s.at[b + 1] - s.at[b]).to_f64() * (now - to).to_f64()
+            if saved.to_f64() - cost > gain { gain = saved.to_f64() - cost; best = to }
+        }
+        if best != now {
+            let fine = std.f64.pow(2.0, -3.0 * best.to_f64() / 16.0)
+            let fits = true
+            for j in c * LINES + s.at[b]..c * LINES + s.at[b + 1] { if d.up[j].to_f64() * fine > 8190.0 { fits = false } }
+            if fits { d.step[c][b] = best; let _ = d.round(c, s.at[b], s.at[b + 1], best) }
+        }
+    }
+}
+
+/// Bits a band takes in a book.
+fn Desk.weigh(d: Desk, from: u64, to: u64, book: u64) -> i32 {
+    let first = AAC_FIRST[book].to_u64()
+    let sum: u32 = 0
+    let i = from
+    if book <= 4 {
+        while i < to {
+            let (a, b, c, e) = (d.q[i], d.q[i + 1], d.q[i + 2], d.q[i + 3])
+            if book <= 2 { sum += AAC_CODES[first + (27 * signed(a, d.x[i]) + 9 * signed(b, d.x[i + 1]) + 3 * signed(c, d.x[i + 2]) + signed(e, d.x[i + 3]) + 40).to_u64()] >> 16 }
+            else { sum += (AAC_CODES[first + (27 * a + 9 * b + 3 * c + e).to_u64()] >> 16) + lit(a) + lit(b) + lit(c) + lit(e) }
+            i += 4
+        }
+    } else {
+        while i < to {
+            let (a, b) = (d.q[i], d.q[i + 1])
+            if book <= 6 { sum += AAC_CODES[first + (9 * signed(a, d.x[i]) + signed(b, d.x[i + 1]) + 40).to_u64()] >> 16 }
+            else {
+                let row = if book <= 8 { 8 } else if book <= 10 { 13 } else { 17 }
+                sum += (AAC_CODES[first + (std.num.min(a, 16) * row + std.num.min(b, 16)).to_u64()] >> 16) + lit(a) + lit(b)
+                if book == 11 { sum += far(a) + far(b) }
+            }
+            i += 2
+        }
+    }
+    sum.to_i32()
+}
+@inline(always) fn signed(v: i32, x: f32) -> i32 { if x < 0.0f32 { -v } else { v } }
+@inline(always) fn lit(v: i32) -> u32 { if v != 0 { 1 } else { 0 } }
+/// Bits behind the word for numbers from 16 on.
+@inline(always) fn far(v: i32) -> u32 { if v < 16 { return 0 }; let n: u32 = 4; while v >> (n + 1).to_i32() > 0 { n += 1 }; n * 2 - 3 }
+
+/// Chooses the books: bands beside each other with the same one share its name. Gives the bits of the whole channel after its first byte.
+fn Desk.choose(mut d: Desk, c: u64, s: Shape, top: u64) -> i32 {
+    let total: i32 = 0
+    let name = if s.short { 7 } else { 9 }
+    let last = NONE
+    let from: u64 = 0
+    for _g in s.groups {
+        // The cheapest way to each book in each band.
+        let cost: [i32; 12] = [1000000; 12]
+        let came: [[u8; 12]; 60] = [[0u8; 12]; 60]
+        for b in 0..top {
+            let (lo, hi) = (c * LINES + s.at[from + b], c * LINES + s.at[from + b + 1])
+            let most: i32 = 0
+            for i in lo..hi { most = std.num.max(most, d.q[i]) }
+            let first: u64 = if d.step[c][from + b] == NONE { 0 } else if most <= 1 { 1 } else if most <= 2 { 3 } else if most <= 4 { 5 } else if most <= 7 { 7 } else if most <= 12 { 9 } else { 11 }
+            let (cheap, whose) = (cost[0], 0u64)
+            for k in 1..12u64 { if cost[k] < cheap { cheap = cost[k]; whose = k } }
+            if b == 0 { cheap = 0 }
+            let next: [i32; 12] = [1000000; 12]
+            for k in first..std.num.min(12u64, if first == 0 { 1 } else { first + 6 }) {
+                let own = if k == 0 { 0 } else { d.weigh(lo, hi, k) }
+                let stay = if b == 0 { 1000000 } else { cost[k] }
+                if stay <= cheap + name { next[k] = stay + own; came[b][k] = k.to_u8() } else { next[k] = cheap + name + own; came[b][k] = whose.to_u8() }
+            }
+            cost = next
+        }
+        if top > 0 {
+            let at: u64 = 0
+            for k in 1..12u64 { if cost[k] < cost[at] { at = k } }
+            total += cost[at]
+            for i in 0..top { let b = top - 1 - i; d.book[c][from + b] = at.to_u8(); at = came[b][at].to_u64() }
+        }
+        for b in 0..top { if d.book[c][from + b] != 0 { let now = d.step[c][from + b]; if last != NONE { total += delta_bits(now - last) } else { total += 1 }; last = now } }
+        from += s.per
+    }
+    total
+}
+
+/// One frame: decides what is lost, writes it, and leaves the lines a decoder will read in `back`.
+fn Desk.frame(mut d: Desk, s: Shape, mut out: Bits) {
+    d.listen(s)
+    let bands = s.at.len() - 1
+    // What the frame asks for against what there is.
+    let (need, lines): (f64, f64) = (300.0, 1.0)
+    for c in 0..2u64 { for b in 0..bands {
+        let wide = (s.at[b + 1] - s.at[b]).to_f64()
+        let a = asks(d.power[c][b], d.may[c][b], d.roots[c][b], wide)
+        need += a / 1.18
+        if a > 0.0 { lines += d.roots[c][b] / std.f64.sqrt(std.f64.sqrt(d.power[c][b] / wide)) }
+    } }
+    let room = MEAN + d.spare
+    let want = std.num.max(need.to_i64(), if d.spare > SAVED / 2 { MEAN } else { MEAN * 3 / 4 })
+    let budget = std.num.min(std.num.min(want, room - (if d.spare > SAVED / 4 { SAVED / 4 } else { 0 })), MOST - 200)
+    if budget < MEAN / 2 { budget = std.num.min(MEAN / 2, room) }
+    // Noise is raised or lowered in all bands alike until the frame fits. `easy` is by how many doublings.
+    let easy = d.easy
+    let (low, high): (f64, f64) = (-30.0, 60.0)
+    let (top, bits): (u64, i64) = (0, 0)
+    let sums: [i32; 2] = [0, 0]
+    for pass in 0..12u64 {
+        let by = std.f64.pow(2.0, easy)
+        top = 0
+        for c in 0..2u64 {
+            let from: u64 = 0
+            for g in s.groups {
+                for b in from..from + s.per {
+                    let quiet = d.ears[if s.short { 1u64 } else { 0 }].quiet[b - from] * g.to_f64() * 0.5
+                    let may = d.may[c][b] * by
+                    if easy < 0.0 { may = std.f64.max(may, std.f64.min(quiet, d.may[c][b])) }
+                    d.fit(c, b, s.at[b], s.at[b + 1], may)
+                }
+                from += s.per
+            }
+            d.smooth(c, s)
+            for b in 0..bands { if d.step[c][b] != NONE { top = std.num.max(top, b % s.per + 1) } }
+        }
+        bits = if s.short { 3 + 4 + 1 + 4 + 11 + 2 + 3 + 7 } else { 3 + 4 + 1 + 4 + 7 + 2 + 3 + 7 }
+        bits += (top * s.groups.len()).to_i64()
+        for c in 0..2u64 { sums[c] = d.choose(c, s, top); bits += 8 + 3 + sums[c].to_i64() }
+        if bits > budget { low = easy } else { high = easy }
+        if bits <= budget && (bits >= budget - budget / 24 || high - low < 0.05 || easy <= -10.0) { break }
+        if bits <= budget && (pass > 8 || need <= 300.0) { break }
+        let next = easy + (bits - budget + budget / 60).to_f64() / (lines * 0.45)
+        easy = if next > low && next < high && pass < 6 { next } else if high - low > 20.0 { if bits > budget { easy + 1.0 + (pass / 3).to_f64() } else { easy - 1.0 } } else if pass >= 8 { high } else { (low + high) / 2.0 }
+        easy = std.f64.clamp(easy, -10.0, 40.0)
+    }
+    d.easy = std.f64.clamp(easy, -8.0, 12.0)
+    let start = out.out.len()
+    d.write(s, top, mut out)
+    d.spare = std.num.min(SAVED, d.spare + MEAN - ((out.out.len() - start) * 8).to_i64() + 56)
+    // What a decoder reads.
+    for c in 0..2u64 { for b in 0..bands {
+        let on = d.step[c][b] != NONE && b % s.per < top
+        let size = if on { size_of(d.step[c][b]).to_f32() } else { 0.0f32 }
+        for i in c * LINES + s.at[b]..c * LINES + s.at[b + 1] { let v = d.cubes[d.q[i].to_u64()] * size; d.back[i] = if d.x[i] < 0.0f32 { -v } else { v } }
+    } }
+    for b in 0..bands { if d.mid[b] { for i in s.at[b]..s.at[b + 1] { let (m, q) = (d.back[i], d.back[LINES + i]); d.back[i] = m + q; d.back[LINES + i] = m - q } } }
+}
+
+/// Lines are kept for samples of size one, scale factors count from samples of 16 bits.
+priv const LEVEL: i32 = 160
+fn Desk.write(d: Desk, s: Shape, top: u64, mut out: Bits) {
+    // The size of the frame is filled in at the end.
+    let head = out.out.len()
+    for v in [0xffu8, 0xf1, 0x4c, 0x80, 0, 0x1f, 0xfc] { out.out.push(v) }
+    out.put(1, 3); out.put(0, 4); out.put(1, 1)
+    out.put(0, 1); out.put(s.kind.to_u32(), 2); out.put(0, 1)
+    if s.short {
+        out.put(top.to_u32(), 4)
+        let first = true
+        for g in s.groups { for w in 0..g { if !(first && w == 0) { out.put(if w == 0 { 0 } else { 1 }, 1) } }; first = false }
+    } else { out.put(top.to_u32(), 6); out.put(0, 1) }
+    let (some, all) = (false, true)
+    for g in 0..s.groups.len() { for b in 0..top { if d.mid[g * s.per + b] { some = true } else { all = false } } }
+    out.put(if !some { 0 } else if all { 2 } else { 1 }, 2)
+    if some && !all { for g in 0..s.groups.len() { for b in 0..top { out.put(if d.mid[g * s.per + b] { 1 } else { 0 }, 1) } } }
+    for c in 0..2u64 {
+        let last: i32 = NONE
+        for g in 0..s.groups.len() { for b in 0..top { if last == NONE && d.book[c][g * s.per + b] != 0 { last = d.step[c][g * s.per + b] } } }
+        out.put(if last == NONE { 0 } else { (last + LEVEL).to_u32() }, 8)
+        let (wide, full) = if s.short { (3u64, 7u64) } else { (5u64, 31u64) }
+        for g in 0..s.groups.len() {
+            let b: u64 = 0
+            while b < top {
+                let k = b
+                while k < top && d.book[c][g * s.per + k] == d.book[c][g * s.per + b] { k += 1 }
+                out.put(d.book[c][g * s.per + b].to_u32(), 4)
+                let n = k - b
+                while n >= full { out.put(full.to_u32(), wide); n -= full }
+                out.put(n.to_u32(), wide)
+                b = k
+            }
+        }
+        for g in 0..s.groups.len() { for b in 0..top { let k = g * s.per + b; if d.book[c][k] != 0 { out.word(AAC_STEPS[(d.step[c][k] - last + 60).to_u64()], 24); last = d.step[c][k] } } }
+        out.put(0, 3)
+        for g in 0..s.groups.len() { for b in 0..top { let k = g * s.per + b; d.spell(c * LINES + s.at[k], c * LINES + s.at[k + 1], d.book[c][k].to_u64(), mut out) } }
+    }
+    out.put(7, 3)
+    if out.n > 0 { let n = 8 - out.n; out.put(0, n) }
+    let size = out.out.len() - head
+    out.out[head + 3] = 0x80 | (size >> 11 & 3).to_u8()
+    out.out[head + 4] = (size >> 3 & 255).to_u8()
+    out.out[head + 5] = ((size & 7) << 5).to_u8() | 0x1f
+}
+/// Writes the numbers of a band.
+fn Desk.spell(d: Desk, from: u64, to: u64, book: u64, mut out: Bits) {
+    if book == 0 { return }
+    let first = AAC_FIRST[book].to_u64()
+    let i = from
+    let step: u64 = if book <= 4 { 4 } else { 2 }
+    while i < to {
+        let (a, b) = (d.q[i], d.q[i + 1])
+        let k = if book <= 4 {
+            let (c, e) = (d.q[i + 2], d.q[i + 3])
+            if book <= 2 { 27 * signed(a, d.x[i]) + 9 * signed(b, d.x[i + 1]) + 3 * signed(c, d.x[i + 2]) + signed(e, d.x[i + 3]) + 40 } else { 27 * a + 9 * b + 3 * c + e }
+        } else if book <= 6 { 9 * signed(a, d.x[i]) + signed(b, d.x[i + 1]) + 40 }
+        else { std.num.min(a, 16) * (if book <= 8 { 8 } else if book <= 10 { 13 } else { 17 }) + std.num.min(b, 16) }
+        out.word(AAC_CODES[first + k.to_u64()], 16)
+        if book == 3 || book == 4 || book >= 7 { for j in i..i + step { if d.q[j] != 0 { out.put(if d.x[j] < 0.0f32 { 1 } else { 0 }, 1) } } }
+        if book == 11 { for j in i..i + 2 { if d.q[j] >= 16 { let n = (far(d.q[j]) + 3) / 2; for _z in 0..n - 4 { out.put(1, 1) }; out.put(0, 1); out.put(d.q[j].to_u32() & ((1u32 << n) - 1), n.to_u64()) } } }
+        i += step
+    }
+}
+
+/// A stretch of a film as it leaves the encoder: its frames, and its sound after a decoder. The sound begins 1024 samples before the first frame's own, with half of what stands there, and ends the same way.
+struct Coded { frames: Vec<u8>, sound: Wave }
+/// The frames `from` to `to` of a film. Frame `k` brings the samples from `1024 k` on, so the first sound comes out of frame 1, and a decoder gives samples up to `1024 k` after frame `k`.
+fn coded(w: Wave, from: u64, to: u64, long: Folds, short: Folds) -> Coded {
+    let count = to - from
+    // One frame more in front settles what the thresholds and the step remember.
+    let ahead: u64 = if from > 0 { 2 } else { 0 }
+    let first = from - ahead
+    let d = Desk.new()
+    let out = Bits { out: [], hold: 0, n: 0 }
+    let sound = Wave.still((count + 1) * LINES)
+    let (x, re, im) = (Vec.filled<f32>(LINES * 8, 0.0f32), Vec.filled<f32>(LINES * 4, 0.0f32), Vec.filled<f32>(LINES * 4, 0.0f32))
+    let line: Vec<f32> = Vec.filled<f32>(LINES, 0.0f32)
+    let k = first
+    let hits: Vec<u64> = []
+    for j in 0..to - first + 2 { let at = (first + j).to_i64() - 1; hits.push(std.num.min(attack(w.l, at), attack(w.r, at))) }
+    // Four long frames go through the transform at once.
+    while k < to {
+        let kinds: Vec<Shape> = []
+        while kinds.len() < 4 && k + kinds.len() < to {
+            let j = k + kinds.len() - first
+            let kind = cut_of(hits[j], hits[j + 1], hits[j + 2])
+            if kind == SHORT && kinds.len() > 0 { break }
+            kinds.push(Shape.of(kind, hits[j + 1]))
+            if kind == SHORT { break }
+        }
+        let n = kinds.len()
+        let spec: Vec<f32> = Vec.filled<f32>(LINES * 2 * n, 0.0f32)
+        if kinds[0].short { for c in 0..2u64 { eight_short(w, k, c, short, mut x, mut re, mut im); for b in 0..8u64 { for i in 0..128u64 { spec[c * LINES + b * 128 + i] = x[i * 8 + b] } } } }
+        else {
+            for i in 0..LINES * 8 { x[i] = 0.0f32 }
+            for j in 0..n { for c in 0..2u64 { fold_long(if c == 0 { w.l.view_of() } else { w.r.view_of() }, k + j, kinds[j].kind, long, short, mut x, j * 2 + c) } }
+            long.turn(mut x, mut re, mut im)
+            for j in 0..n { for c in 0..2u64 { for i in 0..LINES { spec[(j * 2 + c) * LINES + i] = x[i * 8 + j * 2 + c] * 2.0f32 } } }
+        }
+        for j in 0..n {
+            for c in 0..2u64 { kinds[j].order(spec[(j * 2 + c) * LINES..(j * 2 + c + 1) * LINES], mut line, false); for i in 0..LINES { d.x[c * LINES + i] = line[i] } }
+            if k + j == from { out.out.clear(); d.spare = SAVED / 2 }
+            d.frame(kinds[j], mut out)
+            for c in 0..2u64 { for i in 0..LINES { d.tmp[i] = d.back[c * LINES + i] }; kinds[j].order(d.tmp, mut line, true); for i in 0..LINES { spec[(j * 2 + c) * LINES + i] = line[i] } }
+        }
+        // And back.
+        if kinds[0].short {
+            if k >= from { for c in 0..2u64 {
+                for b in 0..8u64 { for i in 0..128u64 { x[i * 8 + b] = spec[c * LINES + b * 128 + i] / 128.0f32 } }
+                short.turn(mut x[0..1024], mut re[0..512], mut im[0..512])
+                for b in 0..8u64 { if c == 0 { unfold(x, b, 128, SHORT, short, short, mut sound.l, (k - from) * LINES + 448 + b * 128) } else { unfold(x, b, 128, SHORT, short, short, mut sound.r, (k - from) * LINES + 448 + b * 128) } }
+            } }
+        } else {
+            for j in 0..n { for c in 0..2u64 { for i in 0..LINES { x[i * 8 + j * 2 + c] = spec[(j * 2 + c) * LINES + i] / 1024.0f32 } } }
+            long.turn(mut x, mut re, mut im)
+            for j in 0..n { if k + j >= from { unfold(x, j * 2, LINES, kinds[j].kind, long, short, mut sound.l, (k + j - from) * LINES); unfold(x, j * 2 + 1, LINES, kinds[j].kind, long, short, mut sound.r, (k + j - from) * LINES) } }
+        }
+        k += n
+    }
+    Coded { frames: out.out, sound }
+}
+@inline(always) fn at_or(x: [f32], i: i64) -> f32 { if i >= 0 && i < x.len().to_i64() { x[i.to_u64()] } else { 0.0f32 } }
+/// How much of the sound a long block takes at place `i` of its first half. A block that comes from short ones opens late and quickly.
+@inline(always) fn opens(i: u64, slow: bool, long: Folds, short: Folds) -> f32 { if slow { long.slope[i] } else if i < 448 { 0.0f32 } else if i >= 576 { 1.0f32 } else { short.slope[i - 448] } }
+/// Folds the 2048 samples of a long block around frame `k` into lane `lane`.
+fn fold_long(s: [f32], k: u64, kind: u8, long: Folds, short: Folds, mut x: [f32], lane: u64) {
+    let base = k.to_i64() * 1024 - 1024
+    for i in 0..512u64 {
+        // First half: a - b reversed. Second half: -c reversed - d.
+        let (p, q) = (i, 1023 - i)
+        let a = at_or(s, base + p.to_i64()) * opens(p, kind != STOP, long, short)
+        let b = at_or(s, base + q.to_i64()) * opens(q, kind != STOP, long, short)
+        x[(512 + i) * 8 + lane] = a - b
+        let c = at_or(s, base + 1024 + (511 - i).to_i64()) * opens(1023 - (511 - i), kind != START, long, short)
+        let e = at_or(s, base + 1024 + (512 + i).to_i64()) * opens(1023 - (512 + i), kind != START, long, short)
+        x[i * 8 + lane] = -c - e
+    }
+}
+/// The eight short blocks of frame `k`, transformed.
+fn eight_short(w: Wave, k: u64, c: u64, short: Folds, mut x: [f32], mut re: [f32], mut im: [f32]) {
+    let s = if c == 0 { w.l.view_of() } else { w.r.view_of() }
+    for b in 0..8u64 {
+        let base = k.to_i64() * 1024 - 1024 + 448 + b.to_i64() * 128
+        for i in 0..64u64 {
+            x[(64 + i) * 8 + b] = at_or(s, base + i.to_i64()) * short.slope[i] - at_or(s, base + 127 - i.to_i64()) * short.slope[127 - i]
+            x[i * 8 + b] = -at_or(s, base + 128 + 63 - i.to_i64()) * short.slope[127 - (63 - i)] - at_or(s, base + 128 + 64 + i.to_i64()) * short.slope[127 - (64 + i)]
+        }
+    }
+    short.turn(mut x[0..1024], mut re[0..512], mut im[0..512])
+    for i in 0..1024u64 { x[i] *= 2.0f32 }
+}
+/// Adds a block that came back from the transform to the sound, from place `at` on.
+fn unfold(x: [f32], lane: u64, m: u64, kind: u8, long: Folds, short: Folds, mut to: Vec<f32>, at: u64) {
+    let h = m / 2
+    for i in 0..h {
+        let (one, two) = (x[(h + i) * 8 + lane], x[i * 8 + lane])
+        let (p, q) = (i, m - 1 - i)
+        let (open, near) = if kind == SHORT { (short.slope[p], short.slope[q]) } else { (opens(p, kind != STOP, long, short), opens(q, kind != STOP, long, short)) }
+        to[at + p] += one * open
+        to[at + q] -= one * near
+        let (r, s) = (h - 1 - i, h + i)
+        let (back, last) = if kind == SHORT { (short.slope[m - 1 - r], short.slope[m - 1 - s]) } else { (opens(m - 1 - r, kind != START, long, short), opens(m - 1 - s, kind != START, long, short)) }
+        to[at + m + r] -= two * back
+        to[at + m + s] -= two * last
+    }
+}
+/// A whole film: its frames, the first of which only fills the decoder, and what is heard of them.
+pub fn Wave.coded(w: Wave) -> (Vec<u8>, Wave) needs { std.tasks.Tasks } {
+    let count = (w.len() + LINES - 1) / LINES + 1
+    let (long, short) = (Folds.new(LINES), Folds.new(128))
+    let per: u64 = 128
+    let parts: Vec<u64> = []
+    for k in 0..(count + per - 1) / per { parts.push(k * per) }
+    let got = std.tasks.par_map(parts, |from: u64| -> Coded { coded(w, from, std.num.min(count, from + per), long, short) })
+    let frames: Vec<u8> = []
+    let all = Wave.still((count + 1) * LINES)
+    for k in 0..got.len() {
+        frames.append_copy(got[k].frames)
+        let at = parts[k] * LINES
+        for i in 0..got[k].sound.len() { all.l[at + i] += got[k].sound.l[i]; all.r[at + i] += got[k].sound.r[i] }
+    }
+    // The first 1024 samples stand before the film.
+    let heard = Wave.still(w.len())
+    for i in 0..w.len() { heard.l[i] = all.l[LINES + i]; heard.r[i] = all.r[LINES + i] }
+    (frames, heard)
+}
+
+test "a sound cut into blocks and put together again is the same" {
+    let w = Wave.still(9000)
+    let seed: u64 = 7
+    for i in 0..w.len() { seed = (seed * 48271) % 2147483647; w.l[i] = (seed.to_f64() / 2147483647.0 - 0.5).to_f32(); w.r[i] = std.f64.sin(i.to_f64() * 0.05).to_f32() * 0.5f32 }
+    let (long, short) = (Folds.new(LINES), Folds.new(128))
+    let kinds: [u8; 10] = [LONG, START, SHORT, SHORT, STOP, LONG, START, SHORT, STOP, LONG]
+    let back = Wave.still(11 * LINES)
+    let (x, re, im) = (Vec.filled<f32>(LINES * 8, 0.0f32), Vec.filled<f32>(LINES * 4, 0.0f32), Vec.filled<f32>(LINES * 4, 0.0f32))
+    for k in 0..10u64 {
+        if kinds[k] == SHORT {
+            for c in 0..2u64 {
+                eight_short(w, k, c, short, mut x, mut re, mut im)
+                for i in 0..1024u64 { x[i] /= 128.0f32 }
+                short.turn(mut x[0..1024], mut re[0..512], mut im[0..512])
+                for b in 0..8u64 { if c == 0 { unfold(x, b, 128, SHORT, short, short, mut back.l, k * LINES + 448 + b * 128) } else { unfold(x, b, 128, SHORT, short, short, mut back.r, k * LINES + 448 + b * 128) } }
+            }
+        } else {
+            fold_long(w.l, k, kinds[k], long, short, mut x, 0)
+            fold_long(w.r, k, kinds[k], long, short, mut x, 1)
+            long.turn(mut x, mut re, mut im)
+            for i in 0..LINES * 8 { x[i] = x[i] * 2.0f32 / 1024.0f32 }
+            long.turn(mut x, mut re, mut im)
+            unfold(x, 0, LINES, kinds[k], long, short, mut back.l, k * LINES)
+            unfold(x, 1, LINES, kinds[k], long, short, mut back.r, k * LINES)
+        }
+    }
+    let off: f32 = 0.0f32
+    for i in 0..9000 { off = std.f32.max(off, std.f32.max(std.f32.abs(back.l[LINES + i] - w.l[i]), std.f32.abs(back.r[LINES + i] - w.r[i]))) }
+    if off >= 0.00001f32 { provide { std.sys.Host } { std.sys.Stdio.eprintln("off by $off") } }
+    assert off < 0.00001f32
+}
+test "a line of the spectrum is what the sum of the standard gives" {
+    let w = Wave.still(4096)
+    for i in 0..w.len() { w.l[i] = std.f64.sin(i.to_f64() * 0.31 + 0.4).to_f32() }
+    let (long, short) = (Folds.new(LINES), Folds.new(128))
+    let (x, re, im) = (Vec.filled<f32>(LINES * 8, 0.0f32), Vec.filled<f32>(LINES * 4, 0.0f32), Vec.filled<f32>(LINES * 4, 0.0f32))
+    fold_long(w.l, 2, LONG, long, short, mut x, 0)
+    long.turn(mut x, mut re, mut im)
+    for k in [0u64, 100, 101, 102, 1023] {
+        let sum: f64 = 0.0
+        for n in 0..2048u64 { sum += 2.0 * std.f64.sin(PI * (n.to_f64() + 0.5) / 2048.0) * w.l[1024 + n].to_f64() * std.f64.cos(PI / 1024.0 * (n.to_f64() + 512.5) * (k.to_f64() + 0.5)) }
+        assert std.f64.abs(sum - x[k * 8].to_f64() * 2.0) < 0.01
+    }
+}
+
+/// The bits of every frame, read from their heads.
+priv fn sizes(b: [u8]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i + 7 <= b.len() { let n = (b[i + 3].to_u64() & 3) << 11 | b[i + 4].to_u64() << 3 | b[i + 5].to_u64() >> 5; out.push(n * 8); i += std.num.max(n, 1) }
+    out
+}
+test "the worst sound fits in the frames a decoder holds, at the rate that was asked for" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        let w = Wave.still(48000 * 6)
+        let seed: u64 = 88172645463325252
+        for i in 0..w.len() {
+            seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17
+            let (a, b) = ((seed >> 20 & 65535).to_f32() / 32768.0f32 - 1.0f32, (seed >> 40 & 65535).to_f32() / 32768.0f32 - 1.0f32)
+            // Loud noise, then single clicks out of nothing, then noise that starts and stops.
+            if i < 96000 || (i >= 192000 && i / 700 % 2 == 0) { w.l[i] = a; w.r[i] = b } else if i % 3001 == 0 { w.l[i] = 1.0f32; w.r[i] = -1.0f32 }
+        }
+        let (frames, back) = w.coded()
+        let all = sizes(frames)
+        assert(all.len() == (w.len() + 1023) / 1024 + 1)
+        let (sum, most): (u64, u64) = (0, 0)
+        for n in all { sum += n; most = std.num.max(most, n) }
+        assert(most <= 12288 + 56)
+        assert(sum <= all.len() * (4096 + 56) + 3 * 8192)
+        assert(back.len() == w.len())
+    }
+}
+test "silence costs next to nothing and stays silent" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        let (frames, back) = Wave.still(48000).coded()
+        for n in sizes(frames) { assert(n <= 400) }
+        assert(back.peak() < 0.000001)
+    }
+}
+
+/// Encodes a stereo 48 kHz `Wave` to AAC-LC ADTS frames (`(frames, sample_count)`)
+/// ready for `engine.h264.sound_file(frames, sample_count)`.
+pub fn encode_aac_frames(w: Wave) -> (Vec<u8>, u64) needs { std.tasks.Tasks } {
+    let n = w.len()
+    let (frames, _back) = w.coded()
+    (frames, n)
+}

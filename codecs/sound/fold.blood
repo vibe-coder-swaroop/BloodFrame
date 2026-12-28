@@ -1,0 +1,104 @@
+// Derived from bikinmotion/bloodmotion (sound/fold.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.sound` to `engine.sound`; zero `Pipe`/FFI deps.
+
+/// Folds a sound with the answer of a room, by way of its spectrum: a hundred thousand samples of echo cost about as much as a few filters.
+namespace engine.sound
+
+/// Complex numbers, the two parts apart.
+struct Spec { re: Vec<f32>, im: Vec<f32> }
+/// The turns of every stage behind each other: those for spans of `2h` begin at `h`.
+priv fn turns(n: u64) -> Spec {
+    let t = Spec { re: Vec.filled<f32>(n, 1.0f32), im: Vec.filled<f32>(n, 0.0f32) }
+    let h: u64 = 1
+    while h < n { for j in 0..h { let a = -PI * j.to_f64() / h.to_f64(); t.re[h + j] = std.f64.cos(a).to_f32(); t.im[h + j] = std.f64.sin(a).to_f32() }; h *= 2 }
+    t
+}
+/// To the spectrum, which comes out in a shuffled order. The way back takes the same order, so nobody has to sort it.
+fn there(mut re: [f32], mut im: [f32], t: Spec) {
+    let h = re.len() / 2
+    if h == 0 { return }
+    let j: u64 = 0
+    while j + 8 <= h {
+        let (a, b, c, d) = (std.simd.f32x8.load_slice(re, j), std.simd.f32x8.load_slice(im, j), std.simd.f32x8.load_slice(re, j + h), std.simd.f32x8.load_slice(im, j + h))
+        let (x, y, p, q) = (a - c, b - d, std.simd.f32x8.load_slice(t.re, h + j), std.simd.f32x8.load_slice(t.im, h + j))
+        std.simd.f32x8.store_slice(a + c, mut re, j)
+        std.simd.f32x8.store_slice(b + d, mut im, j)
+        std.simd.f32x8.store_slice(x * p - y * q, mut re, j + h)
+        std.simd.f32x8.store_slice(x * q + y * p, mut im, j + h)
+        j += 8
+    }
+    while j < h {
+        let (a, b, c, d) = (re[j], im[j], re[j + h], im[j + h])
+        let (x, y, p, q) = (a - c, b - d, t.re[h + j], t.im[h + j])
+        re[j] = a + c; im[j] = b + d; re[j + h] = x * p - y * q; im[j + h] = x * q + y * p
+        j += 1
+    }
+    there(mut re[0..h], mut im[0..h], t)
+    there(mut re[h..h * 2], mut im[h..h * 2], t)
+}
+fn back(mut re: [f32], mut im: [f32], t: Spec) {
+    let h = re.len() / 2
+    if h == 0 { return }
+    back(mut re[0..h], mut im[0..h], t)
+    back(mut re[h..h * 2], mut im[h..h * 2], t)
+    let j: u64 = 0
+    while j + 8 <= h {
+        let (a, b, x, y) = (std.simd.f32x8.load_slice(re, j), std.simd.f32x8.load_slice(im, j), std.simd.f32x8.load_slice(re, j + h), std.simd.f32x8.load_slice(im, j + h))
+        let (p, q) = (std.simd.f32x8.load_slice(t.re, h + j), std.simd.f32x8.load_slice(t.im, h + j))
+        let (c, d) = (x * p + y * q, y * p - x * q)
+        std.simd.f32x8.store_slice(a + c, mut re, j)
+        std.simd.f32x8.store_slice(b + d, mut im, j)
+        std.simd.f32x8.store_slice(a - c, mut re, j + h)
+        std.simd.f32x8.store_slice(b - d, mut im, j + h)
+        j += 8
+    }
+    while j < h {
+        let (a, b, x, y, p, q) = (re[j], im[j], re[j + h], im[j + h], t.re[h + j], t.im[h + j])
+        let (c, d) = (x * p + y * q, y * p - x * q)
+        re[j] = a + c; im[j] = b + d; re[j + h] = a - c; im[j + h] = b - d
+        j += 1
+    }
+}
+/// Puts the echo of the sound in its place, cut where the sound ends. Left and right go through together as the two parts of one number, which a real echo keeps apart.
+fn folded(mut w: Wave, echo: Vec<f32>) needs { std.tasks.Tasks } {
+    let (n, m) = (w.len(), echo.len())
+    if n == 0 { return }
+    let size: u64 = 16
+    while size < m * 3 && size < n + m { size *= 2 }
+    while size < m * 2 { size *= 2 }
+    let t = turns(size)
+    let room = Spec { re: echo.clone(), im: Vec.filled<f32>(size, 0.0f32) }
+    while room.re.len() < size { room.re.push(0.0f32) }
+    let (a, b) = (room.re.view_of_mut(), room.im.view_of_mut())
+    there(mut a, mut b, t)
+    let step = size - m + 1
+    let starts: Vec<u64> = []
+    let at: u64 = 0
+    while at < n { starts.push(at); at += step }
+    let parts = std.tasks.par_map(starts.view_of(), |from: u64| -> Spec {
+        let s = Spec { re: Vec.filled<f32>(size, 0.0f32), im: Vec.filled<f32>(size, 0.0f32) }
+        for i in 0..std.num.min(step, n - from) { s.re[i] = w.l[from + i]; s.im[i] = w.r[from + i] }
+        let (re, im) = (s.re.view_of_mut(), s.im.view_of_mut())
+        there(mut re, mut im, t)
+        let k = 1.0f32 / size.to_f32()
+        for i in 0..size { let (a, b, c, d) = (re[i], im[i], room.re[i], room.im[i]); re[i] = (a * c - b * d) * k; im[i] = (a * d + b * c) * k }
+        back(mut re, mut im, t)
+        s
+    })
+    for i in 0..n { w.l[i] = 0.0f32; w.r[i] = 0.0f32 }
+    for k in 0..parts.len() { for i in 0..std.num.min(size, n - starts[k]) { w.l[starts[k] + i] += parts[k].re[i]; w.r[starts[k] + i] += parts[k].im[i] } }
+}
+test "folding by spectrum is folding by hand" {
+    let w = Wave.still(700)
+    let echo: Vec<f32> = []
+    for i in 0..700u64 { w.l[i] = ((i * 37 % 101).to_f32() - 50.0f32) / 50.0f32; w.r[i] = ((i * 53 % 89).to_f32() - 44.0f32) / 44.0f32 }
+    for i in 0..45u64 { echo.push(((i * 29 % 31).to_f32() - 15.0f32) / 60.0f32) }
+    let was = w.clone()
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } { folded(mut w, echo) }
+    for i in 0..700u64 {
+        let (a, b): (f64, f64) = (0.0, 0.0)
+        for k in 0..std.num.min(45, i + 1) { a += echo[k].to_f64() * was.l[i - k].to_f64(); b += echo[k].to_f64() * was.r[i - k].to_f64() }
+        assert std.f64.abs(a - w.l[i].to_f64()) < 0.00001 && std.f64.abs(b - w.r[i].to_f64()) < 0.00001
+    }
+}

@@ -137,21 +137,70 @@ pub fn pure_mp4_push_canvas(mut enc: PureMp4Encoder, c: Canvas) fails { CliError
 }
 
 /// Muxes all encoded Annex-B frames into a `+faststart` MP4 byte vector (`ftyp` + `moov` before `mdat`).
-pub fn pure_mp4_finish(mut enc: PureMp4Encoder) -> Vec<u8> fails { CliError } {
+/// Pass `sound_file_bytes` from `encode_aac_sound_file` (or `[]` for video-only).
+pub fn pure_mp4_finish_with_sound(mut enc: PureMp4Encoder, sound_file_bytes: [u8]) -> Vec<u8> fails { CliError } {
     if enc.frame_count == 0 || enc.annex_b.len() == 0 {
         fail CliError { msg: "--pure-mp4 cannot finalize an empty sequence" }
     }
     enc.film.add(enc.annex_b.view_of())
-    let mp4 = match enc.film.head([]) {
+    let mp4 = match enc.film.head(sound_file_bytes) {
         .Some(h) => h
-        .None => fail CliError { msg: "--pure-mp4 failed to build MP4 header (SPS/PPS mismatch or >4GB)" }
+        .None => fail CliError { msg: "--pure-mp4 failed to build MP4 header (SPS/PPS/audio mismatch or >4GB)" }
     }
-    enc.film.body(enc.annex_b.view_of(), [], mut mp4)
-    enc.film.tail([], mut mp4)
+    enc.film.body(enc.annex_b.view_of(), sound_file_bytes, mut mp4)
+    enc.film.tail(sound_file_bytes, mut mp4)
     mp4
 }
 
-/// Convenience helper encoding a slice of RGB24 `Canvas` frames into a complete `+faststart` MP4.
+/// Muxes all encoded Annex-B frames into a video-only `+faststart` MP4 byte vector.
+pub fn pure_mp4_finish(mut enc: PureMp4Encoder) -> Vec<u8> fails { CliError } {
+    pure_mp4_finish_with_sound(mut enc, [])?
+}
+
+/// Extracts a `[start_frame, start_frame + frame_count)` slice of a stereo 48 kHz `audio.Buffer`
+/// into a `engine.sound.Wave`, zero-padding past the end of `buf`.
+pub fn audio_buffer_to_wave_slice(buf: audio.Buffer, start_frame: u64, frame_count: u64) -> engine.sound.Wave fails { CliError } {
+    if buf.sample_rate != 48_000u32 {
+        fail CliError { msg: "pure-Blood AAC encoder requires 48000 Hz stereo PCM (got ${buf.sample_rate} Hz)" }
+    }
+    let total_f = buf.frames()
+    let left = Vec<f32>.with_capacity(frame_count)
+    let right = Vec<f32>.with_capacity(frame_count)
+    for i in 0..frame_count {
+        let src_f = start_frame + i
+        if src_f < total_f {
+            let idx = src_f * 2
+            left.push(buf.samples[idx])
+            right.push(buf.samples[idx + 1])
+        } else {
+            left.push(0.0f32)
+            right.push(0.0f32)
+        }
+    }
+    engine.sound.Wave.from_stereo_f32(left.view_of(), right.view_of())
+}
+
+/// Encodes a stereo 48 kHz `Wave` as peak-protected (`-1.0 dBTP`) AAC-LC (192 kbps) and wraps it
+/// in the container expected by `engine.h264.Film`.
+pub fn encode_aac_sound_file(wave: engine.sound.Wave) -> Vec<u8> needs { std.tasks.Tasks } fails { CliError } {
+    if wave.len() == 0 {
+        fail CliError { msg: "cannot encode empty audio wave to AAC" }
+    }
+    let (adts_frames, sample_count) = match engine.sound.Wave.encode_delivered(wave) {
+        .Some(pair) => pair
+        .None => engine.sound.encode_aac_frames(wave)
+    }
+    if adts_frames.len() == 0 {
+        fail CliError { msg: "pure-Blood AAC encoder produced zero bytes" }
+    }
+    let snd = engine.h264.sound_file(adts_frames.view_of(), sample_count)
+    if snd.len() == 0 {
+        fail CliError { msg: "failed to wrap AAC frames into MP4 sound track" }
+    }
+    snd
+}
+
+/// Convenience helper encoding RGB24 `Canvas` frames into a video-only `+faststart` MP4.
 pub fn encode_pure_mp4_frames(
     frames: [Canvas],
     width: u64,
@@ -167,6 +216,29 @@ pub fn encode_pure_mp4_frames(
     pure_mp4_finish(mut enc)?
 }
 
+/// Convenience helper encoding RGB24 `Canvas` frames + optional stereo 48 kHz `Wave` (when `wave.len() > 0`)
+/// into a complete `+faststart` MP4 with zero FFmpeg.
+pub fn encode_pure_mp4_av_frames(
+    frames: [Canvas],
+    width: u64,
+    height: u64,
+    fps_num: u64,
+    fps_den: u64,
+    qp: f32,
+    wave: engine.sound.Wave,
+) -> Vec<u8> needs { std.tasks.Tasks } fails { CliError } {
+    let enc = pure_mp4_new(width, height, fps_num, fps_den, qp)?
+    for i in 0..frames.len() {
+        pure_mp4_push_canvas(mut enc, frames[i])?
+    }
+    if wave.len() > 0 {
+        let snd = encode_aac_sound_file(wave)?
+        pure_mp4_finish_with_sound(mut enc, snd.view_of())?
+    } else {
+        pure_mp4_finish(mut enc)?
+    }
+}
+
 priv fn parent_dir_of(path: str) -> str {
     match (try std.text.rfind(path, "/")).ok() {
         .Some(idx) => if idx == 0 { "/" } else { path[0..idx].clone() }
@@ -174,12 +246,12 @@ priv fn parent_dir_of(path: str) -> str {
     }
 }
 
-/// Finalizes `enc` and writes the resulting `+faststart` MP4 file via `std.sys.Fs` (returns byte count).
-pub fn write_pure_mp4_file(mut enc: PureMp4Encoder, path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, CliError } {
+/// Finalizes `enc` with optional `sound_file_bytes` and writes the `+faststart` MP4 via `std.sys.Fs`.
+pub fn write_pure_mp4_file_with_sound(mut enc: PureMp4Encoder, path: str, sound_file_bytes: [u8]) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, CliError } {
     if path.is_empty() {
         fail CliError { msg: "--pure-mp4 output path must not be empty" }
     }
-    let mp4 = pure_mp4_finish(mut enc)?
+    let mp4 = pure_mp4_finish_with_sound(mut enc, sound_file_bytes)?
     let size = mp4.len()
     let parent = parent_dir_of(path)
     if !parent.is_empty() {
@@ -187,4 +259,100 @@ pub fn write_pure_mp4_file(mut enc: PureMp4Encoder, path: str) -> u64 needs { st
     }
     std.sys.Fs.write(path, mp4)?
     size
+}
+
+/// Finalizes `enc` and writes a video-only `+faststart` MP4 file via `std.sys.Fs` (returns byte count).
+pub fn write_pure_mp4_file(mut enc: PureMp4Encoder, path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, CliError } {
+    write_pure_mp4_file_with_sound(mut enc, path, [])?
+}
+
+/// Structured JSON metadata emitted by `--probe-mp4` (backed by pure-Blood `engine.mp4_probe`).
+@derive(std.Json)
+pub struct Mp4ProbeReport {
+    pub ok: bool
+    pub path: str
+    pub codec_name: str
+    pub width: u64
+    pub height: u64
+    pub sample_aspect_ratio: str
+    pub pix_fmt: str
+    pub color_range: str
+    pub color_space: str
+    pub avg_frame_rate: str
+    pub start_time: str
+    pub duration: str
+    pub format_name: str
+    pub keyframes: Vec<str>
+}
+
+/// Parses `key=value` output lines from `engine.mp4_probe` into pretty JSON.
+pub fn parse_mp4_probe_json(path: str, head: str) -> str {
+    let rep = Mp4ProbeReport {
+        ok: true,
+        path: path.clone(),
+        codec_name: "",
+        width: 0,
+        height: 0,
+        sample_aspect_ratio: "",
+        pix_fmt: "",
+        color_range: "",
+        color_space: "",
+        avg_frame_rate: "",
+        start_time: "",
+        duration: "",
+        format_name: "",
+        keyframes: [],
+    }
+    for line in head.split("\n") {
+        let t = line.trim()
+        if t.is_empty() {
+            continue
+        }
+        match (try std.text.find(t, "=")).ok() {
+            .Some(eq) => {
+                let k = t[0..eq].trim()
+                let v = t[eq + 1..].trim()
+                match k {
+                    "codec_name" => rep.codec_name = v.clone()
+                    "width" => rep.width = std.text.parse_u64(v) ?? 0
+                    "height" => rep.height = std.text.parse_u64(v) ?? 0
+                    "sample_aspect_ratio" => rep.sample_aspect_ratio = v.clone()
+                    "pix_fmt" => rep.pix_fmt = v.clone()
+                    "color_range" => rep.color_range = v.clone()
+                    "color_space" => rep.color_space = v.clone()
+                    "avg_frame_rate" => rep.avg_frame_rate = v.clone()
+                    "start_time" => rep.start_time = v.clone()
+                    "duration" => rep.duration = v.clone()
+                    "format_name" => rep.format_name = v.clone()
+                    "keys" => {
+                        for kt in v.split(" ") {
+                            let tr = kt.trim()
+                            if !tr.is_empty() {
+                                rep.keyframes.push(tr.clone())
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            .None => {}
+        }
+    }
+    let raw = std.json.encode_pretty(rep)
+    "${raw}\n"
+}
+
+/// Probes an MP4 file header without invoking `ffprobe` and returns pretty JSON.
+pub fn probe_mp4_file_json(path: str) -> str needs { std.sys.Fs } fails { CliError } {
+    if path.is_empty() {
+        fail CliError { msg: "--probe-mp4 requires a file path" }
+    }
+    let exists = (try std.sys.Fs.exists(path)).ok() ?? false
+    if !exists {
+        fail CliError { msg: "MP4 file not found: ${path}" }
+    }
+    match engine.mp4_probe.head_of(path) {
+        .Some(head) => parse_mp4_probe_json(path, head)
+        .None => fail CliError { msg: "unsupported or corrupt MP4 header: ${path}" }
+    }
 }

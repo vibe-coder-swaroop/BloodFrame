@@ -1,0 +1,108 @@
+// Derived from bikinmotion/bloodmotion (sound/deliver.blood), Copyright 2026 Ginanjar Noviawan.
+// Licensed under the Apache License, Version 2.0 (see NOTICE.md).
+// Modified: namespace adapted from `kilat.sound` to `engine.sound`; zero `Pipe`/FFI deps.
+
+/// The sound as it goes into the film: AAC whose decoded peaks stay under -1 dBTP, by the steps HyperFrames takes.
+namespace engine.sound
+
+priv const CEILING: f64 = -1.0
+
+/// Decibels in tenths, as ffmpeg's meter prints them and HyperFrames reads them.
+priv fn loud(peak: f64) -> f64 { std.f64.floor(200.0 * std.f64.log10(std.f64.max(0.000000001, peak)) + 0.5) / 10.0 }
+/// Puts the frames into a file of their own, which ends after `n` values.
+fn put_away(frames: Vec<u8>, n: u64, path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.write(path, engine.h264.sound_file(frames, n))).is_ok() }
+fn Wave.of(b: [u8]) -> Wave {
+    let w = Wave.still(b.len() / 8)
+    for i in 0..w.len() { w.l[i] = std.f32.from_bits(word(b, i * 8)); w.r[i] = std.f32.from_bits(word(b, i * 8 + 4)) }
+    w
+}
+priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24 }
+
+/// Gives how often the sound had to be encoded, or nothing when it could not be written.
+pub fn Wave.deliver(w: Wave, path: str) -> Option<u64> needs { std.tasks.Tasks, std.sys.Fs } {
+    let tries: u64 = 0
+    let own = loud(w.peak())
+    // A mix that is clearly too loud goes to the limiter at once, its first encoding would only be thrown away.
+    let peak = own
+    if own <= CEILING + 0.5 {
+        tries += 1
+        let (frames, back) = w.coded()
+        peak = loud(back.peak())
+        if peak <= CEILING { return if put_away(frames, w.len(), path) { .Some(tries) } else { .None } }
+    }
+    let held = w.clone()
+    let top = CEILING
+    for pass in 0..3 {
+        held = w.clone()
+        chain([Effect { kind: "truepeak", at: [top, 3.0, 80.0], lanes: [] }], mut held, 0.0)
+        tries += 1
+        let (frames, back) = held.coded()
+        peak = loud(back.peak())
+        if peak <= CEILING { return if put_away(frames, w.len(), path) { .Some(tries) } else { .None } }
+        if top <= CEILING - 2.0 { break }
+        top = std.f64.max(top - (peak - CEILING) - 0.05, CEILING - 2.0)
+    }
+    let source = loud(held.peak())
+    let lower: f64 = 0.0
+    let room: f64 = 0.5
+    for pass in 0..3 {
+        lower += CEILING - room - std.f64.max(peak, source + lower)
+        room *= 2.0
+        let quieter = held.clone()
+        let g = db(lower).to_f32()
+        for i in 0..quieter.len() { quieter.l[i] *= g; quieter.r[i] *= g }
+        tries += 1
+        let (frames, back) = quieter.coded()
+        peak = loud(back.peak())
+        if peak <= CEILING { return if put_away(frames, w.len(), path) { .Some(tries) } else { .None } }
+    }
+    .None
+}
+/// For the checks: encodes a sound once and leaves its frames and what a decoder should make of them.
+pub fn Wave.tried(w: Wave, folder: str) needs { std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    let t0 = std.perf.now_ns()
+    let (frames, back) = w.coded()
+    let t1 = std.perf.now_ns()
+    std.sys.Fs.write("$folder/ours.aac", frames)?
+    std.sys.Fs.write("$folder/ours.f32", back.bytes())?
+    std.sys.Fs.write("$folder/source.f32", w.bytes())?
+    std.sys.Fs.write("$folder/ms", std.bytes.of_str("${(t1 - t0) / 1000000}"))?
+}
+
+/// Encodes a stereo 48 kHz `Wave` to AAC-LC ADTS frames in memory with the same
+/// -1.0 dBTP decoded-peak limiter and retry loop as `Wave.deliver` (zero filesystem I/O).
+/// Returns `(adts_frames, sample_count)` ready for `engine.h264.sound_file(frames, sample_count)`.
+pub fn Wave.encode_delivered(w: Wave) -> Option<(Vec<u8>, u64)> needs { std.tasks.Tasks } {
+    let own = loud(w.peak())
+    let peak = own
+    if own <= CEILING + 0.5 {
+        let (frames, back) = w.coded()
+        peak = loud(back.peak())
+        if peak <= CEILING { return .Some((frames, w.len())) }
+    }
+    let held = w.clone()
+    let top = CEILING
+    for _pass in 0..3 {
+        held = w.clone()
+        chain([Effect { kind: "truepeak", at: [top, 3.0, 80.0], lanes: [] }], mut held, 0.0)
+        let (frames, back) = held.coded()
+        peak = loud(back.peak())
+        if peak <= CEILING { return .Some((frames, w.len())) }
+        if top <= CEILING - 2.0 { break }
+        top = std.f64.max(top - (peak - CEILING) - 0.05, CEILING - 2.0)
+    }
+    let source = loud(held.peak())
+    let lower: f64 = 0.0
+    let room: f64 = 0.5
+    for _pass in 0..3 {
+        lower += CEILING - room - std.f64.max(peak, source + lower)
+        room *= 2.0
+        let quieter = held.clone()
+        let g = db(lower).to_f32()
+        for i in 0..quieter.len() { quieter.l[i] *= g; quieter.r[i] *= g }
+        let (frames, back) = quieter.coded()
+        peak = loud(back.peak())
+        if peak <= CEILING { return .Some((frames, w.len())) }
+    }
+    .None
+}

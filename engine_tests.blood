@@ -761,3 +761,81 @@ test "pure-Blood H.264 MP4 +faststart box order, byte determinism, and odd-dim/Q
     }
     assert bad_qp_hi
 }
+
+priv fn contains_ascii_4(data: [u8], tag: [u8; 4]) -> bool {
+    if data.len() < 4 {
+        return false
+    }
+    for i in 0..data.len() - 3 {
+        if data[i] == tag[0] && data[i + 1] == tag[1] && data[i + 2] == tag[2] && data[i + 3] == tag[3] {
+            return true
+        }
+    }
+    false
+}
+
+test "pure-Blood MP4 with 48kHz stereo AAC-LC audio, mp4_probe, and MP3 error handling" {
+    let frames: Vec<Canvas> = []
+    for i in 0..15u64 {
+        let c = canvas_new(320, 180)
+        fill_gradient(mut c, Rgb { r: 10, g: 30, b: 70 }, Rgb { r: 28, g: 110, b: 190 }, false)
+        fill_rect(mut c, (16 + i * 16).to_i64(), 48, 64, 64, rgb_opaque(Rgb { r: 250, g: 204, b: 21 }))
+        frames.push(c)
+    }
+    // 0.5s stereo 48 kHz sine tone (440 Hz, amplitude 0.25).
+    let n_samples: u64 = 24_000
+    let left: Vec<f32> = Vec.with_capacity(n_samples)
+    let right: Vec<f32> = Vec.with_capacity(n_samples)
+    for s in 0..n_samples {
+        let t = s.to_f64() / 48000.0
+        let v = (0.25 * std.f64.sin(2.0 * 3.141592653589793 * 440.0 * t)).to_f32()
+        left.push(v)
+        right.push(v)
+    }
+    let wave = engine.sound.Wave.from_stereo_f32(left.view_of(), right.view_of())
+
+    let ok = try {
+        let m1 = provide { std.tasks.PoolTasks } {
+            encode_pure_mp4_av_frames(frames.view_of(), 320, 180, 30, 1, 26.0f32, wave)?
+        }
+        let m2 = provide { std.tasks.PoolTasks } {
+            encode_pure_mp4_av_frames(frames.view_of(), 320, 180, 30, 1, 26.0f32, wave)?
+        }
+        assert m1.len() > 2000 && m1.len() == m2.len()
+        for bi in 0..m1.len() {
+            assert m1[bi] == m2[bi]
+        }
+        let ftyp_at = find_mp4_box(m1.view_of(), [0x66u8, 0x74u8, 0x79u8, 0x70u8])
+        let moov_at = find_mp4_box(m1.view_of(), [0x6du8, 0x6fu8, 0x6fu8, 0x76u8])
+        let mdat_at = find_mp4_box(m1.view_of(), [0x6du8, 0x64u8, 0x61u8, 0x74u8])
+        let ok_boxes = match (ftyp_at, moov_at, mdat_at) {
+            (.Some(f), .Some(mv), .Some(md)) => f == 0 && mv > f && md > mv
+            _ => false
+        }
+        assert ok_boxes
+        // Both video ('vide') and audio ('soun') handlers present inside moov.
+        assert contains_ascii_4(m1.view_of(), [0x76u8, 0x69u8, 0x64u8, 0x65u8])
+        assert contains_ascii_4(m1.view_of(), [0x73u8, 0x6fu8, 0x75u8, 0x6eu8])
+
+        // Probe pure-Blood MP4 in memory without ffprobe.
+        let probed = match engine.mp4_probe.head_of_bytes(m1.view_of()) {
+            .Some(h) => h
+            .None => fail CliError { msg: "mp4_probe returned None on valid pure MP4" }
+        }
+        assert probed.contains("codec_name=h264")
+        assert probed.contains("width=320") && probed.contains("height=180")
+        assert probed.contains("avg_frame_rate=30/1")
+        let pjson = parse_mp4_probe_json("test.mp4", probed)
+        assert pjson.contains("\"width\": 320") && pjson.contains("\"height\": 180") && pjson.contains("\"ok\": true")
+        true
+    } catch {
+        _ => false
+    }
+    assert ok
+
+    // Reject corrupt MP4 bytes and invalid MP3 bytes cleanly.
+    let bad_mp4: Vec<u8> = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8]
+    assert engine.mp4_probe.head_of_bytes(bad_mp4.view_of()).is_none()
+    let bad_mp3: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
+    assert engine.sound.decode_mp3(bad_mp3.view_of()).is_none()
+}
