@@ -115,3 +115,45 @@ Already here: H.264 draft encoder (ported), `--doctor`, `--check-json`, review f
 bloodmotion renders HTML, CSS, SVG, canvas, WebGL and GSAP with its own engine. Rebuilding that here is a very large project.
 
 Proposal: do not rebuild it. Keep our JSON engine, and if a client needs HTML input, call `bloodmotion` as an optional external renderer.
+
+## Phase 10: smoothest video
+
+Goal: no judder, shimmer, jagged edges, colour banding or sudden jumps. Some items may partly exist (shutter motion blur, optional linear-light blending); audit before building.
+
+### Order of work
+
+| Step | Work | How | Pass when |
+|---|---|---|---|
+| [ ] 1. Measure | `scripts/check_smooth.sh` | Track test-object positions and frame-to-frame differences | Flags repeated frames, jumps and flicker in a known bad clip |
+| [ ] 2. Frame rate | 60 fps preset, exact rational time | Compute time from frame number; never add up deltas | Same motion at 24, 30 and 60 fps |
+| [ ] 3. Subpixel motion | Float positions to the rasterizer | No rounding of x, y or scale before drawing; bilinear or better image sampling | A 0.25 px per frame move changes every frame evenly |
+| [ ] 4. Anti-aliasing | Coverage-based edges | All shapes, strokes, masks and rotated images | No stair-step crawl on a slowly rotating box |
+| [ ] 5. Motion curves | Good defaults | Springs and ease-in-out; keep speed continuous between keyframes (cubic Hermite) | No speed jump at a keyframe |
+| [ ] 6. Motion blur | `draft`, `standard`, `high` presets | 180 degree shutter; more samples for faster movement | Fast pans show no separate ghost copies |
+| [ ] 7. Text | Smooth moving text | Subpixel placement; render larger then downscale when scaling | No shimmer on a slow zoom |
+| [ ] 8. Colour | Linear-light compositing by default for new projects | Dither gradients before 8-bit output; tag BT.709 | No visible banding or dark fringes |
+| [ ] 9. Transitions | Ease every fade, wipe and camera move | Overlap clips; blend premultiplied alpha | No flash or pop at cuts |
+| [ ] 10. Sound timing | Cues from the same timeline | Sample-accurate offsets | Sound within one frame of its picture |
+| [ ] 11. Encoding | Final master preset | libx264, constant frame rate, low CRF | Every frame present; gradients stay clean |
+
+### Render speed (needed for 60 fps and blur)
+
+1. Redraw only changed frames (Phase 9a).
+2. Parallel chunks, measured on a multi-core machine.
+3. Draft preset for editing, full quality for the final file.
+4. GPU later, when Blood supports real hardware.
+
+### Video creator experience
+
+- [ ] Motion presets by name (`smooth`, `snappy`, `gentle`, `bounce`)
+- [ ] Live preview that reloads when JSON changes
+- [ ] Timeline editing in the HTML studio: drag clips, edit keyframes and curves
+- [ ] Ready scene templates using the smooth defaults
+
+### Before calling it done
+
+- Fixed font files in the repo, so frame hashes match across machines.
+- `verify_styles.sh` passes on a clean machine.
+- One 60 second 1080p60 showcase, reviewed by eye at full speed.
+
+"Best" is a goal to test, not a claim: compare the same scenes side by side with Remotion before saying so.
