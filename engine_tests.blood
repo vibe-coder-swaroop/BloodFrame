@@ -482,3 +482,58 @@ test "apply_tilt_shift half-res bokeh determinism and sharp focus band" {
     let top_r = mid_px[48 * 3]
     assert top_r > 25 && top_r < 230
 }
+
+test "pure-Blood encoders png bmp ppm qoi magic bytes, determinism, and error handling" {
+    let c = canvas_new(16, 12)
+    canvas_clear(mut c, Rgb { r: 24, g: 96, b: 180 })
+    fill_rect(mut c, 2, 2, 6, 4, rgb_opaque(Rgb { r: 250, g: 204, b: 21 }))
+    fill_rect(mut c, 9, 6, 5, 4, rgb_opaque(Rgb { r: 244, g: 63, b: 94 }))
+
+    assert is_supported_seq_fmt("png")
+    assert is_supported_seq_fmt("bmp")
+    assert is_supported_seq_fmt("ppm")
+    assert is_supported_seq_fmt("qoi")
+    assert !is_supported_seq_fmt("gif")
+    assert !is_supported_seq_fmt("avi")
+
+    let ok = try {
+        let png1 = encode_canvas_bytes(c, "png")?
+        let png2 = encode_canvas_bytes(c, "png")?
+        assert png1.len() > 24 && png1.len() == png2.len()
+        assert png1[0] == 0x89u8 && png1[1] == 0x50u8 && png1[2] == 0x4eu8 && png1[3] == 0x47u8
+        assert png1[0] == png2[0] && png1[png1.len() - 1] == png2[png2.len() - 1]
+
+        let bmp1 = encode_canvas_bytes(c, "bmp")?
+        let bmp2 = encode_canvas_bytes(c, "bmp")?
+        assert bmp1.len() > 54 && bmp1.len() == bmp2.len()
+        assert bmp1[0] == 0x42u8 && bmp1[1] == 0x4du8
+
+        let ppm1 = encode_canvas_bytes(c, "ppm")?
+        let ppm2 = encode_canvas_bytes(c, "ppm")?
+        assert ppm1.len() > 16 * 12 * 3 && ppm1.len() == ppm2.len()
+        assert ppm1[0] == 0x50u8 && ppm1[1] == 0x36u8
+
+        let qoi1 = encode_canvas_bytes(c, "qoi")?
+        let qoi2 = encode_canvas_bytes(c, "qoi")?
+        assert qoi1.len() > 22 && qoi1.len() == qoi2.len()
+        assert qoi1[0] == 0x71u8 && qoi1[1] == 0x6fu8 && qoi1[2] == 0x69u8 && qoi1[3] == 0x66u8
+
+        for bi in 0..png1.len() { assert png1[bi] == png2[bi] }
+        for bi in 0..bmp1.len() { assert bmp1[bi] == bmp2[bi] }
+        for bi in 0..ppm1.len() { assert ppm1[bi] == ppm2[bi] }
+        for bi in 0..qoi1.len() { assert qoi1[bi] == qoi2[bi] }
+        true
+    } catch {
+        _ => false
+    }
+    assert ok
+
+    let rejected = try {
+        let _bad = encode_canvas_bytes(c, "nope")?
+        false
+    } catch {
+        CliError { .. } => true
+        _ => false
+    }
+    assert rejected
+}

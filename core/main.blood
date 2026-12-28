@@ -261,7 +261,7 @@ priv fn load_active_config(
 
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
+        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--export-seq DIR] [--seq-fmt png|bmp|ppm|qoi] [--info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n",
     )?
 }
 
@@ -296,6 +296,8 @@ pub fn main() fails {
         let init_slug = ""
         let single_frame: u64 = 0
         let range_spec = ""
+        let export_seq_dir = ""
+        let seq_fmt = "png"
 
         let i: u64 = 0
         // Optional BUILD_PLAN Phase 0 friendly subcommands: render, still, list.
@@ -364,6 +366,15 @@ pub fn main() fails {
             } else if a == "--text-cache" && i + 1 < args.len() {
                 text_cache = args[i + 1].clone()
                 i = i + 2
+            } else if a == "--export-seq" && i + 1 < args.len() {
+                export_seq_dir = args[i + 1].clone()
+                if export_seq_dir.is_empty() {
+                    fail CliError { msg: "--export-seq directory must not be empty" }
+                }
+                i = i + 2
+            } else if a == "--seq-fmt" && i + 1 < args.len() {
+                seq_fmt = args[i + 1].clone()
+                i = i + 2
             } else if a == "--text-manifest" && i + 1 < args.len() {
                 mode = "text_manifest"
                 out_path = args[i + 1].clone()
@@ -425,6 +436,10 @@ pub fn main() fails {
                 print_usage()?
                 fail CliError { msg: "unknown or incomplete argument: ${a}" }
             }
+        }
+
+        if !is_supported_seq_fmt(seq_fmt) {
+            fail CliError { msg: "unsupported --seq-fmt '${seq_fmt}' (expected png, bmp, ppm, or qoi)" }
         }
 
         if mode == "schema" {
@@ -672,6 +687,39 @@ pub fn main() fails {
             }
             report.push("\n  ]\n}\n")
             std.sys.write_text(out_path, report)?
+            return
+        }
+
+        if !export_seq_dir.is_empty() {
+            let written: u64 = 0
+            if mode == "frame" {
+                if single_frame >= total {
+                    fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
+                }
+                render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas)
+                let _p = write_sequence_frame(canvas, export_seq_dir, 1, seq_fmt)?
+                written = 1
+            } else if mode == "range" {
+                let spec = parse_range(range_spec)?
+                let end = std.num.min(spec.end, total)
+                let n = spec.start
+                while n < end {
+                    render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                    written = written + 1
+                    let _p = write_sequence_frame(canvas, export_seq_dir, written, seq_fmt)?
+                    n = n + spec.step
+                }
+            } else {
+                let step = std.num.max(1, cfg.output.every_nth_frame)
+                let n: u64 = 0
+                while n < total {
+                    render_frame(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas)
+                    written = written + 1
+                    let _p = write_sequence_frame(canvas, export_seq_dir, written, seq_fmt)?
+                    n = n + step
+                }
+            }
+            std.sys.Stdio.write_out("wrote ${written} frame(s) to ${export_seq_dir} (fmt=${seq_fmt})\n")?
             return
         }
 

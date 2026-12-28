@@ -1,0 +1,73 @@
+namespace engine
+
+/// Returns `true` when `fmt` is a supported pure-Blood image sequence format.
+pub fn is_supported_seq_fmt(fmt: str) -> bool {
+    fmt == "png" || fmt == "bmp" || fmt == "ppm" || fmt == "qoi"
+}
+
+/// Converts a tightly packed RGB24 `Canvas` into an opaque RGBA8 `image.Image`.
+priv fn canvas_to_image(c: Canvas) -> image.Image fails { CliError } {
+    if c.width == 0 || c.height == 0 {
+        fail CliError { msg: "canvas dimensions must be > 0" }
+    }
+    let n = c.width * c.height
+    let needed = n * 3
+    let src = c.pixels.view_of()
+    if src.len() < needed {
+        fail CliError { msg: "canvas pixel buffer smaller than width * height * 3" }
+    }
+    let pixels = Vec<u8>.with_capacity(n * 4)
+    for i in 0..n {
+        let at = i * 3
+        pixels.push(src[at])
+        pixels.push(src[at + 1])
+        pixels.push(src[at + 2])
+        pixels.push(255u8)
+    }
+    image.Image { w: c.width.to_u32(), h: c.height.to_u32(), pixels }
+}
+
+/// Encodes a `Canvas` into image file bytes using pure-Blood `pkg/image` encoders (zero FFmpeg, zero C FFI).
+pub fn encode_canvas_bytes(c: Canvas, fmt: str) -> Vec<u8> fails { image.Error, CliError } {
+    if !is_supported_seq_fmt(fmt) {
+        fail CliError { msg: "unsupported image sequence format '${fmt}' (expected png, bmp, ppm, or qoi)" }
+    }
+    let img = canvas_to_image(c)?
+    if fmt == "png" {
+        return image.png_encode(img)?
+    }
+    if fmt == "bmp" {
+        return image.bmp_encode(img)?
+    }
+    if fmt == "ppm" {
+        return image.ppm_encode(img)?
+    }
+    image.qoi_encode(img)?
+}
+
+/// Formats a frame index zero-padded to at least 6 decimal digits (e.g. `1` -> `"000001"`).
+priv fn format_frame_6(frame: u64) -> str {
+    let s = "${frame}"
+    if s.len() >= 6 {
+        return s
+    }
+    let out = ""
+    let pad = 6 - s.len()
+    for _i in 0..pad {
+        out.push("0")
+    }
+    out.push(s)
+    out
+}
+
+/// Encodes `c` in `fmt` and writes `<dir>/frame_NNNNNN.<fmt>` via `std.sys.Fs` (returns output path).
+pub fn write_sequence_frame(c: Canvas, dir: str, frame: u64, fmt: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, image.Error, CliError } {
+    if dir.is_empty() {
+        fail CliError { msg: "--export-seq directory must not be empty" }
+    }
+    let bytes = encode_canvas_bytes(c, fmt)?
+    std.sys.Fs.make_dir_all(dir)?
+    let path = "${dir}/frame_${format_frame_6(frame)}.${fmt}"
+    std.sys.Fs.write(path, bytes)?
+    path
+}

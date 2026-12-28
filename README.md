@@ -1,74 +1,113 @@
-# blood-video-engine (`v0.11.0`)
+# blood-video-engine (`v0.14.0`)
 
-A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **100 original style packs across 15 categories (`styles/INDEX.md`)**, **complete Remotion-level customization**, software 3D, Lottie, bilingual captions, spectral audio reactivity, and cinema post-FX:
+A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **100 original style packs across 15 categories ([`styles/INDEX.md`](styles/INDEX.md))**, **pure-Blood zero-FFmpeg image sequence export**, parallel chunked rendering, interactive HTML5 Studio player, HTTP render job queue API, AI scene writer CLI, Whisper.cpp transcription wrapper, software 3D, Lottie, bilingual captions, spectral audio reactivity, and cinema post-FX:
 
-- **100 Original Style Packs (`v0.11.0`, [`styles/INDEX.md`](styles/INDEX.md))**: `styles/<slug>/{style.json,GUIDE.md,demo.json}` covering Screens & UI, Data & Maps, Line Diagrams, Games, Light & Lines, Graphic & Type, Sketch & Board, Print, Film & Tape, Edit & Documentary, Cartoons, Traditional Crafts, Painting, Instruments, and 3D & Miniature — 100% original MIT-licensed guides and 10s demos (zero CC BY-NC text copied). Verified by `scripts/verify_styles.sh` + `styles/hashes.json`.
-- **Optical Tilt-Shift Miniature Film (`tilt_shift_film.blood`, `examples/harbor_morning.json`)**: real 2-pass separable optical DoF blur (`apply_tilt_shift`, `tilt_shift_blur`/`tilt_shift_focus`/`tilt_shift_band`) and a 6-shot pure-Blood 3D miniature harbor town renderer (`tilt_shift_city`: buildings, shadows, glowing twilight windows, ferries with V-wakes, 5-car viaduct train, traffic lights, cars/buses, park fountain, lollipop trees, rotating overhead drone).
-- **15 Procedural Overlays & Post-FX (`v0.10.0`–`v0.11.0`)**: deterministic hand-drawn `sketch_stroke` (`style_strokes.blood`: jitter, dashes, `draw_on`), ordered 4×4 Bayer `apply_dither`, bright-pass `apply_bloom`, `apply_pixelate`, `frame_step`, and `grid_mode` overlays (`blueprint`, `swiss`, `ruled`, `dots`, `frame`, `brackets`, `terminal`, `pixel`, `circuit`, `transit`, `spreadsheet`, `hatch`, `radar`, `comic`).
-- **3D Meshes, Lottie, Video Layers & Spectral Audio (`v0.9.0`)**: pure-Blood `mesh_3d` renderer (`cube`, `pyramid`, `octahedron`, back-face culling, Lambertian shading, wireframe), Lottie JSON subset animation (`lottie`), `ffmpeg` pre-decoded `video` clip layers, 10-band DFT spectral `audio_meter`, word-staggered text reveals (`stagger_mode: "word"`), **WebVTT** (`.vtt`) + **SRT** subtitles with stacked bilingual Hindi/English pill rendering (`text_alt`).
-- **Batch, Multi-Aspect, Hashes, Preview & Templates (`v0.9.0`)**: `render`/`still`/`list` subcommands, `--csv` batch rendering, `--multi-aspect` (`16:9` + `9:16` + `1:1`), `--hashes` FNV-1a determinism reports, `--preview` self-contained HTML5 frame-scrubber, and ready-to-use `templates/` (`quote`, `product_promo`, `lower_third`, `bar_chart`).
-- **Universal JSON `tracks` & `color_tracks`**: inline `interpolate()` / `interpolateColors()` on any layer property, custom springs, monotone splines, `z_index`, `anchor`, and nested `sequence`/`group`/`series` `children`.
-- **Blend Modes, Masks, Clips & CSS Filters**: `normal`/`multiply`/`screen`/`overlay`/`add`/`darken`/`lighten`, `rect`/`rounded`/`circle` masks, `clip_x/y/w/h`, `filter_blur`, `filter_hue_deg`, `filter_brightness`/`contrast`/`saturate`/`grayscale`/`sepia`/`invert`.
-- **Code-Level Remotion SDK & Components**: `CompositionRegistry` (`--code-comp remotion_sdk_demo`), parametric SVG `shape`s, `gradient_rect`, `noise_bg`, rolling Pango `counter`, and karaoke `word_highlight` captions.
-- **24 built-in presets + 100 style packs** (`styles/<slug>/style.json`, `--init-style`), all-font/multi-script typography (Pango/HarfBuzz/Cairo), vector fonts (`vector_text`), and audio mastering (`-14 LUFS`, ducking, silence windows, J/L-cut `lead_ms`, BPM `--cuecheck`).
-- **Full CLI (`render.sh` & `engine-bin`)**: `render|still|list`, `--schema`, `--code-comp`, `--env-file`, `--props`, `--csv`, `--multi-aspect`, `--hashes`, `--preview`, `--frames`, `--no-overwrite`, `--codec h264|hevc|vp9|prores|gif|png_seq|wav|mp3|aac`, `--still`, `--poster`, `--sheet`, `--strip`.
+- **Enforced Modular Architecture (`v0.14.0`, [`scripts/check_architecture.sh`](scripts/check_architecture.sh))**: 32 pure-Blood files under a single `namespace engine` split into `core/` (25 files incl. `core/encoders.blood`, zero film symbols), `styles_engine/` (3 files), `films/` (2 files via `film_registry.blood`), and pure-data `styles/` (100 packs).
+- **100 Original Style Packs ([`styles/INDEX.md`](styles/INDEX.md))**: `styles/<slug>/{style.json,GUIDE.md,demo.json}` covering Screens & UI, Data & Maps, Line Diagrams, Games, Light & Lines, Graphic & Type, Sketch & Board, Print, Film & Tape, Edit & Documentary, Cartoons, Traditional Crafts, Painting, Instruments, and 3D & Miniature — 100% original MIT-licensed guides and 10s demos (zero CC BY-NC text copied). Verified 100/100 by [`scripts/verify_styles.sh`](scripts/verify_styles.sh) + [`styles/hashes.json`](styles/hashes.json).
+- **Pure-Blood Zero-FFmpeg Sequence Export ([`core/encoders.blood`](core/encoders.blood))**: `--export-seq DIR --seq-fmt png|bmp|ppm|qoi` exports deterministic frame sequences directly via `pkg/image` with zero FFmpeg calls (tested with a blocking `ffmpeg` shim in [`scripts/test_encoders.sh`](scripts/test_encoders.sh)).
+- **Speed, Studio, API, Writer & Captions (`v0.13.0`)**:
+  - Parallel multi-core renderer + SHA-256 chunk disk cache ([`scripts/render_parallel.sh`](scripts/render_parallel.sh))
+  - Self-contained HTML5 Studio & Timeline Player ([`tools/studio_player.py`](tools/studio_player.py))
+  - Stdlib HTTP render job queue API & worker runner ([`tools/render_api.py`](tools/render_api.py))
+  - AI scene writer CLI: deterministic `local` planner + optional `OPENAI_API_KEY` ([`tools/scene_writer.py`](tools/scene_writer.py))
+  - Optional Whisper.cpp wrapper + offline `--from-whisper-json` / `--mock-json` SRT/VTT/JSON converter ([`scripts/transcribe.sh`](scripts/transcribe.sh))
+- **Optical Tilt-Shift Miniature Film ([`films/tilt_shift_film.blood`](films/tilt_shift_film.blood), [`examples/harbor_morning.json`](examples/harbor_morning.json))**: 1920×1080 @ 60 fps, 38s (2280 frames) 6-shot coastal town miniature film using real 2-pass separable optical DoF blur (`apply_tilt_shift`, `tilt_shift_blur`/`tilt_shift_focus`/`tilt_shift_band`).
+- **15 Procedural Overlays & Post-FX**: deterministic hand-drawn `sketch_stroke` ([`styles_engine/style_strokes.blood`](styles_engine/style_strokes.blood): jitter, dashes, `draw_on`), ordered 4×4 Bayer `apply_dither`, bright-pass `apply_bloom`, `apply_pixelate`, `frame_step`, and `grid_mode` overlays (`blueprint`, `swiss`, `ruled`, `dots`, `frame`, `brackets`, `terminal`, `pixel`, `circuit`, `transit`, `spreadsheet`, `hatch`, `radar`, `comic`).
+- **3D Meshes, Lottie, Video Layers & Spectral Audio**: pure-Blood `mesh_3d` renderer (`cube`, `pyramid`, `octahedron`, back-face culling, Lambertian shading, wireframe), Lottie JSON subset animation (`lottie`), `ffmpeg` pre-decoded `video` clip layers, 10-band DFT spectral `audio_meter`, word-staggered text reveals (`stagger_mode: "word"`), **WebVTT** (`.vtt`) + **SRT** subtitles with stacked bilingual Hindi/English pill rendering (`text_alt`).
+- **Batch, Multi-Aspect, Hashes, Preview & Templates**: `render`/`still`/`list` subcommands, `--csv` batch rendering, `--multi-aspect` (`16:9` + `9:16` + `1:1`), `--hashes` FNV-1a determinism reports, `--preview` self-contained HTML5 frame-scrubber, and ready-to-use `templates/` (`quote.json`, `product_promo.json`, `lower_third.json`, `bar_chart.json`).
+- **Universal JSON `tracks`, `color_tracks`, Blend Modes, Masks & SDK**: inline `interpolate()` / `interpolateColors()` on any layer property, custom springs, monotone splines, `z_index`, `anchor`, nested `sequence`/`group`/`series` `children`, Photoshop/CSS blend modes, masks/clips, CSS filters, and `CompositionRegistry` (`--code-comp remotion_sdk_demo`).
+- **24 built-in presets + 100 style packs**, all-font/multi-script typography (Pango/HarfBuzz/Cairo), vector fonts (`vector_text`), and audio mastering (`-14 LUFS`, ducking, silence windows, J/L-cut `lead_ms`, BPM `--cuecheck`).
 
-See [`styles/INDEX.md`](styles/INDEX.md), [`styles/LICENSES.md`](styles/LICENSES.md), [`STYLES_PLAN.md`](STYLES_PLAN.md), [`BUILD_PLAN.md`](BUILD_PLAN.md), [`docs/COMPARISON.md`](docs/COMPARISON.md), [`docs/GUIDE.md`](docs/GUIDE.md), [`CUSTOMIZATION.md`](CUSTOMIZATION.md), and [`CONTEXT.md`](CONTEXT.md).
+See [`styles/INDEX.md`](styles/INDEX.md), [`styles/LICENSES.md`](styles/LICENSES.md), [`STYLES_PLAN.md`](STYLES_PLAN.md), [`BUILD_PLAN.md`](BUILD_PLAN.md), [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md), [`docs/COMPARISON.md`](docs/COMPARISON.md), [`docs/GUIDE.md`](docs/GUIDE.md), [`CUSTOMIZATION.md`](CUSTOMIZATION.md), and [`CONTEXT.md`](CONTEXT.md).
 
-## Features (`v0.6.0`)
+## Directory Layout
 
-- **All fonts, all scripts, zero blocky pixels ([tools/text_bridge.c](tools/text_bridge.c), [text_manifest.blood](text_manifest.blood)):**
-  - Powered by **Pango + HarfBuzz + Cairo + Fontconfig** as a clean standalone boundary tool (mirroring `render.sh` for FFmpeg, so the Blood engine itself stays 100% pure zero-FFI!).
-  - Supports **every installed system font** (`Inter Display`, `Inter`, `Bitstream Charter`, `Noto Sans Devanagari`, `Lohit Devanagari`, `Noto Mono`, `Noto Serif`, `Noto Color Emoji`, etc.) **plus custom `.ttf`/`.otf`/`.ttc` files dropped into `fonts/`**.
-  - Shapes complex scripts natively (**Hindi/Devanagari**, Marathi, Tamil, Bengali, Arabic RTL, CJK) and preserves **full-color Emoji**.
-  - Supports weights (`100–900`), italics/oblique, letter-spacing, line-height, word-wrap, multi-line alignment, **linear-gradient text**, **outer strokes**, and **soft Gaussian-approximated drop shadows / neon glows** with grayscale alpha antialiasing (zero LCD color fringes).
-  - Animation reveals: `slide_up`, `fade`, `pop`/`bounce`, `wipe_left`, `typewriter` (smooth feathered reveal), `none`.
+```text
+core/             25 pure-Blood engine modules (incl. encoders.blood, scene.blood, main.blood)
+styles_engine/     3 style-engine modules (styles.blood, style_strokes.blood, custom_defs.blood)
+films/             2 film modules (film_registry.blood, tilt_shift_film.blood)
+styles/          100 pure-data MIT style packs (style.json, GUIDE.md, demo.json) + hashes.json
+templates/       Ready scene templates (quote, product_promo, lower_third, bar_chart)
+examples/        Showcase configs incl. harbor_morning.json (1080p60, 38s) & batch_demo.csv
+tools/           text_bridge.c, studio_player.py, render_api.py, scene_writer.py
+scripts/         check_architecture.sh, verify_styles.sh, render_parallel.sh, transcribe.sh, test_*.sh
+docs/            COMPARISON.md, GUIDE.md, PLATFORM_SUPPORT.md
+package.blood    Zero-FFI Blood package manifest
+engine_tests.blood  20 unit tests
+render.sh        Primary ffmpeg encode/mux wrapper
+```
+
+## Features & Typography
+
+- **All fonts, all scripts, zero blocky pixels ([`tools/text_bridge.c`](tools/text_bridge.c), [`core/text_manifest.blood`](core/text_manifest.blood)):**
+  - Powered by **Pango + HarfBuzz + Cairo + Fontconfig** as a clean standalone boundary tool (so the Blood engine stays 100% pure zero-FFI).
+  - Supports every installed system font (`Inter Display`, `Inter`, `Bitstream Charter`, `Noto Sans Devanagari`, `Lohit Devanagari`, `Noto Mono`, `Noto Serif`, `Noto Color Emoji`, etc.) plus custom `.ttf`/`.otf`/`.ttc` files dropped into `fonts/`.
+  - Shapes complex scripts natively (**Hindi/Devanagari**, Marathi, Tamil, Bengali, Arabic RTL, CJK) and preserves **full-color Emoji**, with weights `100–900`, italics, letter-spacing, line-height, wrapping, alignment, linear-gradient text, outer strokes, soft drop shadows / neon glows, and reveal animations (`slide_up`, `fade`, `pop`/`bounce`, `wipe_left`, `typewriter`, `none`).
   - Automatically falls back to the built-in 5×7 font if `tools/text_bridge` isn't available.
-- **8 curated visual style presets (`"style"` in `video.json`, [styles.blood](styles.blood)):**
-  - `glass` — aurora mesh orbs, frosted glassmorphism cards with specular rims, cyan/pink gradients
-  - `keynote` — dark obsidian Apple-style minimal gradient, indigo/crimson/sky glow
-  - `editorial` — warm cream paper, `Bitstream Charter` italic serif, terracotta accents, tactile paper grain
-  - `neon` — deep cyber slate, cyan/magenta halos, glowing wave ribbons, monospace HUD
-  - `sunset` — warm plum→coral→amber gradient mesh, layered waves
-  - `minimal` — Swiss daylight studio, crisp charcoal typography, cobalt accent
-  - `bauhaus` — primary modernist cream/vermilion/ultramarine/mustard palette
-  - `festive` — saffron/gold/maroon festive mesh paired with `Noto Sans Devanagari`
-- **Anti-boxy organic primitives & FX ([canvas.blood](canvas.blood)):**
-  - Drifting radial glow orbs (`aurora_bg`), organic sine wave ribbons (`wave_ribbon`), deterministic bokeh particle fields (`particles`), frosted glass cards (`glass_card`), pill badges with glowing live dots (`badge`), tilted/rotated cards (`rotated_card`), radial arc/donut progress rings (`ring_chart`), glowing spline/area line charts (`line_chart`), soft rounded bars (`bar_chart`), subtle vignette, and frame-seeded film/paper grain.
-- **Audio, captions & QA (retained from `v0.5.0`):**
-  - Pure-Blood `pkg/audio` & `pkg/audio.sfx` procedural studio bed + calibrated foley, `-14.0 LUFS` / `-1.0 dBTP` mastering, 48 kHz WAV export, BS.1770-4 loudness QA, `.srt` import/export, frosted burned-in caption pills (now with Hindi & emoji support!), audio-reactive equalizer bars (`audio_meter`), unified `world → screen` camera rig, and Unicode-aware `--readcheck`.
+- **Built-in presets ([`styles_engine/styles.blood`](styles_engine/styles.blood)) & organic primitives ([`core/canvas.blood`](core/canvas.blood)):**
+  - 24 built-in style presets (`glass`, `keynote`, `editorial`, `neon`, `sunset`, `minimal`, `bauhaus`, `festive`, etc.) plus 100 data-driven packs under `styles/`.
+  - `aurora_bg`, `wave_ribbon`, `particles`, `glass_card`, `badge`, `rotated_card`, `ring_chart`, `line_chart`, `bar_chart`, vignette, grain, `-14.0 LUFS` / `-1.0 dBTP` procedural audio bed & foley, BS.1770-4 QA, `.srt`/`.vtt` import/export, frosted captions, audio-reactive equalizer bars, camera rig, and Unicode-aware `--readcheck`.
 
 ## Requirements
 
 - [Blood compiler](https://github.com/anomalyco/blood) `0.0.25+` (with Clang 16+)
-- `ffmpeg` (temporary encoder/muxer boundary in `render.sh`)
-- Optional (recommended for rich typography): `libpango1.0-dev`, `libcairo2-dev`, `fonts-inter`, `fonts-noto-core`, `fonts-noto-color-emoji`
+- `python3` (for `tools/*.py` and `scripts/transcribe.sh` / `scripts/verify_styles.sh`)
+- `ffmpeg` (for video encoding/muxing in `render.sh` and `scripts/render_parallel.sh`; **not** required for `--export-seq`)
+- Optional: `libpango1.0-dev`, `libcairo2-dev`, `fonts-inter`, `fonts-noto-core`, `fonts-noto-color-emoji`, and external `whisper-cli` / `whisper-cpp` for live speech transcription
 
 ## Quick Start
 
 ```sh
+# Validate, test (20/20), lint, and check architecture + 100/100 style hashes
 blood check
 blood test
 blood lint
+bash scripts/check_architecture.sh
+bash scripts/verify_styles.sh
 
-# Default 1280x720 glassmorphism showcase (English + Hindi + Emoji + -14 LUFS audio)
+# Build & render default 1280x720 showcase (or Harbor Morning 1080p60 film)
+blood build -o engine-bin
 bash render.sh out/glass.mp4 video.json
+bash render.sh out/harbor_morning.mp4 examples/harbor_morning.json
 
-# Try other style showcases:
-bash render.sh out/editorial.mp4 examples/editorial.json
-bash render.sh out/neon_hindi.mp4 examples/neon_hindi.json
-bash render.sh out/custom_studio.mp4 examples/custom_studio.json
-./engine-bin --config examples/custom_studio.json --list-styles
-./engine-bin --config examples/custom_studio.json --list-fonts
-./engine-bin --config examples/custom_studio.json --list-anims
+# Pure-Blood zero-FFmpeg image sequence export (png | bmp | ppm | qoi)
+./engine-bin --config templates/quote.json --scale 0.5 --range 0:3:1 --export-seq out/seq --seq-fmt png
+
+# Parallel chunked renderer with SHA-256 disk chunk cache
+bash scripts/render_parallel.sh --config templates/quote.json --out out/parallel.mp4 --workers 4 --cache-dir out/cache
+
+# Interactive HTML5 Studio & Timeline Player
+python3 tools/studio_player.py --config templates/quote.json --video out/parallel.mp4 --out out/studio.html
+
+# HTTP render job queue API (defaults: 127.0.0.1:8787, 2 workers)
+python3 tools/render_api.py --host 127.0.0.1 --port 8787 --workers 2 --work-dir out/api_jobs
+
+# AI scene writer CLI (local deterministic planner; set OPENAI_API_KEY for --provider openai)
+python3 tools/scene_writer.py --prompt "Blueprint architecture overview" --aspect 16:9 --out out/written.json
+
+# Whisper.cpp transcription wrapper (offline JSON conversion or live external whisper-cli)
+bash scripts/transcribe.sh --from-whisper-json sample.json --format srt --out out/subs.srt
+bash scripts/transcribe.sh --input assets/vo.wav --model models/ggml-base.bin --dry-run
 ```
 
-Drop any custom `.ttf` / `.otf` / `.ttc` font file into `fonts/` and reference its family name in `"font"` inside `video.json` — `tools/text_bridge` loads it automatically!
+Run the standalone verification suites:
+
+```sh
+bash scripts/test_encoders.sh
+bash scripts/test_transcribe.sh
+bash scripts/test_parallel_studio.sh
+bash scripts/test_render_api.sh
+bash scripts/test_scene_writer.sh
+```
 
 ## CLI Modes
 
 ```sh
 ./engine-bin --config video.json --info
+./engine-bin --config video.json --schema
+./engine-bin --config examples/custom_studio.json --list-styles
+./engine-bin --config examples/custom_studio.json --list-fonts
+./engine-bin --config examples/custom_studio.json --list-anims
 ./engine-bin --config video.json --text-manifest out/m.txt --text-cache out/tc
 ./engine-bin --config video.json --text-cache out/tc --frame 60 > frame.rgb
 ./engine-bin --config video.json --text-cache out/tc --range 18:264:44 > strip.rgb
@@ -76,5 +115,6 @@ Drop any custom `.ttf` / `.otf` / `.ttc` font file into `fonts/` and reference i
 ./engine-bin --config video.json --audio out/mix.wav
 ./engine-bin --config video.json --audio-qa
 ./engine-bin --config video.json --srt out/subs.srt
+./engine-bin --config video.json --vtt out/subs.vtt
 ./engine-bin --config video.json --readcheck
 ```
