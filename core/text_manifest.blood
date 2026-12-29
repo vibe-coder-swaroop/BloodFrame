@@ -100,6 +100,18 @@ priv fn append_job(mut out: str, cache_dir: str, j: TextJobSpec) {
 }
 
 /// Emits the `tools/text_bridge` manifest (including `font_file=` registrations for all custom fonts).
+/// Lists a layer and its children with the ids `draw_layer` uses for sprite keys.
+priv fn collect_layers(layer: Layer, ix: u64, mut flat: Vec<Layer>, mut ids: Vec<u64>) {
+    if layer.hidden {
+        return
+    }
+    flat.push(layer.clone())
+    ids.push(ix)
+    for ci in 0..layer.children.len() {
+        collect_layers(layer.children[ci], ix * 100 + ci + 1, mut flat, mut ids)
+    }
+}
+
 pub fn build_text_manifest(
     cfg: Config,
     styles: StyleRegistry,
@@ -123,8 +135,15 @@ pub fn build_text_manifest(
     let body_font = cfg_body_font(cfg, styles)
     let def_shadow = if theme.is_light { "" } else { "#00000088" }
 
-    for i in 0..cfg.layers.len() {
-        let layer = cfg.layers[i]
+    let flat: Vec<Layer> = []
+    let ids: Vec<u64> = []
+    for k in 0..cfg.layers.len() {
+        collect_layers(cfg.layers[k], k, mut flat, mut ids)
+    }
+
+    for k in 0..flat.len() {
+        let i = ids[k]
+        let layer = flat[k]
         if layer.hidden {
             continue
         }
