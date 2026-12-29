@@ -1,5 +1,5 @@
 import unittest
-from verify_layout import check
+from verify_layout import check, check_text
 
 def levels(*layers):
     return [level for level, _ in check({"width": 100, "height": 100, "layers": list(layers)})]
@@ -20,6 +20,10 @@ class VerifyLayout(unittest.TestCase):
         self.assertEqual(levels(card(kind="bar_chart", y=100)), [])
     def test_contained_box_is_fine(self):
         self.assertEqual(levels(card(), card(x=10, y=10, w=20, h=20)), [])
+    def test_text_width(self):
+        scene = {"width": 100, "layers": [card()]}
+        self.assertEqual(len(list(check_text(scene, ["l0_title\t90\t20\t8"]))), 1)
+        self.assertEqual(list(check_text(scene, ["l0_title\t20\t20\t8"])), [])
     def test_bad_duration(self):
         self.assertIn("error", levels(card(duration=0)))
 
