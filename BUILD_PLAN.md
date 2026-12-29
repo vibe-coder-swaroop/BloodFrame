@@ -160,3 +160,34 @@ Goal: no judder, shimmer, jagged edges, colour banding or sudden jumps. Some ite
 - One 60 second 1080p60 showcase, reviewed by eye at full speed.
 
 "Best" is a goal to test, not a claim: compare the same scenes side by side with Remotion before saying so.
+
+## Phase 11: architecture and features inspired by bloodshot
+
+Source: https://github.com/anomalyco/bloodshot (MIT; keep the notice for any port). It targets Blood 0.0.23, so ported code needs adapting. Not built or benchmarked here.
+
+### Architecture
+
+| Step | What to do | Done when |
+|---|---|---|
+| [ ] Layers that only depend downwards | `core < scene < verify < host < cli` | A script rejects an upward import |
+| [ ] Pure scene function | `frame(scene, time)` with integer nanoseconds; no files or clock inside | Any frame renders alone with the same pixels |
+| [ ] Load assets before drawing | Only `host` reads files, fonts and media | Scene tests run with no disk access |
+| [ ] Separate native code | All C bridges behind `host` services | Core builds without them |
+
+### Features, in order
+
+| Feature | How |
+|---|---|
+| [ ] Verify before render | Check layout data for clipped text, overlaps, off-screen items and sudden pops; exit non-zero |
+| [ ] Flash, flicker and loop-seam checks | Compare frames and audio; extends Phase 10 step 1 |
+| [ ] `--pick x,y,frame` | Report which layer produced a pixel |
+| [ ] `--set name=value` | Change typed settings without editing JSON or rebuilding |
+| [ ] `catalog` command | Search layer kinds, fields and effects (useful for AI agents) |
+| [ ] One timing grid | Named spans, stagger and beats shared by picture and sound |
+| [ ] Agent skill with lessons | Small example films: block, check, adjust, render |
+
+Extend existing timing, readability and loudness checks instead of adding second copies.
+
+### Not for now
+
+3D path tracing, physics, fluids and character rigs. Each is a large project and depends on GPU support. Revisit after 2D is smooth and verified.
