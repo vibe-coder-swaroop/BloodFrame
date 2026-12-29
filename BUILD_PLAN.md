@@ -204,4 +204,4 @@ Extend existing timing, readability and loudness checks instead of adding second
 - [ ] Shadow maps and environment light
 - [x] OBJ import (`core/scene3d_mesh.blood`)
 - [ ] glTF import and export
-- [ ] Full status and plan: `3d engine report.md` §9.2
+- [ ] Full status and plan: `3d engain repot.md` §9.2
