@@ -199,6 +199,9 @@ Extend existing timing, readability and loudness checks instead of adding second
 - [x] `lit_scene_3d` film layer with `studio_bounce` and `studio_orbit` presets; docs in `docs/3d-scenes.md`
 - [ ] Verify under the Blood toolchain (compile and run the `v0.12 lit 3D scene` test, render stills)
 - [ ] Wire JSON clips into `video.json` (like 2D custom animations)
-- [ ] Quaternion rotations for hierarchies
-- [ ] Smooth per-vertex normals, shadow maps, and environment light
-- [ ] OBJ and glTF import
+- [x] Matrix (not Euler-add) hierarchy transforms
+- [x] Per-vertex smooth normals (Gouraud) and a z-buffer rasterizer
+- [ ] Shadow maps and environment light
+- [x] OBJ import (`core/scene3d_mesh.blood`)
+- [ ] glTF import and export
+- [ ] Full status and plan: `3d engine report.md` §9.2

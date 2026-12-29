@@ -1,0 +1,294 @@
+namespace engine
+
+// Indexed triangle meshes, built-in shape builders, and Wavefront OBJ import (BUILD_PLAN Phase 3D-0).
+// Positions and normals live in separate arrays. Each triangle corner names one position and one
+// normal, so smooth shapes share normals across faces while flat shapes repeat a face normal.
+
+pub struct Mesh3 {
+    pub name: str
+    pub pos: Vec<V3>
+    pub nrm: Vec<V3>
+    pub pidx: Vec<u64>
+    pub nidx: Vec<u64>
+}
+
+/// OBJ import result. `errors` counts lines or faces that were skipped as malformed.
+pub struct ObjLoad {
+    pub mesh: Mesh3
+    pub errors: u64
+}
+
+pub fn mesh_tri_count(m: Mesh3) -> u64 {
+    m.pidx.len() / 3
+}
+
+pub fn mesh_face_normal(a: V3, b: V3, c: V3) -> V3 {
+    sc_norm(sc_cross(sc_sub(b, a), sc_sub(c, a)))
+}
+
+fn mesh_tri(a: V3, b: V3, c: V3) -> LTri {
+    LTri { a, b, c }
+}
+
+/// Flat-shaded mesh from loose triangles: every corner of a face carries that face's normal.
+pub fn mesh_from_tris(name: str, tris: Vec<LTri>) -> Mesh3 {
+    let pos: Vec<V3> = []
+    let nrm: Vec<V3> = []
+    let pidx: Vec<u64> = []
+    let nidx: Vec<u64> = []
+    for i in 0..tris.len() {
+        let t = tris[i]
+        let base = pos.len()
+        let ni = nrm.len()
+        pos.push(t.a)
+        pos.push(t.b)
+        pos.push(t.c)
+        nrm.push(mesh_face_normal(t.a, t.b, t.c))
+        pidx.push(base)
+        pidx.push(base + 1)
+        pidx.push(base + 2)
+        nidx.push(ni)
+        nidx.push(ni)
+        nidx.push(ni)
+    }
+    Mesh3 { name, pos, nrm, pidx, nidx }
+}
+
+/// UV sphere with smooth normals (each normal is its unit position).
+pub fn mesh_sphere(name: str, rings: u64, segs: u64) -> Mesh3 {
+    let pos: Vec<V3> = []
+    let nrm: Vec<V3> = []
+    let pidx: Vec<u64> = []
+    let nidx: Vec<u64> = []
+    for r in 0..(rings + 1) {
+        let th = std.f64.PI * r.to_f64() / rings.to_f64()
+        for s in 0..(segs + 1) {
+            let ph = 2.0 * std.f64.PI * s.to_f64() / segs.to_f64()
+            let p = sc_v3(std.f64.sin(th) * std.f64.cos(ph), std.f64.cos(th), std.f64.sin(th) * std.f64.sin(ph))
+            pos.push(p)
+            nrm.push(p)
+        }
+    }
+    let row = segs + 1
+    for r in 0..rings {
+        for s in 0..segs {
+            let a = r * row + s
+            let b = a + 1
+            let c = a + row
+            let d = c + 1
+            pidx.push(a)
+            pidx.push(c)
+            pidx.push(d)
+            pidx.push(a)
+            pidx.push(d)
+            pidx.push(b)
+        }
+    }
+    nidx = pidx.clone()
+    Mesh3 { name, pos, nrm, pidx, nidx }
+}
+
+fn cube_tris() -> Vec<LTri> {
+    let v0 = sc_v3(-1.0, -1.0, -1.0)
+    let v1 = sc_v3(1.0, -1.0, -1.0)
+    let v2 = sc_v3(1.0, 1.0, -1.0)
+    let v3c = sc_v3(-1.0, 1.0, -1.0)
+    let v4 = sc_v3(-1.0, -1.0, 1.0)
+    let v5 = sc_v3(1.0, -1.0, 1.0)
+    let v6 = sc_v3(1.0, 1.0, 1.0)
+    let v7 = sc_v3(-1.0, 1.0, 1.0)
+    [
+        mesh_tri(v4, v5, v6), mesh_tri(v4, v6, v7),
+        mesh_tri(v1, v0, v3c), mesh_tri(v1, v3c, v2),
+        mesh_tri(v0, v4, v7), mesh_tri(v0, v7, v3c),
+        mesh_tri(v5, v1, v2), mesh_tri(v5, v2, v6),
+        mesh_tri(v3c, v7, v6), mesh_tri(v3c, v6, v2),
+        mesh_tri(v0, v1, v5), mesh_tri(v0, v5, v4),
+    ]
+}
+
+fn pyramid_tris() -> Vec<LTri> {
+    let top = sc_v3(0.0, -1.15, 0.0)
+    let b0 = sc_v3(-1.0, 0.85, -1.0)
+    let b1 = sc_v3(1.0, 0.85, -1.0)
+    let b2 = sc_v3(1.0, 0.85, 1.0)
+    let b3 = sc_v3(-1.0, 0.85, 1.0)
+    [
+        mesh_tri(top, b3, b2), mesh_tri(top, b2, b1),
+        mesh_tri(top, b1, b0), mesh_tri(top, b0, b3),
+        mesh_tri(b0, b1, b2), mesh_tri(b0, b2, b3),
+    ]
+}
+
+fn octahedron_tris() -> Vec<LTri> {
+    let t = sc_v3(0.0, -1.25, 0.0)
+    let b = sc_v3(0.0, 1.25, 0.0)
+    let f = sc_v3(0.0, 0.0, 1.1)
+    let k = sc_v3(0.0, 0.0, -1.1)
+    let l = sc_v3(-1.1, 0.0, 0.0)
+    let r = sc_v3(1.1, 0.0, 0.0)
+    [
+        mesh_tri(t, l, f), mesh_tri(t, f, r),
+        mesh_tri(t, r, k), mesh_tri(t, k, l),
+        mesh_tri(b, f, l), mesh_tri(b, r, f),
+        mesh_tri(b, k, r), mesh_tri(b, l, k),
+    ]
+}
+
+fn plane_tris() -> Vec<LTri> {
+    // Horizontal floor, 4 x 4 units. Rendered two-sided.
+    let p0 = sc_v3(-2.0, 0.0, -2.0)
+    let p1 = sc_v3(2.0, 0.0, -2.0)
+    let p2 = sc_v3(2.0, 0.0, 2.0)
+    let p3 = sc_v3(-2.0, 0.0, 2.0)
+    [mesh_tri(p0, p3, p2), mesh_tri(p0, p2, p1)]
+}
+
+/// Built-in shapes by name: "cube" (default), "pyramid", "octahedron", "plane", "sphere".
+pub fn builtin_mesh(shape: str) -> Mesh3 {
+    match shape {
+        "pyramid" => mesh_from_tris("pyramid", pyramid_tris()),
+        "octahedron" => mesh_from_tris("octahedron", octahedron_tris()),
+        "plane" => mesh_from_tris("plane", plane_tris()),
+        "sphere" => mesh_sphere("sphere", 6, 12),
+        _ => mesh_from_tris("cube", cube_tris()),
+    }
+}
+
+// ---------- Wavefront OBJ import ----------
+
+/// Splits a line on spaces and drops empty fields.
+fn obj_fields(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = line.split(" ")
+    for i in 0..parts.len() {
+        let p = parts[i].trim()
+        if !p.is_empty() {
+            out.push(p)
+        }
+    }
+    out
+}
+
+fn obj_f64(s: str) -> Option<f64> {
+    let v = try { std.num.parse_f64(s)? } catch { std.Malformed { .. } => return Option.None }
+    Option.Some(v)
+}
+
+/// Converts a 1-based OBJ index (or a negative index counting back from the end) to 0-based.
+/// Returns -1 when the index is missing, malformed, or out of range.
+fn obj_index(tok: str, count: u64) -> i64 {
+    if tok.is_empty() {
+        return -1
+    }
+    if tok.starts_with("-") {
+        let k = try { std.num.parse_u64(tok.replace("-", "").trim())? } catch { std.Malformed { .. } | std.Overflow { .. } => return -1 }
+        if k == 0 || k > count {
+            return -1
+        }
+        return count.to_i64() - k.to_i64()
+    }
+    let k = try { std.num.parse_u64(tok)? } catch { std.Malformed { .. } | std.Overflow { .. } => return -1 }
+    if k == 0 || k > count {
+        return -1
+    }
+    (k - 1).to_i64()
+}
+
+/// Parses Wavefront OBJ text: `v`, `vn`, and `f` records (faces may be triangles or polygons,
+/// written as `v`, `v/vt`, `v//vn`, or `v/vt/vn`). Polygons are fan-triangulated. Faces without
+/// normals get their flat face normal. Other records (`vt`, `o`, `g`, `usemtl`, `s`) are ignored.
+pub fn parse_obj(source: str, name: str) -> ObjLoad {
+    let pos: Vec<V3> = []
+    let nrm: Vec<V3> = []
+    let pidx: Vec<u64> = []
+    let nidx: Vec<u64> = []
+    let errors: u64 = 0
+    let lines = source.lines()
+    for li in 0..lines.len() {
+        let line = lines[li].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let f = obj_fields(line)
+        if f.len() == 0 {
+            continue
+        }
+        if f[0] == "v" || f[0] == "vn" {
+            if f.len() < 4 {
+                errors = errors + 1
+                continue
+            }
+            let x = obj_f64(f[1])
+            let y = obj_f64(f[2])
+            let z = obj_f64(f[3])
+            match x {
+                .Some(xv) => match y {
+                    .Some(yv) => match z {
+                        .Some(zv) => {
+                            if f[0] == "v" {
+                                pos.push(sc_v3(xv, yv, zv))
+                            } else {
+                                nrm.push(sc_norm(sc_v3(xv, yv, zv)))
+                            }
+                        }
+                        .None => { errors = errors + 1 }
+                    },
+                    .None => { errors = errors + 1 }
+                },
+                .None => { errors = errors + 1 }
+            }
+        } else if f[0] == "f" {
+            let corners = f.len() - 1
+            if corners < 3 {
+                errors = errors + 1
+                continue
+            }
+            let cp: Vec<i64> = []
+            let cn: Vec<i64> = []
+            let bad = false
+            for k in 1..f.len() {
+                let sub = f[k].split("/")
+                let pi = obj_index(sub[0], pos.len())
+                let ni = if sub.len() >= 3 && !sub[2].is_empty() { obj_index(sub[2], nrm.len()) } else { -1 }
+                if pi < 0 {
+                    bad = true
+                }
+                cp.push(pi)
+                cn.push(ni)
+            }
+            if bad {
+                errors = errors + 1
+                continue
+            }
+            // Faces missing any normal use their flat face normal, shared by all corners.
+            let need_flat = false
+            for k in 0..cn.len() {
+                if cn[k] < 0 {
+                    need_flat = true
+                }
+            }
+            let face_ni: u64 = 0
+            if need_flat {
+                let fnrm = mesh_face_normal(pos[cp[0].to_u64()], pos[cp[1].to_u64()], pos[cp[2].to_u64()])
+                face_ni = nrm.len()
+                nrm.push(fnrm)
+            }
+            let pu: Vec<u64> = []
+            let nu: Vec<u64> = []
+            for k in 0..cp.len() {
+                pu.push(cp[k].to_u64())
+                nu.push(if need_flat { face_ni } else { cn[k].to_u64() })
+            }
+            for k in 1..(pu.len() - 1) {
+                pidx.push(pu[0])
+                pidx.push(pu[k])
+                pidx.push(pu[k + 1])
+                nidx.push(nu[0])
+                nidx.push(nu[k])
+                nidx.push(nu[k + 1])
+            }
+        }
+    }
+    ObjLoad { mesh: Mesh3 { name, pos, nrm, pidx, nidx }, errors }
+}

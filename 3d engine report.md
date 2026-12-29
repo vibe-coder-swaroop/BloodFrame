@@ -275,54 +275,59 @@ Blender wins on interactive tools and breadth. BloodFrame should not chase that.
 
 ### 9.2 Phased roadmap
 
-Each phase should end with tests, a rendered demo, and a `check` step, as `BUILD_PLAN.md` already requires.
+Status key: `[x]` done in code, `[~]` partly done (note says what is missing), `[ ]` not started.
+Every item ends with tests and a rendered demo, as `BUILD_PLAN.md` requires. Code status is
+**unverified**: the Blood toolchain could not be downloaded in the development sandbox, so nothing
+below has been compiled or run yet. See `docs/3d-scenes.md` for the test names to run.
 
-**Phase 3D-0: fix the foundation (small, high impact)**
+**Phase 3D-0: fix the foundation**
 
-- [ ] Replace painter's sort with a **z-buffer rasterizer** in `core/mesh3d.blood`. Keep wireframe as an overlay.
-- [ ] Add a real **`Mesh3D` type**: indexed vertices, triangles, per-vertex normals, UVs, and a material slot.
-- [ ] Add **perspective-correct texture sampling** and **per-pixel Lambertian + Blinn-Phong** shading.
-- [ ] Add **OBJ import** (pure Blood, text parser). It is simple and gives the team test assets fast.
-- [ ] Add a **3D camera** with position, look-at, FOV, and near/far planes, all keyframable through the existing `PropertyTrack`.
-- [ ] Tests: triangle coverage, depth ordering, and a golden still per primitive.
+- [x] Z-buffer rasterizer replaces the painter's sort (`core/scene3d.blood`). Wireframe overlay is not ported to lit scenes.
+- [~] Indexed `Mesh3` with separate position and normal indices (`core/scene3d_mesh.blood`). UVs and a material slot are missing.
+- [~] Per-vertex (Gouraud) Lambert + Blinn-Phong lighting. Per-pixel shading and perspective-correct texture sampling are not done (no textures yet).
+- [x] OBJ import (`parse_obj`): `v`, `vn`, `f` with all index forms, fan triangulation, negative indices, error count.
+- [~] 3D camera. Orbit camera exists; camera keyframes are not done.
+- [~] Tests. Added OBJ parsing, z-buffer order independence, and clip/parenting tests. Triangle-coverage tests and golden stills are not done.
 
 **Phase 3D-1: scene and assets**
 
-- [ ] **Scene graph** with parent-child transforms, using the existing `Sequence`/`Series` timing.
-- [ ] **glTF 2.0 / GLB import**: meshes, node transforms, and base-color/metallic-roughness materials. PNG and JPEG decoding can use `pkg/image`.
-- [ ] **glTF export** of the scene, for Blender, Three.js, or Godot. This is the single best "compete with Blender" move because it makes BloodFrame part of a Blender pipeline instead of a rival.
-- [ ] **Procedural modeling** in code: lathe, extrude, sweep along a path, and simple subdivision (Catmull-Clark or loop). Use `src/geometry` in Bloodshot as the reference design, not as copied code.
-- [ ] Tests: round-trip GLB export and re-import with identical vertex count and transforms.
+- [x] Scene graph with parent-child transforms. Composed with 3×3 matrices, so child rotations are exact (the earlier Euler-add approximation is gone). Timing uses clips, not `Sequence`/`Series`.
+- [ ] glTF 2.0 / GLB import (meshes, node transforms, base-colour and metallic-roughness materials).
+- [ ] glTF export.
+- [ ] Procedural modeling: lathe, extrude, sweep, subdivision.
+- [ ] Round-trip test (GLB export and re-import).
 
 **Phase 3D-2: real lighting**
 
-- [ ] **PBR metallic-roughness** shading (GGX specular, Lambert diffuse) with the glTF material model.
-- [ ] **Multiple light types**: directional, point, and spot, with falloff.
-- [ ] **Shadow maps** (depth-only pass from the light, PCF filtering).
-- [ ] **Environment lighting**: equirectangular HDR image as an ambient light source. The Bloodshot daylight metering idea (split HDR by solid angle) is worth copying as a design.
-- [ ] **SSAO** as an optional pass, to reuse the existing post-FX chain.
-- [ ] Tests: energy sanity (a white diffuse plane under a known light), shadow edge test, golden stills.
+- [ ] PBR metallic-roughness shading (GGX specular). Blinn-Phong is what exists now.
+- [x] Directional, point (range falloff), and spot (cone) lights.
+- [ ] Shadow maps (depth pass from the light, PCF filtering).
+- [ ] Environment lighting from an HDR map.
+- [ ] SSAO pass.
+- [ ] Energy and shadow tests, plus golden stills.
 
 **Phase 3D-3: quality tier, path tracing**
 
-- [ ] **CPU path tracer in pure Blood**: BVH over triangles, Lambert and GGX BSDFs, next-event estimation for area lights, Russian roulette.
-- [ ] **Parallel by rows** with `std.tasks.par_for_chunks_mut`, which BloodFrame already uses in `core/layer_fx.blood`.
-- [ ] **Deterministic sampling**: seed each pixel and frame from a hash of (x, y, frame, sample index). This keeps the "same pixels every time" rule. Use a low-discrepancy sequence (Sobol or Owen-scrambled, as Bloodshot does).
-- [ ] **Denoising**: a pure-Blood bilateral or edge-aware filter first. Do not add OIDN via FFI, because it breaks the zero-FFI rule.
-- [ ] **Preview versus final**: rasterizer for interactive preview, path tracer for `--final`. Document the difference clearly.
-- [ ] Tests: furnace test (a closed white sphere converges to a known radiance), determinism test across worker counts (BloodFrame already has `test_determinism.sh`).
+- [ ] CPU path tracer in pure Blood (BVH, BSDFs, next-event estimation).
+- [ ] Row-parallel rendering with `std.tasks`.
+- [ ] Deterministic sampling (seeded per pixel, frame, and sample).
+- [ ] Pure-Blood denoiser (no FFI).
+- [ ] Preview rasterizer versus `--final` path tracer.
+- [ ] Furnace test and worker-count determinism test.
 
-**Phase 3D-4: simulation and motion (later)**
+**Phase 3D-4: simulation and motion**
 
-- [ ] Rigid bodies and simple cloth, as a separate `core/sim/` module with a verification report per step (copy the Bloodshot idea of solver receipts).
-- [ ] Particles and instancing (many copies of one mesh with per-instance transforms).
-- [ ] Fluids and fire are out of scope until Phases 3D-0 to 3D-3 are solid.
+- [ ] Rigid bodies and cloth with per-step verification reports.
+- [ ] Particles and instancing.
+- [ ] Fluids and fire (out of scope until 3D-0 to 3D-3 are solid).
 
 **Phase 3D-5: tooling and studio**
 
-- [ ] Extend the HTML Studio (`tools/studio_player.py`) with an orbit camera preview of the 3D scene, so users can inspect models without rendering a video.
-- [ ] `--check` for 3D scenes: missing assets, out-of-frame objects, degenerate triangles, and budget overruns, returned as JSON.
-- [ ] A `--pick` equivalent that returns the object under a pixel.
+- [ ] Orbit-camera preview in the HTML studio.
+- [ ] `--check` for 3D scenes (missing assets, degenerate triangles, budget overruns) as JSON.
+- [ ] Pick: return the object under a pixel.
+
+**Also not yet done:** JSON clips wired into `video.json`.
 
 ### 9.3 What not to build
 

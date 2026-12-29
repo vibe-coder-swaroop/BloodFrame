@@ -1,12 +1,13 @@
 namespace engine
 
-// Lit 3D scenes with keyframed animation clips and parented objects (BUILD_PLAN Phase 3D).
+// Lit 3D scenes: keyframed clips, parented objects, matrix transforms, multi-light shading,
+// per-vertex (Gouraud) lighting, and a z-buffer rasterizer (BUILD_PLAN Phase 3D).
 // Pure Blood, zero FFI, frame-pure: every result depends only on its inputs (no clock, no RNG).
 //
-// Conventions: world space is Y-down, right-handed on screen. The camera orbits the origin
-// (yaw, then pitch) at distance `dist` and looks toward +Z in view space. Euler angles are in
-// degrees and apply X, then Y, then Z. Object hierarchies compose position exactly and
-// rotation additively (an approximation; see docs/3d-scenes.md).
+// Conventions: world space is Y-down. The camera orbits the origin (yaw, then pitch) at distance
+// `dist` and looks toward +Z in view space. Euler angles are degrees and apply X, then Y, then Z
+// (rotation matrix M = Rz * Ry * Rx). Hierarchies compose with matrices, so child rotations stay
+// exact. The z-buffer makes opaque results independent of object order.
 
 @derive(Copy)
 pub struct V3 {
@@ -15,11 +16,33 @@ pub struct V3 {
     pub z: f64
 }
 
-/// Local transform of one object at one instant.
+/// 3x3 rotation matrix, row-major: [a b c; d e f; g h i].
+@derive(Copy)
+pub struct M3 {
+    pub a: f64
+    pub b: f64
+    pub c: f64
+    pub d: f64
+    pub e: f64
+    pub f: f64
+    pub g: f64
+    pub h: f64
+    pub i: f64
+}
+
+/// Local transform of one object at one instant: position, Euler rotation (degrees), uniform scale.
 @derive(Copy)
 pub struct Pose3 {
     pub pos: V3
     pub rot: V3
+    pub scale: f64
+}
+
+/// Accumulated transform: point p maps to pos + m * (p * scale).
+@derive(Copy)
+pub struct Xf {
+    pub pos: V3
+    pub m: M3
     pub scale: f64
 }
 
@@ -54,9 +77,10 @@ pub struct Light3 {
     pub cone_deg: f64
 }
 
-/// Renderable object. `shape` is "cube", "pyramid", "octahedron", "sphere", or "plane".
-/// `clip` names an entry in `clip_library`; empty means the object stays at `base`.
-/// `parent` names another object in the same scene; empty means a root.
+/// Renderable object. `shape` is a built-in ("cube", "pyramid", "octahedron", "sphere", "plane")
+/// or "obj:<name>" for a mesh in `Scene3.meshes`. `clip` names an entry in `clip_library`; empty
+/// means the object stays at `base`. `parent` names another object in the scene; empty means a root.
+/// Objects with `opacity` below 1 are drawn after opaque objects, depth-tested but not depth-written.
 pub struct Object3 {
     pub name: str
     pub shape: str
@@ -84,9 +108,10 @@ pub struct Scene3 {
     pub cam: Cam3
     pub lights: Vec<Light3>
     pub objects: Vec<Object3>
+    pub meshes: Vec<Mesh3>
 }
 
-/// Triangle in shape-local or world space.
+/// Triangle in local space (used by the built-in shape builders).
 @derive(Copy)
 pub struct LTri {
     pub a: V3
@@ -94,19 +119,22 @@ pub struct LTri {
     pub c: V3
 }
 
+/// Triangle after projection, with per-corner view depth (inverse depth) and lit colour.
 @derive(Copy)
-priv struct S3Tri {
+priv struct ZTri {
     ax: f64
     ay: f64
+    az: f64
     bx: f64
     by: f64
+    bz: f64
     cx: f64
     cy: f64
-    depth: f64
-    r: f64
-    g: f64
-    b: f64
-    a: f64
+    cz: f64
+    ca: V3
+    cb: V3
+    cc: V3
+    alpha: f64
 }
 
 // ---------- vector math ----------
@@ -156,8 +184,36 @@ pub fn sc_lerp(a: V3, b: V3, p: f64) -> V3 {
     }
 }
 
-/// Euler rotation in degrees, applied X then Y then Z (same convention as `core/mesh3d.blood`).
-pub fn sc_rotate(p: V3, rot: V3) -> V3 {
+// ---------- matrices ----------
+
+pub fn m3_identity() -> M3 {
+    M3 { a: 1.0, b: 0.0, c: 0.0, d: 0.0, e: 1.0, f: 0.0, g: 0.0, h: 0.0, i: 1.0 }
+}
+
+pub fn m3_mul(p: M3, q: M3) -> M3 {
+    M3 {
+        a: p.a * q.a + p.b * q.d + p.c * q.g,
+        b: p.a * q.b + p.b * q.e + p.c * q.h,
+        c: p.a * q.c + p.b * q.f + p.c * q.i,
+        d: p.d * q.a + p.e * q.d + p.f * q.g,
+        e: p.d * q.b + p.e * q.e + p.f * q.h,
+        f: p.d * q.c + p.e * q.f + p.f * q.i,
+        g: p.g * q.a + p.h * q.d + p.i * q.g,
+        h: p.g * q.b + p.h * q.e + p.i * q.h,
+        i: p.g * q.c + p.h * q.f + p.i * q.i,
+    }
+}
+
+pub fn m3_apply(m: M3, v: V3) -> V3 {
+    V3 {
+        x: m.a * v.x + m.b * v.y + m.c * v.z,
+        y: m.d * v.x + m.e * v.y + m.f * v.z,
+        z: m.g * v.x + m.h * v.y + m.i * v.z,
+    }
+}
+
+/// Rotation matrix for Euler angles in degrees, applied X then Y then Z (M = Rz * Ry * Rx).
+pub fn m3_from_euler(rot: V3) -> M3 {
     let rx = rot.x * std.f64.PI / 180.0
     let ry = rot.y * std.f64.PI / 180.0
     let rz = rot.z * std.f64.PI / 180.0
@@ -167,13 +223,42 @@ pub fn sc_rotate(p: V3, rot: V3) -> V3 {
     let sy = std.f64.sin(ry)
     let cz = std.f64.cos(rz)
     let sz = std.f64.sin(rz)
-    let y1 = p.y * cx - p.z * sx
-    let z1 = p.y * sx + p.z * cx
-    let x2 = p.x * cy + z1 * sy
-    let z2 = -p.x * sy + z1 * cy
-    let x3 = x2 * cz - y1 * sz
-    let y3 = x2 * sz + y1 * cz
-    V3 { x: x3, y: y3, z: z2 }
+    let mx = M3 { a: 1.0, b: 0.0, c: 0.0, d: 0.0, e: cx, f: -sx, g: 0.0, h: sx, i: cx }
+    let my = M3 { a: cy, b: 0.0, c: sy, d: 0.0, e: 1.0, f: 0.0, g: -sy, h: 0.0, i: cy }
+    let mz = M3 { a: cz, b: -sz, c: 0.0, d: sz, e: cz, f: 0.0, g: 0.0, h: 0.0, i: 1.0 }
+    m3_mul(mz, m3_mul(my, mx))
+}
+
+/// Euler rotation of a vector (same convention as `m3_from_euler`).
+pub fn sc_rotate(p: V3, rot: V3) -> V3 {
+    m3_apply(m3_from_euler(rot), p)
+}
+
+pub fn xf_identity() -> Xf {
+    Xf { pos: sc_v3(0.0, 0.0, 0.0), m: m3_identity(), scale: 1.0 }
+}
+
+pub fn xf_of_pose(p: Pose3) -> Xf {
+    Xf { pos: p.pos, m: m3_from_euler(p.rot), scale: p.scale }
+}
+
+/// Child transform inside a parent: the child's position is in the parent's space.
+pub fn xf_compose(parent: Xf, child: Xf) -> Xf {
+    Xf {
+        pos: sc_add(parent.pos, m3_apply(parent.m, sc_scale(child.pos, parent.scale))),
+        m: m3_mul(parent.m, child.m),
+        scale: parent.scale * child.scale,
+    }
+}
+
+/// World point of a local mesh position.
+pub fn xf_point(xf: Xf, p: V3) -> V3 {
+    sc_add(xf.pos, m3_apply(xf.m, sc_scale(p, xf.scale)))
+}
+
+/// World direction of a local normal (normals ignore translation and scale).
+pub fn xf_dir(xf: Xf, n: V3) -> V3 {
+    m3_apply(xf.m, n)
 }
 
 // ---------- animation clips (reusable assets) ----------
@@ -288,97 +373,6 @@ pub fn clip_library(name: str) -> Clip3 {
     }
 }
 
-// ---------- mesh shapes ----------
-
-fn s3_tri(a: V3, b: V3, c: V3) -> LTri {
-    LTri { a, b, c }
-}
-
-/// Builds the triangles for a named shape in local space (origin at the centre).
-pub fn mesh_shape(shape: str) -> Vec<LTri> {
-    let tris: Vec<LTri> = []
-    match shape {
-        "pyramid" => {
-            let top = sc_v3(0.0, -1.15, 0.0)
-            let b0 = sc_v3(-1.0, 0.85, -1.0)
-            let b1 = sc_v3(1.0, 0.85, -1.0)
-            let b2 = sc_v3(1.0, 0.85, 1.0)
-            let b3 = sc_v3(-1.0, 0.85, 1.0)
-            tris.push(s3_tri(top, b3, b2))
-            tris.push(s3_tri(top, b2, b1))
-            tris.push(s3_tri(top, b1, b0))
-            tris.push(s3_tri(top, b0, b3))
-            tris.push(s3_tri(b0, b1, b2))
-            tris.push(s3_tri(b0, b2, b3))
-        }
-        "octahedron" => {
-            let t = sc_v3(0.0, -1.25, 0.0)
-            let b = sc_v3(0.0, 1.25, 0.0)
-            let f = sc_v3(0.0, 0.0, 1.1)
-            let k = sc_v3(0.0, 0.0, -1.1)
-            let l = sc_v3(-1.1, 0.0, 0.0)
-            let r = sc_v3(1.1, 0.0, 0.0)
-            tris.push(s3_tri(t, l, f))
-            tris.push(s3_tri(t, f, r))
-            tris.push(s3_tri(t, r, k))
-            tris.push(s3_tri(t, k, l))
-            tris.push(s3_tri(b, f, l))
-            tris.push(s3_tri(b, r, f))
-            tris.push(s3_tri(b, k, r))
-            tris.push(s3_tri(b, l, k))
-        }
-        "plane" => {
-            // Horizontal floor, 4 x 4 units, two-sided (see `render_scene3`).
-            let p0 = sc_v3(-2.0, 0.0, -2.0)
-            let p1 = sc_v3(2.0, 0.0, -2.0)
-            let p2 = sc_v3(2.0, 0.0, 2.0)
-            let p3 = sc_v3(-2.0, 0.0, 2.0)
-            tris.push(s3_tri(p0, p3, p2))
-            tris.push(s3_tri(p0, p2, p1))
-        }
-        "sphere" => {
-            let rings: u64 = 6
-            let segs: u64 = 12
-            for r in 0..rings {
-                let th0 = std.f64.PI * r.to_f64() / rings.to_f64()
-                let th1 = std.f64.PI * (r + 1).to_f64() / rings.to_f64()
-                for s in 0..segs {
-                    let ph0 = 2.0 * std.f64.PI * s.to_f64() / segs.to_f64()
-                    let ph1 = 2.0 * std.f64.PI * (s + 1).to_f64() / segs.to_f64()
-                    let p00 = sc_v3(std.f64.sin(th0) * std.f64.cos(ph0), std.f64.cos(th0), std.f64.sin(th0) * std.f64.sin(ph0))
-                    let p01 = sc_v3(std.f64.sin(th0) * std.f64.cos(ph1), std.f64.cos(th0), std.f64.sin(th0) * std.f64.sin(ph1))
-                    let p10 = sc_v3(std.f64.sin(th1) * std.f64.cos(ph0), std.f64.cos(th1), std.f64.sin(th1) * std.f64.sin(ph0))
-                    let p11 = sc_v3(std.f64.sin(th1) * std.f64.cos(ph1), std.f64.cos(th1), std.f64.sin(th1) * std.f64.sin(ph1))
-                    tris.push(s3_tri(p00, p10, p11))
-                    tris.push(s3_tri(p00, p11, p01))
-                }
-            }
-        }
-        _ => {
-            let v0 = sc_v3(-1.0, -1.0, -1.0)
-            let v1 = sc_v3(1.0, -1.0, -1.0)
-            let v2 = sc_v3(1.0, 1.0, -1.0)
-            let vtx3 = sc_v3(-1.0, 1.0, -1.0)
-            let v4 = sc_v3(-1.0, -1.0, 1.0)
-            let v5 = sc_v3(1.0, -1.0, 1.0)
-            let v6 = sc_v3(1.0, 1.0, 1.0)
-            let v7 = sc_v3(-1.0, 1.0, 1.0)
-            tris.push(s3_tri(v4, v5, v6))
-            tris.push(s3_tri(v4, v6, v7))
-            tris.push(s3_tri(v1, v0, vtx3))
-            tris.push(s3_tri(v1, vtx3, v2))
-            tris.push(s3_tri(v0, v4, v7))
-            tris.push(s3_tri(v0, v7, vtx3))
-            tris.push(s3_tri(v5, v1, v2))
-            tris.push(s3_tri(v5, v2, v6))
-            tris.push(s3_tri(vtx3, v7, v6))
-            tris.push(s3_tri(vtx3, v6, v2))
-            tris.push(s3_tri(v0, v1, v5))
-            tris.push(s3_tri(v0, v5, v4))
-        }
-    }
-    tris
-}
 
 // ---------- scene graph ----------
 
@@ -395,17 +389,37 @@ pub fn find_object(scene: Scene3, name: str) -> i64 {
     -1
 }
 
-/// Parent pose composed with a child pose: position follows the parent's rotation and scale.
-fn compose_pose(parent: Pose3, child: Pose3) -> Pose3 {
-    Pose3 {
-        pos: sc_add(parent.pos, sc_rotate(sc_scale(child.pos, parent.scale), parent.rot)),
-        rot: sc_add(parent.rot, child.rot),
-        scale: parent.scale * child.scale,
+/// Index of the mesh named `name` in `scene.meshes`, or -1 when absent.
+pub fn find_mesh(scene: Scene3, name: str) -> i64 {
+    for i in 0..scene.meshes.len() {
+        if scene.meshes[i].name == name {
+            return i.to_i64()
+        }
     }
+    -1
 }
 
-/// World pose of object `idx` at time `t_s`. Walks up the parent chain (at most 16 levels).
-pub fn world_pose(scene: Scene3, idx: u64, t_s: f64) -> Pose3 {
+/// Mesh for an object's `shape`. Unknown "obj:" names fall back to the built-in cube.
+pub fn resolve_mesh(scene: Scene3, shape: str) -> Mesh3 {
+    if shape.starts_with("obj:") {
+        let k = find_mesh(scene, shape.replace("obj:", "").trim())
+        if k >= 0 {
+            return scene.meshes[k.to_u64()]
+        }
+    }
+    builtin_mesh(shape)
+}
+
+fn object_local_xf(obj: Object3, t_s: f64) -> Xf {
+    let base = xf_of_pose(obj.base)
+    if obj.clip.is_empty() {
+        return base
+    }
+    xf_compose(base, xf_of_pose(clip_sample(clip_library(obj.clip), t_s)))
+}
+
+/// World transform of object `idx` at time `t_s`. Walks up the parent chain (at most 16 levels).
+pub fn world_pose(scene: Scene3, idx: u64, t_s: f64) -> Xf {
     let chain: Vec<u64> = []
     let cur: i64 = idx.to_i64()
     let guard: u64 = 0
@@ -415,34 +429,23 @@ pub fn world_pose(scene: Scene3, idx: u64, t_s: f64) -> Pose3 {
         cur = find_object(scene, scene.objects[ci].parent)
         guard = guard + 1
     }
-    let pose = Pose3 { pos: sc_v3(0.0, 0.0, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 1.0 }
+    let acc = xf_identity()
     let k = chain.len()
     let j: u64 = 0
     while j < k {
         let node = chain[k - 1 - j]
-        let obj = scene.objects[node]
-        let local = pose_of_object(obj, t_s)
-        pose = compose_pose(pose, local)
+        acc = xf_compose(acc, object_local_xf(scene.objects[node], t_s))
         j = j + 1
     }
-    pose
-}
-
-fn pose_of_object(obj: Object3, t_s: f64) -> Pose3 {
-    if obj.clip.is_empty() {
-        return obj.base
-    }
-    let sampled = clip_sample(clip_library(obj.clip), t_s)
-    compose_pose(obj.base, sampled)
+    acc
 }
 
 // ---------- lighting ----------
 
-/// Camera-space point of a world point (orbit about the origin, then the camera sits at -dist on Z).
+/// Camera-space point or direction (orbit about the origin; a pure rotation, so it works on normals too).
 fn to_view(p: V3, cam: Cam3) -> V3 {
-    let yaw = V3 { x: 0.0, y: cam.yaw_deg, z: 0.0 }
     let q = sc_rotate(p, V3 { x: cam.pitch_deg, y: 0.0, z: 0.0 })
-    sc_rotate(q, yaw)
+    sc_rotate(q, V3 { x: 0.0, y: cam.yaw_deg, z: 0.0 })
 }
 
 fn s3_smooth(e0: f64, e1: f64, x: f64) -> f64 {
@@ -450,7 +453,7 @@ fn s3_smooth(e0: f64, e1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Accumulates direct light at `p` (view space, outward normal `n`) into a three-channel scalar sum.
+/// Direct light at view-space point `p` with view-space normal `n`.
 /// Returns (diffuse RGB, specular RGB), each already multiplied by light colour.
 fn shade_point(lights: Vec<Light3>, cam: Cam3, p: V3, n: V3, eye: V3, shininess: f64) -> (V3, V3) {
     let dr: f64 = 0.0
@@ -474,8 +477,7 @@ fn shade_point(lights: Vec<Light3>, cam: Cam3, p: V3, n: V3, eye: V3, shininess:
             let att = 1.0
             let spot = 1.0
             if l.kind == "directional" || l.kind == "spot" {
-                let ldir = sc_norm(sc_rotate(l.dir, V3 { x: cam.pitch_deg, y: 0.0, z: 0.0 }))
-                let ldir2 = sc_rotate(ldir, V3 { x: 0.0, y: cam.yaw_deg, z: 0.0 })
+                let ldir2 = to_view(sc_norm(l.dir), cam)
                 if l.kind == "directional" {
                     lvec = sc_scale(ldir2, -1.0)
                 } else {
@@ -521,7 +523,10 @@ fn s3_edge(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
     (px - ax) * (by - ay) - (py - ay) * (bx - ax)
 }
 
-fn s3_raster(mut c: Canvas, t: S3Tri) {
+/// Rasterizes one triangle into the canvas with a z-buffer. `zb` holds inverse view depth
+/// (larger is nearer). Colour is interpolated perspective-correctly from the corner colours.
+/// Opaque triangles write depth; transparent ones blend over what is already there and do not.
+fn s3_raster_z(mut c: Canvas, mut zb: Vec<f64>, t: ZTri, transparent: bool) {
     let cw = c.width
     let ch = c.height
     let min_x = std.num.max(std.f64.floor(std.f64.min(t.ax, std.f64.min(t.bx, t.cx))).to_i64(), 0).to_u64()
@@ -535,25 +540,38 @@ fn s3_raster(mut c: Canvas, t: S3Tri) {
     if std.f64.abs(area) < 0.001 {
         return
     }
-    let inv = if area > 0.0 { 1.0 } else { -1.0 }
-    let a = std.f64.clamp(t.a, 0.0, 1.0)
-    let sr = std.f64.clamp(t.r, 0.0, 1.0) * 255.0
-    let sg = std.f64.clamp(t.g, 0.0, 1.0) * 255.0
-    let sb = std.f64.clamp(t.b, 0.0, 1.0) * 255.0
+    let al = std.f64.clamp(t.alpha, 0.0, 1.0)
     let px = c.pixels.slice_mut(0, cw * ch * 3)
     for py in min_y..max_y {
         let fy = py.to_f64() + 0.5
         for pxx in min_x..max_x {
             let fx = pxx.to_f64() + 0.5
-            let e0 = s3_edge(t.ax, t.ay, t.bx, t.by, fx, fy) * inv
-            let e1 = s3_edge(t.bx, t.by, t.cx, t.cy, fx, fy) * inv
-            let e2 = s3_edge(t.cx, t.cy, t.ax, t.ay, fx, fy) * inv
-            if e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0 {
-                let at = (py * cw + pxx) * 3
-                let inv_a = 1.0 - a
-                px[at] = std.f64.round(sr * a + px[at].to_f64() * inv_a).to_u8()
-                px[at + 1] = std.f64.round(sg * a + px[at + 1].to_f64() * inv_a).to_u8()
-                px[at + 2] = std.f64.round(sb * a + px[at + 2].to_f64() * inv_a).to_u8()
+            let wa = s3_edge(t.bx, t.by, t.cx, t.cy, fx, fy) / area
+            let wb = s3_edge(t.cx, t.cy, t.ax, t.ay, fx, fy) / area
+            let wc = s3_edge(t.ax, t.ay, t.bx, t.by, fx, fy) / area
+            if wa < 0.0 || wb < 0.0 || wc < 0.0 {
+                continue
+            }
+            let zi = wa * t.az + wb * t.bz + wc * t.cz
+            let pix = py * cw + pxx
+            if zi <= zb[pix] {
+                continue
+            }
+            let inv_z = 1.0 / zi
+            let r = std.f64.clamp((wa * t.ca.x * t.az + wb * t.cb.x * t.bz + wc * t.cc.x * t.cz) * inv_z, 0.0, 1.0) * 255.0
+            let g = std.f64.clamp((wa * t.ca.y * t.az + wb * t.cb.y * t.bz + wc * t.cc.y * t.cz) * inv_z, 0.0, 1.0) * 255.0
+            let b = std.f64.clamp((wa * t.ca.z * t.az + wb * t.cb.z * t.bz + wc * t.cc.z * t.cz) * inv_z, 0.0, 1.0) * 255.0
+            let at = pix * 3
+            if transparent {
+                let inv_a = 1.0 - al
+                px[at] = std.f64.round(r * al + px[at].to_f64() * inv_a).to_u8()
+                px[at + 1] = std.f64.round(g * al + px[at + 1].to_f64() * inv_a).to_u8()
+                px[at + 2] = std.f64.round(b * al + px[at + 2].to_f64() * inv_a).to_u8()
+            } else {
+                zb[pix] = zi
+                px[at] = std.f64.round(r).to_u8()
+                px[at + 1] = std.f64.round(g).to_u8()
+                px[at + 2] = std.f64.round(b).to_u8()
             }
         }
     }
@@ -562,89 +580,110 @@ fn s3_raster(mut c: Canvas, t: S3Tri) {
 // ---------- scene rendering ----------
 
 /// Renders one frame of `scene` at `t_s` seconds onto `c`.
-/// Per triangle: transform to view space, cull back faces (plane is two-sided), light with every
-/// light (ambient, directional, point, spot), then painter's-sort and rasterize with alpha blending.
+/// Opaque objects first, then transparent ones. Per triangle: transform to view space, orient and
+/// cull faces (planes are two-sided), light each corner with its smooth or flat normal (Gouraud),
+/// and rasterize through the z-buffer.
 pub fn render_scene3(mut c: Canvas, scene: Scene3, t_s: f64) {
     let cam = scene.cam
     let eye = sc_v3(0.0, 0.0, -cam.dist)
-    let tris: Vec<S3Tri> = []
-    for oi in 0..scene.objects.len() {
-        let obj = scene.objects[oi]
-        let wp = world_pose(scene, oi, t_s)
-        let two_sided = obj.shape == "plane"
-        let centre_v = to_view(wp.pos, cam)
-        let mesh = mesh_shape(obj.shape)
-        for ti in 0..mesh.len() {
-            let src = mesh[ti]
-            let wa = sc_add(wp.pos, sc_rotate(sc_scale(src.a, wp.scale), wp.rot))
-            let wb = sc_add(wp.pos, sc_rotate(sc_scale(src.b, wp.scale), wp.rot))
-            let wc = sc_add(wp.pos, sc_rotate(sc_scale(src.c, wp.scale), wp.rot))
-            let va = to_view(wa, cam)
-            let vb = to_view(wb, cam)
-            let vc = to_view(wc, cam)
-            let cen = sc_scale(sc_add(sc_add(va, vb), vc), 1.0 / 3.0)
-            let n = sc_norm(sc_cross(sc_sub(vb, va), sc_sub(vc, va)))
-            let to_eye = sc_sub(eye, cen)
-            if two_sided {
-                if sc_dot(n, to_eye) < 0.0 {
-                    n = sc_scale(n, -1.0)
-                }
-            } else {
-                // Outward normal: point away from the object centre, then cull faces turned from the eye.
-                if sc_dot(n, sc_sub(cen, centre_v)) < 0.0 {
-                    n = sc_scale(n, -1.0)
-                }
-                if sc_dot(n, to_eye) <= 0.0 {
-                    continue
-                }
-            }
-            let depth_a = va.z + cam.dist
-            let depth_b = vb.z + cam.dist
-            let depth_c = vc.z + cam.dist
-            if depth_a < 0.05 || depth_b < 0.05 || depth_c < 0.05 {
+    let cw = c.width
+    let ch = c.height
+    let zb: Vec<f64> = []
+    for _i in 0..(cw * ch) {
+        zb.push(0.0)
+    }
+    for pass in 0..2 {
+        for oi in 0..scene.objects.len() {
+            let obj = scene.objects[oi]
+            let transparent = obj.opacity < 0.999
+            if pass == 0 && transparent {
                 continue
             }
-            let (diff, spec) = shade_point(scene.lights, cam, cen, n, eye, obj.shininess)
-            let r = obj.r * diff.x + spec.x * obj.specular
-            let g = obj.g * diff.y + spec.y * obj.specular
-            let b = obj.b * diff.z + spec.z * obj.specular
-            tris.push(S3Tri {
-                ax: cam.cx + va.x / depth_a * cam.focal,
-                ay: cam.cy + va.y / depth_a * cam.focal,
-                bx: cam.cx + vb.x / depth_b * cam.focal,
-                by: cam.cy + vb.y / depth_b * cam.focal,
-                cx: cam.cx + vc.x / depth_c * cam.focal,
-                cy: cam.cy + vc.y / depth_c * cam.focal,
-                depth: (depth_a + depth_b + depth_c) / 3.0,
-                r,
-                g,
-                b,
-                a: obj.opacity,
-            })
+            if pass == 1 && !transparent {
+                continue
+            }
+            let xf = world_pose(scene, oi, t_s)
+            let mesh = resolve_mesh(scene, obj.shape)
+            let two_sided = obj.shape == "plane"
+            let ctr = to_view(xf.pos, cam)
+            let ntri = mesh.pidx.len() / 3
+            for ti in 0..ntri {
+                let i0 = ti * 3
+                let va = to_view(xf_point(xf, mesh.pos[mesh.pidx[i0]]), cam)
+                let vb = to_view(xf_point(xf, mesh.pos[mesh.pidx[i0 + 1]]), cam)
+                let vc = to_view(xf_point(xf, mesh.pos[mesh.pidx[i0 + 2]]), cam)
+                let centre = sc_scale(sc_add(sc_add(va, vb), vc), 1.0 / 3.0)
+                let fnrm = sc_norm(sc_cross(sc_sub(vb, va), sc_sub(vc, va)))
+                if two_sided {
+                    if sc_dot(fnrm, sc_sub(eye, centre)) < 0.0 {
+                        fnrm = sc_scale(fnrm, -1.0)
+                    }
+                } else {
+                    // Outward = away from the object origin; then cull faces turned from the eye.
+                    if sc_dot(fnrm, sc_sub(centre, ctr)) < 0.0 {
+                        fnrm = sc_scale(fnrm, -1.0)
+                    }
+                    if sc_dot(fnrm, sc_sub(eye, centre)) <= 0.0 {
+                        continue
+                    }
+                }
+                let da = va.z + cam.dist
+                let db = vb.z + cam.dist
+                let dc = vc.z + cam.dist
+                if da < 0.05 || db < 0.05 || dc < 0.05 {
+                    continue
+                }
+                // Corner normals: smooth from the mesh, flipped to agree with the oriented face.
+                let na = to_view(xf_dir(xf, mesh.nrm[mesh.nidx[i0]]), cam)
+                let nb = to_view(xf_dir(xf, mesh.nrm[mesh.nidx[i0 + 1]]), cam)
+                let nc = to_view(xf_dir(xf, mesh.nrm[mesh.nidx[i0 + 2]]), cam)
+                if sc_dot(na, fnrm) < 0.0 {
+                    na = sc_scale(na, -1.0)
+                }
+                if sc_dot(nb, fnrm) < 0.0 {
+                    nb = sc_scale(nb, -1.0)
+                }
+                if sc_dot(nc, fnrm) < 0.0 {
+                    nc = sc_scale(nc, -1.0)
+                }
+                let la = shade_point(scene.lights, cam, va, na, eye, obj.shininess)
+                let lb = shade_point(scene.lights, cam, vb, nb, eye, obj.shininess)
+                let lc = shade_point(scene.lights, cam, vc, nc, eye, obj.shininess)
+                let tri = ZTri {
+                    ax: cam.cx + va.x / da * cam.focal,
+                    ay: cam.cy + va.y / da * cam.focal,
+                    az: 1.0 / da,
+                    bx: cam.cx + vb.x / db * cam.focal,
+                    by: cam.cy + vb.y / db * cam.focal,
+                    bz: 1.0 / db,
+                    cx: cam.cx + vc.x / dc * cam.focal,
+                    cy: cam.cy + vc.y / dc * cam.focal,
+                    cz: 1.0 / dc,
+                    ca: colour_of(obj, la),
+                    cb: colour_of(obj, lb),
+                    cc: colour_of(obj, lc),
+                    alpha: obj.opacity,
+                }
+                s3_raster_z(mut c, mut zb, tri, transparent)
+            }
         }
-    }
-
-    // Painter's sort: far to near (insertion sort; stable for equal depths).
-    let i: u64 = 1
-    while i < tris.len() {
-        let key = tris[i]
-        let j = i
-        while j > 0 && tris[j - 1].depth < key.depth {
-            tris[j] = tris[j - 1]
-            j = j - 1
-        }
-        tris[j] = key
-        i = i + 1
-    }
-
-    for k in 0..tris.len() {
-        s3_raster(mut c, tris[k])
     }
 }
 
-// ---------- film entry point ----------
+/// Object albedo times diffuse light, plus specular scaled by the object's specular amount.
+fn colour_of(obj: Object3, lit: (V3, V3)) -> V3 {
+    let diff = lit.0
+    let spec = lit.1
+    sc_v3(
+        obj.r * diff.x + spec.x * obj.specular,
+        obj.g * diff.y + spec.y * obj.specular,
+        obj.b * diff.z + spec.z * obj.specular,
+    )
+}
 
-/// Scene presets selectable by name from the `lit_scene_3d` film layer (its `shape` field).
+// ---------- film presets ----------
+
+/// Scene presets selectable by the `lit_scene_3d` film layer (its `shape` field).
 pub fn build_lit_scene(name: str) -> Scene3 {
     let cam = Cam3 { dist: 7.0, focal: 150.0, yaw_deg: -18.0, pitch_deg: 12.0, cx: 160.0, cy: 110.0 }
     let lights: Vec<Light3> = []
@@ -662,7 +701,8 @@ pub fn build_lit_scene(name: str) -> Scene3 {
         objects.push(Object3 { name: "ball", shape: "sphere", clip: "bounce", parent: "", base: Pose3 { pos: sc_v3(0.0, 0.2, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 1.0 }, r: 0.95, g: 0.55, b: 0.2, specular: 0.7, shininess: 48.0, opacity: 1.0 })
         objects.push(Object3 { name: "gem", shape: "octahedron", clip: "tumble", parent: "", base: Pose3 { pos: sc_v3(1.8, -0.4, 0.8), rot: sc_v3(0.0, 0.0, 0.0), scale: 0.6 }, r: 0.3, g: 0.9, b: 0.7, specular: 1.0, shininess: 90.0, opacity: 1.0 })
     }
-    Scene3 { cam, lights, objects }
+    let meshes: Vec<Mesh3> = []
+    Scene3 { cam, lights, objects, meshes }
 }
 
 /// Draws the named lit-scene preset at `local_s` seconds into a film layer of length `dur_s`.
