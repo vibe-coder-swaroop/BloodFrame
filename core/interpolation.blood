@@ -236,6 +236,67 @@ pub fn monotone_sample(t: f64, xs: [f64], ys: [f64]) -> f64 {
         + (u3 - u2) * h * m[idx + 1]
 }
 
+/// Evaluates the cubic Hermite segment between `(p0, m0)` and `(p1, m1)` at `t in [0, 1]`.
+pub fn cubic_hermite(p0: f64, m0: f64, p1: f64, m1: f64, t: f64) -> f64 {
+    let u = std.f64.clamp(t, 0.0, 1.0)
+    let u2 = u * u
+    let u3 = u2 * u
+    (2.0 * u3 - 3.0 * u2 + 1.0) * p0
+        + (u3 - 2.0 * u2 + u) * m0
+        + (-2.0 * u3 + 3.0 * u2) * p1
+        + (u3 - u2) * m1
+}
+
+/// Continuous-velocity cubic Hermite interpolation across `(times, values)` using
+/// monotone-safe finite-difference tangents (zero velocity jumps at keyframes).
+pub fn interpolate_hermite(times: [f64], values: [f64], t: f64) -> f64 {
+    let n = std.num.min(times.len(), values.len())
+    if n == 0 {
+        return 0.0
+    }
+    if n == 1 || t <= times[0] {
+        return values[0]
+    }
+    if t >= times[n - 1] {
+        return values[n - 1]
+    }
+    let d: Vec<f64> = Vec.with_capacity(n - 1)
+    for i in 0..n - 1 {
+        let h = std.f64.max(times[i + 1] - times[i], 0.000001)
+        d.push((values[i + 1] - values[i]) / h)
+    }
+    let m: Vec<f64> = Vec.filled(n, 0.0)
+    m[0] = d[0]
+    m[n - 1] = d[n - 2]
+    for i in 1..n - 1 {
+        if d[i - 1] * d[i] > 0.0 {
+            m[i] = (d[i - 1] + d[i]) * 0.5
+        }
+    }
+    for i in 0..n - 1 {
+        if std.f64.abs(d[i]) < 0.0000001 {
+            m[i] = 0.0
+            m[i + 1] = 0.0
+        } else {
+            let a = m[i] / d[i]
+            let b = m[i + 1] / d[i]
+            let s = a * a + b * b
+            if s > 9.0 {
+                let k = 3.0 / std.f64.sqrt(s)
+                m[i] = k * a * d[i]
+                m[i + 1] = k * b * d[i]
+            }
+        }
+    }
+    let idx: u64 = 0
+    while idx + 1 < n - 1 && t > times[idx + 1] {
+        idx = idx + 1
+    }
+    let h = std.f64.max(times[idx + 1] - times[idx], 0.000001)
+    let u = (t - times[idx]) / h
+    cubic_hermite(values[idx], h * m[idx], values[idx + 1], h * m[idx + 1], u)
+}
+
 // --- Beat / BPM grid helpers ---
 
 /// Converts a beat index (`0.0`-based) at `bpm` into seconds.

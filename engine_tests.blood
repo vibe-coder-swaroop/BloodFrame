@@ -1065,3 +1065,128 @@ test "Phase 9b.1 RGBA Porter-Duff source-over, RGBA PNG color_type=6, and transp
     }
     assert key_ok
 }
+
+test "Wave 7 core/pick layer hit-testing (background, bottom, overlapping top, bounds error)" {
+    let styles = test_styles()
+    let anims = test_anims()
+    let assets = empty_assets()
+    let sprites = empty_text_sprites()
+    let env = empty_envelope()
+    let lotties = empty_lotties()
+    let caps: Vec<Caption> = []
+    let cfg = Config {
+        style: "neon",
+        width: 120,
+        height: 80,
+        fps_num: 30,
+        fps_den: 1,
+        audio_enabled: false,
+        captions_burn_in: false,
+        layers: [
+            Layer { kind: "rect", from: 0, duration: 20, x: 10, y: 10, w: 60, h: 50, color_hex: "#ef4444", title: "Red", anim: "none" },
+            Layer { kind: "rect", from: 0, duration: 20, x: 40, y: 20, w: 60, h: 50, color_hex: "#3b82f6", title: "Blue", anim: "none" },
+        ],
+    }
+
+    let ok = try {
+        let tb = timeline.Timebase.new(30, 1)?
+        let bg = pick_layer_at(cfg, styles, anims, tb, assets, sprites, env, lotties, caps, 2, 2, 5)?
+        assert bg.layer_index == -1 && bg.kind == "background" && bg.rgb_hex.starts_with("#")
+        let r0 = pick_layer_at(cfg, styles, anims, tb, assets, sprites, env, lotties, caps, 20, 30, 5)?
+        assert r0.layer_index == 0 && r0.kind == "rect" && r0.title == "Red"
+        let r1 = pick_layer_at(cfg, styles, anims, tb, assets, sprites, env, lotties, caps, 55, 40, 5)?
+        assert r1.layer_index == 1 && r1.kind == "rect" && r1.title == "Blue"
+        let js = format_pick_json(r1)
+        assert js.contains("\"layer_index\": 1") && js.contains("\"title\": \"Blue\"")
+        true
+    } catch {
+        _ => false
+    }
+    assert ok
+
+    let oob = try {
+        let tb = timeline.Timebase.new(30, 1)?
+        let _r = pick_layer_at(cfg, styles, anims, tb, assets, sprites, env, lotties, caps, 999, 10, 0)?
+        false
+    } catch {
+        CliError { .. } => true
+        _ => false
+    }
+    assert oob
+}
+
+test "Wave 7 core/interpolation cubic_hermite and interpolate_hermite continuous velocity" {
+    assert std.f64.abs(cubic_hermite(10.0, 0.0, 20.0, 0.0, 0.0) - 10.0) < 0.0001
+    assert std.f64.abs(cubic_hermite(10.0, 0.0, 20.0, 0.0, 1.0) - 20.0) < 0.0001
+    assert std.f64.abs(cubic_hermite(10.0, 0.0, 20.0, 0.0, 0.5) - 15.0) < 0.0001
+
+    let times: Vec<f64> = [0.0, 1.0, 2.0, 3.0]
+    let vals: Vec<f64> = [0.0, 10.0, 20.0, 10.0]
+    assert std.f64.abs(interpolate_hermite(times.view_of(), vals.view_of(), -0.5) - 0.0) < 0.0001
+    assert std.f64.abs(interpolate_hermite(times.view_of(), vals.view_of(), 0.0) - 0.0) < 0.0001
+    assert std.f64.abs(interpolate_hermite(times.view_of(), vals.view_of(), 1.0) - 10.0) < 0.0001
+    assert std.f64.abs(interpolate_hermite(times.view_of(), vals.view_of(), 2.0) - 20.0) < 0.0001
+    assert std.f64.abs(interpolate_hermite(times.view_of(), vals.view_of(), 3.5) - 10.0) < 0.0001
+
+    // Continuous derivative across interior knot t=1.0.
+    let eps = 0.001
+    let v_before = (interpolate_hermite(times.view_of(), vals.view_of(), 1.0) - interpolate_hermite(times.view_of(), vals.view_of(), 1.0 - eps)) / eps
+    let v_after = (interpolate_hermite(times.view_of(), vals.view_of(), 1.0 + eps) - interpolate_hermite(times.view_of(), vals.view_of(), 1.0)) / eps
+    assert std.f64.abs(v_before - v_after) < 0.15
+}
+
+test "Wave 7 core/animations named spring motion presets" {
+    let presets: Vec<str> = ["smooth", "snappy", "gentle", "bounce"]
+    assert !is_motion_preset("nonexistent_preset")
+    for i in 0..presets.len() {
+        let name = presets[i]
+        assert is_motion_preset(name)
+        let (mass, stiffness, damping) = motion_preset_spring(name)
+        assert mass > 0.0 && stiffness > 0.0 && damping > 0.0
+        let v0 = motion_preset_eval(name, 0.0, 1.0)
+        let v_mid = motion_preset_eval(name, 0.25, 1.0)
+        let v1 = motion_preset_eval(name, 1.0, 1.0)
+        assert std.f64.abs(v0) < 0.001
+        assert v_mid > 0.1
+        assert std.f64.abs(v1 - 1.0) < 0.05
+    }
+}
+
+test "Wave 7 core/canvas bilinear sampling and 0.25px subpixel blit" {
+    // 2x1 black -> white gradient image.
+    let src: Vec<u8> = [0u8, 0u8, 0u8, 255u8, 255u8, 255u8]
+    let s0 = sample_rgb_bilinear(src.view_of(), 2, 1, 0.0, 0.0)
+    let sm = sample_rgb_bilinear(src.view_of(), 2, 1, 0.5, 0.0)
+    let s1 = sample_rgb_bilinear(src.view_of(), 2, 1, 1.0, 0.0)
+    assert s0.r == 0u8 && s1.r == 255u8 && sm.r >= 127u8 && sm.r <= 128u8
+
+    // Moving 0.25 px produces distinct anti-aliased frames.
+    let img: Vec<u8> = Vec.filled(8 * 8 * 3, 255u8)
+    let c0 = canvas_new(24, 16)
+    let c1 = canvas_new(24, 16)
+    blit_image_subpixel(mut c0, img.view_of(), 8, 8, 4.0, 4.0, 1.0, 1.0, 1.0)
+    blit_image_subpixel(mut c1, img.view_of(), 8, 8, 4.25, 4.0, 1.0, 1.0, 1.0)
+    assert canvas_fnv1a_hash(c0) != canvas_fnv1a_hash(c1)
+}
+
+test "Wave 7 core/cues TimingGrid spans, stagger, and beat snapping" {
+    let g = timing_grid_new(120.0, 4)
+    assert g.bpm == 120.0 && g.beats_per_bar == 4
+    timing_add_span(mut g, "intro", 0, 0.0, 4.0)
+    timing_add_span(mut g, "body", 1, 0.0, 2.0)
+
+    let intro = timing_span_ns(g, "intro")
+    let body = timing_span_ns(g, "body")
+    let missing = timing_span_ns(g, "nope")
+    assert missing.is_none()
+    let spans_ok = match (intro, body) {
+        (.Some((is0, ie0)), .Some((bs0, be0))) =>
+            is0 == 0 && ie0 == 2_000_000_000 && bs0 == 2_000_000_000 && be0 == 3_000_000_000
+        _ => false
+    }
+    assert spans_ok
+    assert timing_stagger_ns(1_000_000_000, 3, 120) == 1_360_000_000
+    // 120 BPM = 500ms per beat; 740ms snaps to 500ms, 760ms snaps to 1000ms.
+    assert timing_snap_beat_ns(g, 740_000_000) == 500_000_000
+    assert timing_snap_beat_ns(g, 760_000_000) == 1_000_000_000
+}

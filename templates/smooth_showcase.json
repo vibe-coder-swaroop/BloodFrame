@@ -1,0 +1,27 @@
+{
+  "style": "keynote",
+  "width": 1280,
+  "height": 720,
+  "fps_num": 60,
+  "fps_den": 1,
+  "linear_blend": true,
+  "shutter_samples": 3,
+  "shutter_deg": 180,
+  "fade_in_ms": 400,
+  "fade_out_ms": 450,
+  "audio_enabled": false,
+  "captions_burn_in": false,
+  "layers": [
+    { "kind": "aurora_bg", "from": 0, "duration": 360, "alpha": 150, "z_index": -10 },
+    { "kind": "wave_ribbon", "from": 0, "duration": 360, "y": 590, "h": 20, "count": 3, "alpha": 95, "z_index": -5 },
+    { "kind": "badge", "from": 0, "duration": 360, "x": 640, "y": 58, "align": "center", "title": "60 FPS  •  SMOOTH MOTION", "z_index": 8 },
+    { "kind": "rich_text", "from": 0, "duration": 180, "x": 640, "y": 138, "align": "center", "max_width": 980, "font": "Inter Display", "size": 62, "weight": 800, "title": "Silky Motion", "anim": "fade", "color_hex": "#f8fafc", "grad_end_hex": "#38bdf8", "z_index": 6 },
+    { "kind": "glass_card", "from": 10, "duration": 170, "x": 116, "y": 308, "w": 496, "h": 216, "radius": 24, "font": "Inter", "title": "60 fps", "subtitle": "Exact rational timing", "anim": "slide_up", "z_index": 5, "tracks": [{ "prop": "y", "input": [0, 42, 170], "output": [336, 308, 302], "ease": "ease_out" }] },
+    { "kind": "glass_card", "from": 20, "duration": 160, "x": 668, "y": 308, "w": 496, "h": 216, "radius": 24, "font": "Inter", "title": "180° Shutter", "subtitle": "Smooth motion blur", "anim": "slide_up", "z_index": 5, "tracks": [{ "prop": "y", "input": [0, 42, 160], "output": [336, 308, 302], "ease": "ease_out" }] },
+    { "kind": "dip_to_color", "from": 164, "duration": 32, "color_hex": "#0b1120", "alpha": 230, "z_index": 20 },
+    { "kind": "rich_text", "from": 180, "duration": 180, "x": 640, "y": 138, "align": "center", "max_width": 980, "font": "Inter Display", "size": 62, "weight": 800, "title": "Zero Judder", "anim": "fade", "color_hex": "#f8fafc", "grad_end_hex": "#a78bfa", "z_index": 6 },
+    { "kind": "glass_card", "from": 190, "duration": 170, "x": 240, "y": 308, "w": 800, "h": 216, "radius": 24, "font": "Inter", "title": "Ready to Render", "subtitle": "Balanced contrast and motion", "anim": "slide_up", "z_index": 5, "tracks": [{ "prop": "y", "input": [0, 42, 170], "output": [336, 308, 302], "ease": "ease_out" }] },
+    { "kind": "rect", "from": 0, "duration": 360, "x": 100, "y": 652, "w": 1080, "h": 8, "radius": 4, "color_hex": "#1e293b", "alpha": 200, "z_index": 12 },
+    { "kind": "gradient_rect", "from": 0, "duration": 360, "x": 100, "y": 652, "w": 2, "h": 8, "radius": 4, "color_hex": "#38bdf8", "color_to_hex": "#a78bfa", "z_index": 13, "tracks": [{ "prop": "w", "input": [0, 360], "output": [2, 1080], "ease": "linear" }] }
+  ]
+}

@@ -108,3 +108,70 @@ pub fn cues_to_json(cues: Vec<Cue>) -> str {
         std.json.Bad { .. } => raw
     }
 }
+
+/// Named span on a shared musical/timeline grid (`[start_ns, end_ns)`).
+@derive(std.Json)
+pub struct TimingSpan {
+    pub name: str
+    pub start_ns: u64
+    pub end_ns: u64
+}
+
+/// Shared beat/bar timing grid driving both picture layers and audio cues.
+@derive(std.Json)
+pub struct TimingGrid {
+    pub bpm: f64
+    pub beats_per_bar: u64
+    pub spans: Vec<TimingSpan>
+}
+
+/// Creates a new shared `TimingGrid` (defaults `beats_per_bar` to 4 when 0).
+pub fn timing_grid_new(bpm: f64, beats_per_bar: u64) -> TimingGrid {
+    let bpb = if beats_per_bar > 0 { beats_per_bar } else { 4 }
+    TimingGrid { bpm, beats_per_bar: bpb, spans: [] }
+}
+
+/// Appends a named span defined in `(start_bar, start_beat, dur_beats)` coordinates.
+pub fn timing_add_span(mut g: TimingGrid, name: str, start_bar: u64, start_beat: f64, dur_beats: f64) {
+    let start_ns = bar_beat_to_ns(start_bar, start_beat, g.bpm, g.beats_per_bar)
+    let dur_s = beat_to_s(dur_beats, g.bpm)
+    let dur_ns: u64 = if dur_s <= 0.0 {
+        0
+    } else {
+        std.f64.round(dur_s * timeline.NS_PER_S.to_f64()).to_u64()
+    }
+    g.spans.push(TimingSpan { name: name.clone(), start_ns, end_ns: start_ns + dur_ns })
+}
+
+/// Looks up a named span and returns `(start_ns, end_ns)` in integer nanoseconds.
+pub fn timing_span_ns(g: TimingGrid, name: str) -> Option<(u64, u64)> {
+    for i in 0..g.spans.len() {
+        if g.spans[i].name == name {
+            return Option.Some((g.spans[i].start_ns, g.spans[i].end_ns))
+        }
+    }
+    Option.None
+}
+
+/// Computes a deterministic staggered offset from `span_start_ns`.
+pub fn timing_stagger_ns(span_start_ns: u64, idx: u64, step_ms: u64) -> u64 {
+    span_start_ns + timeline.ms(idx * step_ms)
+}
+
+/// Snaps a nanosecond timestamp to the nearest beat on `g` (returns `t_ns` if `bpm <= 0`).
+pub fn timing_snap_beat_ns(g: TimingGrid, t_ns: u64) -> u64 {
+    if !(g.bpm > 0.0) {
+        return t_ns
+    }
+    let beat_s = beat_to_s(1.0, g.bpm)
+    if !(beat_s > 0.0) {
+        return t_ns
+    }
+    let beat_ns_f = beat_s * timeline.NS_PER_S.to_f64()
+    let beat_idx = std.f64.round(t_ns.to_f64() / beat_ns_f)
+    if beat_idx <= 0.0 {
+        0
+    } else {
+        std.f64.round(beat_idx * beat_ns_f).to_u64()
+    }
+}

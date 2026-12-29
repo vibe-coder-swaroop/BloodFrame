@@ -400,7 +400,7 @@ priv fn load_active_config(
 
 priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(
-        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--frame-cache DIR] [--full] [--transparent] [--rgba] [--resolution WxH|720p|1080p|4k] [--fps N] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--export-seq DIR] [--seq-fmt png|bmp|ppm|qoi] [--pure-mp4 OUT.mp4] [--pure-qp 12..51] [--probe-mp4 PATH | --doctor | --check-json | --review-frames | --info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --json-rows FILE [--output-pattern PAT] | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n  note: --pure-mp4 writes a draft H.264 (+48kHz stereo AAC-LC audio when unmuted) MP4 without FFmpeg (use render.sh / render_parallel.sh for final libx264 masters or --transparent WebM/ProRes 4444).\n",
+        "usage: engine-bin [render|still|list] [--config PATH] [--code-comp ID] [--style SLUG] [--composition ID] [--props FILE] [--env-file FILE] [--video-cache DIR] [--frame-cache DIR] [--full] [--transparent] [--rgba] [--resolution WxH|720p|1080p|4k] [--fps N] [--quality draft|standard|high] [--scale F] [--every-nth N] [--muted] [--text-cache DIR] [--export-seq DIR] [--seq-fmt png|bmp|ppm|qoi] [--pure-mp4 OUT.mp4] [--pure-qp 12..51] [--pick X,Y,FRAME | --probe-mp4 PATH | --doctor | --check-json | --review-frames | --info | --schema | --list-styles | --list-fonts | --list-anims | --list-compositions | --list-videos | --credits | --init-style SLUG | --csv-rows FILE | --json-rows FILE [--output-pattern PAT] | --hashes OUT.json | --text-manifest OUT | --events | --cuecheck | --audio OUT.wav | --audio-qa | --srt OUT.srt | --vtt OUT.vtt | --frame N | --range A:B[:STEP] | --readcheck | --help]\n  note: --pure-mp4 writes a draft H.264 (+48kHz stereo AAC-LC audio when unmuted) MP4 without FFmpeg (use render.sh / render_parallel.sh for final libx264 masters or --transparent WebM/ProRes 4444).\n",
     )?
 }
 
@@ -428,6 +428,8 @@ pub fn main() fails {
         let stream_rgba = false
         let resolution_spec = ""
         let fps_override: u64 = 0
+        let quality_preset = ""
+        let pick_spec = ""
         let mode = "all"
         let out_path = ""
         let output_pattern = ""
@@ -522,6 +524,13 @@ pub fn main() fails {
                 if fps_override == 0 || fps_override > 240 {
                     fail CliError { msg: "--fps must be between 1 and 240 (got ${fps_override})" }
                 }
+                i = i + 2
+            } else if a == "--quality" && i + 1 < args.len() {
+                quality_preset = args[i + 1].clone()
+                i = i + 2
+            } else if a == "--pick" && i + 1 < args.len() {
+                mode = "pick"
+                pick_spec = args[i + 1].clone()
                 i = i + 2
             } else if a == "--hashes" && i + 1 < args.len() {
                 mode = "hashes"
@@ -784,6 +793,22 @@ pub fn main() fails {
         if force_transparent {
             cfg.transparent = true
         }
+        if !quality_preset.is_empty() {
+            if quality_preset == "draft" {
+                cfg.shutter_samples = 1u8
+                cfg.output.crf = 26
+            } else if quality_preset == "standard" {
+                cfg.shutter_samples = 3u8
+                cfg.shutter_deg = 180u16
+                cfg.output.crf = 19
+            } else if quality_preset == "high" {
+                cfg.shutter_samples = 5u8
+                cfg.shutter_deg = 180u16
+                cfg.output.crf = 15
+            } else {
+                fail CliError { msg: "unknown --quality '${quality_preset}' (expected draft, standard, or high)" }
+            }
+        }
         resolve_series_layers(mut cfg)
 
         let err = validate_config(cfg)
@@ -1034,6 +1059,19 @@ pub fn main() fails {
         }
         if force_full && !frame_cache_dir.is_empty() {
             std.sys.Stdio.eprintln("frame-cache: bypassed (--full)")
+        }
+
+        if mode == "pick" {
+            let parts = pick_spec.split(",")
+            if parts.len() != 3 {
+                fail CliError { msg: "--pick expects X,Y,FRAME" }
+            }
+            let px = parse_u64_field(parts[0], "X")?
+            let py = parse_u64_field(parts[1], "Y")?
+            let pf = parse_u64_field(parts[2], "FRAME")?
+            let picked = pick_layer_at(cfg, styles, anims, tb, assets, sprites, env, lotties, caps, px, py, pf)?
+            std.sys.Stdio.write_out(format_pick_json(picked))?
+            return
         }
 
         let canvas = if cfg.transparent { canvas_new_rgba(cfg.width, cfg.height) } else { canvas_new(cfg.width, cfg.height) }
