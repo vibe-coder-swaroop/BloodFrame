@@ -1,4 +1,4 @@
-# Build plan (`v0.17.0` progress)
+# Build plan (`v0.18.0` progress)
 
 Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add features of our own.
 
@@ -8,14 +8,14 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 2. Reuse Blood's `pkg/` libraries before writing our own (`motion`, `timeline`, `color`, `image`, `svg`, `audio`, `audio.sfx`).
 3. FFmpeg handles final-master video encoding/decoding behind `render.sh` and `scripts/render_parallel.sh`; pure-Blood image sequences, draft H.264 + AAC-LC `+faststart` MP4s, and MP4 header probing live in `core/encoders.blood` and `codecs/`.
 4. Every phase ends with tests and a rendered demo.
-5. Architecture boundaries are enforced by [`scripts/check_architecture.sh`](scripts/check_architecture.sh): `core/` (27 files, zero film symbols), `styles_engine/` (3 files), `films/` (2 files), `codecs/h264/` (8 files, `namespace engine.h264`), `codecs/sound/` (8 files, `namespace engine.sound`), `codecs/mp4_probe.blood` (1 file, `namespace engine.mp4_probe`), root (`package.blood`, `engine_tests.blood`), `styles/` (100 pure-data packs), zero nested `codecs/*/package.blood`, zero `Pipe`/C FFI inside the Blood package (51 total `.blood` files).
+5. Architecture boundaries are enforced by [`scripts/check_architecture.sh`](scripts/check_architecture.sh): `core/` (28 files, zero film symbols), `styles_engine/` (3 files), `films/` (2 files), `codecs/h264/` (8 files, `namespace engine.h264`), `codecs/sound/` (8 files, `namespace engine.sound`), `codecs/mp4_probe.blood` (1 file, `namespace engine.mp4_probe`), root (`package.blood`, `engine_tests.blood`), `styles/` (100 pure-data packs), zero nested `codecs/*/package.blood`, zero `Pipe`/C FFI inside the Blood package (52 total `.blood` files).
 
 ## Phase 0: foundation
-- [x] Split code into focused modules and enforced directories (`core/`: 27 files incl. `yuv`, `doctor`, `encoders`, `schema`, `scene`, `canvas`, `tracks`, `layer_fx`, `remotion_sdk`, `interpolation`, `post_fx`, `mesh3d`, `lottie`, `batch`, `captions`, `audio_mix`, `cues`, `readcheck`, `props`, `main`; `styles_engine/`: `styles`, `style_strokes`, `custom_defs`; `films/`: `tilt_shift_film`, `film_registry`; `codecs/h264/`: 8 files; `codecs/sound/`: 8 files; `codecs/mp4_probe.blood`; checked by `scripts/check_architecture.sh`)
+- [x] Split code into focused modules and enforced directories (`core/`: 28 files incl. `frame_cache`, `yuv`, `doctor`, `encoders`, `schema`, `scene`, `canvas`, `tracks`, `layer_fx`, `remotion_sdk`, `interpolation`, `post_fx`, `mesh3d`, `lottie`, `batch`, `captions`, `audio_mix`, `cues`, `readcheck`, `props`, `main`; `styles_engine/`: `styles`, `style_strokes`, `custom_defs`; `films/`: `tilt_shift_film`, `film_registry`; `codecs/h264/`: 8 files; `codecs/sound/`: 8 files; `codecs/mp4_probe.blood`; checked by `scripts/check_architecture.sh`)
 - [x] Composition struct with width, height, fps, duration, layers (incl. vertical 1080×1920)
 - [x] Input validation rejecting invalid sizes, durations, playback rates, and missing paths cleanly
 - [x] Typed JSON scene list decoded via `std.json`
-- [x] CLI `render`, `still`, `list` subcommands + full flag suite + Agent DX JSON modes (`--doctor`, `--check-json`, `--review-frames`, `--probe-mp4`, tested by `scripts/test_dx.sh` and `scripts/test_pure_mp4_audio.sh`)
+- [x] CLI `render`, `still`, `list` subcommands + full flag suite + Agent DX JSON modes (`--doctor`, `--check-json`, `--review-frames`, `--probe-mp4`, `--frame-cache`, `--full`, `--resolution`, `--fps`, `--json-rows`, `--transparent`, `--rgba`, tested by `scripts/test_dx.sh`, `scripts/test_pure_mp4_audio.sh`, and `scripts/test_alpha_exports.sh`)
 
 ## Phase 1: animation and timeline
 - [x] Closed-form `pkg/motion` springs + custom numeric harmonic `spring_custom`
@@ -37,7 +37,7 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 - [x] Pure-Blood BT.709 limited-range RGB24 → I420 planar converter + `std.tasks` parallel bands (`core/yuv.blood`)
 
 ## Phase 3: text
-- [x] All system + custom `.ttf`/`.otf`/`.ttc` fonts (`tools/text_bridge.c`) + pure-Blood procedural vector fonts
+- [x] All system + custom `.ttf`/`.otf`/`.ttc` fonts (`tools/text_bridge.c`) + pure-Blood procedural vector fonts (incl. real fonts inside `group`/`series` layers via `core/text_manifest.blood`)
 - [x] Wrapping, alignment, letter spacing, line height, strokes, gradients, shadows
 - [x] Hindi/Devanagari, Arabic, CJK shaping via Pango/HarfBuzz/Cairo (isolated from zero-FFI Blood core)
 - [x] Color Emoji rendering
@@ -54,7 +54,7 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 ## Phase 5: speed and preview
 - [x] Reproducibility frame-hash report (`--hashes`) + worker-count & cold/warm cache determinism suite (`scripts/test_determinism.sh`) + stage cost profiler (`scripts/bench_costs.sh`)
 - [x] Self-contained HTML5 frame-scrubber preview (`render.sh --preview`)
-- [x] Parallel chunked rendering & SHA-256 disk frame cache (`scripts/render_parallel.sh`, tested by `scripts/test_parallel_studio.sh`) + in-process `std.tasks` `par_for_chunks_mut` row bands in `core/yuv.blood` and `core/layer_fx.blood` — see [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md) for Blood `0.0.25` notes
+- [x] Parallel chunked rendering & SHA-256 disk frame cache (`scripts/render_parallel.sh`, tested by `scripts/test_parallel_studio.sh` and `scripts/test_phase9_parallel.sh`) + in-process `std.tasks` `par_for_chunks_mut` row bands in `core/yuv.blood` and `core/layer_fx.blood` — see [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md) for Blood `0.0.25` notes
 - [x] Interactive HTML5 Studio & Timeline Player (`tools/studio_player.py`, tested by `scripts/test_parallel_studio.sh`) — note: native desktop `pkg/ui` (requires C FFI) and a `Stdio`-only `wasm32` / WASI player entry remain future items in [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md)
 - [x] Linux CI workflow with pinned `actions/checkout` SHA & Blood `0.0.25` SHA-256 (`.github/workflows/ci.yml`, Apache-2.0 / CC0 / ISO notices in [`NOTICE.md`](NOTICE.md))
 
@@ -84,34 +84,29 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 
 Source: https://github.com/bikinmotion/bloodmotion (Apache-2.0; keep notices in `NOTICE.md` for any port). Its speed and accuracy figures are its own claims, not tested here.
 
-Already here: H.264 draft encoder, AAC-LC encoder, MP3 decoder, MP4 header probe (all ported), `--doctor`, `--check-json`, review frames, CSV batch, preview, chunk cache, unknown-key checker (`tools/check_fields.py`).
-
-### 9a: speed and trust (do first)
-
-| Feature | How to build | Done when |
+### 9a: speed and trust
+| Feature | How it is built | Verification |
 |---|---|---|
-| [ ] Redraw only changed frames | Hash each frame's evaluated draw list and asset contents; reuse pixels on a match | One changed word redraws only affected frames; output matches a full render |
-| [ ] `--full` flag | Ignore all caches | Cached and full renders have equal frame hashes |
-| [ ] Complete "not supported" report | Merge the unknown-key check into `--check-json`, checked per struct | Nothing ignored goes unreported |
-| [ ] Picture tests | Stored reference frames compared with SSIM | CI fails on a visual change |
-| [ ] Public benchmark | Fixed scene, fixed machine, 5 runs, report fastest and median | Script and results in repo |
+| [x] Redraw only changed frames | Content-addressed per-frame cache (`core/frame_cache.blood`, `--frame-cache DIR`, atomic `.rgb`/`.rgba` files) | 1-word edit re-renders only affected frames; `--hashes` matches `--full` |
+| [x] `--full` flag | Bypasses `--frame-cache` and segment caches (`core/main.blood`, `scripts/render_parallel.sh`) | `scripts/test_phase9_parallel.sh` (`hits=0`, identical RGB24 SHA-256) |
+| [x] Complete "not supported" report | Per-struct JSON unknown/misplaced key checker merged into `--check-json` (`core/doctor.blood`) + `tools/check_fields.py` | `engine_tests.blood` + live `--check-json` exit `1` on misplaced keys |
+| [x] Picture tests | Lossless reference PNGs in `tests/pictures/*.png` compared via `ffmpeg -lavfi ssim` (`scripts/test_pictures.sh`) | 4/4 scenes `SSIM=1.000000` (threshold `0.985`) |
+| [x] Public benchmark | Fixed scene, machine specs, 5 uncached runs reporting fastest and median (`scripts/bench_public.sh`, [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)) | Results recorded in `docs/BENCHMARKS.md` |
 
 ### 9b: output and sound
-
-| Feature | How to build |
+| Feature | Implementation |
 |---|---|
-| [ ] Transparent WebM, MOV, PNG sequence | Keep alpha to the encoder; current ProRes and VP9 paths need checking |
-| [ ] `--resolution` and `--fps` overrides | Scale the composition and remap time |
-| [ ] Batch from JSON rows, `{name}` in output path | Extend `core/batch.blood` |
+| [x] Transparent WebM, MOV, PNG sequence | End-to-end RGBA (`--transparent` / `--rgba` / `Config.transparent`): `png_seq` RGBA (`color_type=6`), WebM VP9 (`yuva420p`, `alpha_mode=1`), MOV ProRes 4444 (`yuva444p10le`, `ap4h`); `apply_box_blur` alpha-preserving (`scripts/test_alpha_exports.sh`) |
+| [x] `--resolution` and `--fps` overrides | `WxH|720p|1080p|4k` scaling via `scale_layer` and rational FPS remap preserving duration (`core/main.blood`, `scripts/render_parallel.sh`) |
+| [x] Batch from JSON rows, `{name}` in output path | `parse_json_rows` + traversal-safe `expand_output_pattern` (`core/batch.blood`, `--json-rows` / `--output-pattern`, `scripts/render_parallel.sh --batch-json --out-pattern`, `scripts/test_phase9_parallel.sh`) |
 | [x] Pure-Blood AAC writer, WAV and MP3 reader | Ported in `codecs/sound/` (AAC-LC @ 192 kbps + `deliver.blood` + `mp3.blood`; WAV via `pkg/audio`) |
 
 ### 9c: tools for users and agents
-
-| Feature | How to build |
+| Feature | Implementation |
 |---|---|
-| [ ] Agent skill file | `skills/video/SKILL.md` with commands, JSON reports and exit codes |
-| [ ] `snapshot` sheets | Stills from each scene and cut in one image |
-| [ ] Installer and releases | Prebuilt binaries with checksums; Linux first |
+| [x] Agent skill file | Original [`skills/video/SKILL.md`](skills/video/SKILL.md) (`name: bloodframe-video`) with verified commands, JSON shapes, exit codes, and workflow |
+| [x] `snapshot` sheets | Labeled contact-sheet PNG from `--review-frames` (`scripts/snapshot.sh`, `scripts/test_snapshot.sh`, `--json` metadata, clean `drawtext` fallback) |
+| [x] Installer and releases | POSIX [`install.sh`](install.sh) (Linux `x86_64`/`aarch64`, SHA-256 + hardlink/traversal checks, `--from-dir`), `.github/workflows/release.yml`, and `scripts/test_install.sh` (7/7 checks) |
 
 ### 9d: HTML input (decide before starting)
 
@@ -141,7 +136,7 @@ Goal: no judder, shimmer, jagged edges, colour banding or sudden jumps. Some ite
 
 ### Render speed (needed for 60 fps and blur)
 
-1. Redraw only changed frames (Phase 9a).
+1. Redraw only changed frames (Phase 9a — done via `--frame-cache`).
 2. Parallel chunks, measured on a multi-core machine.
 3. Draft preset for editing, full quality for the final file.
 4. GPU later, when Blood supports real hardware.
@@ -178,11 +173,11 @@ Source: https://github.com/anomalyco/bloodshot (MIT; keep the notice for any por
 
 | Feature | How |
 |---|---|
-| [ ] Verify before render | Check layout data for clipped text, overlaps, off-screen items and sudden pops; exit non-zero |
-| [ ] Flash, flicker and loop-seam checks | Compare frames and audio; extends Phase 10 step 1 |
+| [x] Verify before render | `tools/verify_layout.py` (incl. `--text` real text width measurement, tested by `tools/test_verify_layout.py`) |
+| [x] Flash, flicker and loop-seam checks | `tools/check_video.py` (incl. `--loop`, tested by `tools/test_check_video.py`) |
 | [ ] `--pick x,y,frame` | Report which layer produced a pixel |
-| [ ] `--set name=value` | Change typed settings without editing JSON or rebuilding |
-| [ ] `catalog` command | Search layer kinds, fields and effects (useful for AI agents) |
+| [x] `--set name=value` | `tools/render_set.py` (`--set PATH=VALUE` without editing JSON, tested by `tools/test_render_set.py`) |
+| [x] `catalog` command | `tools/catalog.py` (plus `examples/catalog_gallery.json` and `core/text_manifest.blood` real fonts inside `group`/`series`, tested by `tools/test_catalog.py`) |
 | [ ] One timing grid | Named spans, stagger and beats shared by picture and sound |
 | [ ] Agent skill with lessons | Small example films: block, check, adjust, render |
 

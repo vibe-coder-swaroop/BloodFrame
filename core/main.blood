@@ -507,6 +507,13 @@ pub fn main() fails {
             } else if a == "--full" {
                 force_full = true
                 i = i + 1
+            } else if a == "--transparent" {
+                force_transparent = true
+                i = i + 1
+            } else if a == "--rgba" {
+                force_transparent = true
+                stream_rgba = true
+                i = i + 1
             } else if a == "--resolution" && i + 1 < args.len() {
                 resolution_spec = args[i + 1].clone()
                 i = i + 2
@@ -774,6 +781,9 @@ pub fn main() fails {
             cfg.output.muted = true
             cfg.audio_enabled = false
         }
+        if force_transparent {
+            cfg.transparent = true
+        }
         resolve_series_layers(mut cfg)
 
         let err = validate_config(cfg)
@@ -1026,7 +1036,7 @@ pub fn main() fails {
             std.sys.Stdio.eprintln("frame-cache: bypassed (--full)")
         }
 
-        let canvas = canvas_new(cfg.width, cfg.height)
+        let canvas = if cfg.transparent { canvas_new_rgba(cfg.width, cfg.height) } else { canvas_new(cfg.width, cfg.height) }
         if mode == "hashes" {
             let report = "{\n  \"version\": \"0.9.0\",\n  \"width\": ${cfg.width},\n  \"height\": ${cfg.height},\n  \"total_frames\": ${total},\n  \"hashes\": [\n"
             let step = std.num.max(1, total / 12)
@@ -1051,6 +1061,9 @@ pub fn main() fails {
         if !pure_mp4_out.is_empty() {
             if !export_seq_dir.is_empty() {
                 fail CliError { msg: "cannot combine --pure-mp4 and --export-seq in one invocation" }
+            }
+            if cfg.transparent {
+                fail CliError { msg: "--pure-mp4 (H.264 I420) does not support alpha transparency; use --export-seq --seq-fmt png|qoi or render.sh --transparent --codec vp9|prores" }
             }
             let enc = pure_mp4_new(cfg.width, cfg.height, tb.num(), tb.den(), pure_qp)?
             let start_frame: u64 = 0
@@ -1155,7 +1168,12 @@ pub fn main() fails {
                 fail CliError { msg: "frame ${single_frame} out of range (0..${total})" }
             }
             render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, single_frame, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
-            std.sys.Stdio.write_out(canvas.pixels.view_of())?
+            if stream_rgba {
+                let out_rgba = canvas_to_rgba32(canvas)
+                std.sys.Stdio.write_out(out_rgba.view_of())?
+            } else {
+                std.sys.Stdio.write_out(canvas.pixels.view_of())?
+            }
             if use_frame_cache {
                 std.sys.Stdio.eprintln("frame-cache: hits=${fc_hits} misses=${fc_misses}")
             }
@@ -1168,7 +1186,12 @@ pub fn main() fails {
             let n = spec.start
             while n < end {
                 render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
-                std.sys.Stdio.write_out(canvas.pixels.view_of())?
+                if stream_rgba {
+                    let out_rgba = canvas_to_rgba32(canvas)
+                    std.sys.Stdio.write_out(out_rgba.view_of())?
+                } else {
+                    std.sys.Stdio.write_out(canvas.pixels.view_of())?
+                }
                 n = n + spec.step
             }
             if use_frame_cache {
@@ -1181,7 +1204,12 @@ pub fn main() fails {
         let n: u64 = 0
         while n < total {
             render_frame_cached(cfg, styles, anims, tb, assets, sprites, lut_opt, env, lotties, caps, n, mut canvas, use_frame_cache, frame_cache_dir, fc_digests, mut fc_hits, mut fc_misses)?
-            std.sys.Stdio.write_out(canvas.pixels.view_of())?
+            if stream_rgba {
+                let out_rgba = canvas_to_rgba32(canvas)
+                std.sys.Stdio.write_out(out_rgba.view_of())?
+            } else {
+                std.sys.Stdio.write_out(canvas.pixels.view_of())?
+            }
             n = n + step
         }
         if use_frame_cache {

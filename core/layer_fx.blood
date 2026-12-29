@@ -80,9 +80,11 @@ pub fn apply_box_blur(mut c: Canvas, radius_px: u64) {
     }
     let cw = c.width
     let ch = c.height
-    let tmp = canvas_new(cw, ch)
+    let tmp = if c.has_alpha { canvas_new_rgba(cw, ch) } else { canvas_new(cw, ch) }
     let src_v = c.pixels.view_of()
     let dst_h = tmp.pixels.slice_mut(0, cw * ch * 3)
+    let src_a = c.alpha.view_of()
+    let dst_ha = if c.has_alpha { tmp.alpha.slice_mut(0, cw * ch) } else { tmp.alpha.slice_mut(0, 0) }
     let span = rad * 2 + 1
     let r_i = rad.to_i64()
     let w_max = cw.to_i64() - 1
@@ -92,6 +94,7 @@ pub fn apply_box_blur(mut c: Canvas, radius_px: u64) {
             let sr: u64 = 0
             let sg: u64 = 0
             let sb: u64 = 0
+            let sa: u64 = 0
             let xi = pxx.to_i64()
             let dx = -r_i
             while dx <= r_i {
@@ -100,16 +103,24 @@ pub fn apply_box_blur(mut c: Canvas, radius_px: u64) {
                 sr = sr + src_v[at].to_u64()
                 sg = sg + src_v[at + 1].to_u64()
                 sb = sb + src_v[at + 2].to_u64()
+                if c.has_alpha {
+                    sa = sa + src_a[row + sx].to_u64()
+                }
                 dx = dx + 1
             }
             let out_at = (row + pxx) * 3
             dst_h[out_at] = (sr / span).to_u8()
             dst_h[out_at + 1] = (sg / span).to_u8()
             dst_h[out_at + 2] = (sb / span).to_u8()
+            if c.has_alpha {
+                dst_ha[row + pxx] = (sa / span).to_u8()
+            }
         }
     }
     let h_v = tmp.pixels.view_of()
     let out_px = c.pixels.slice_mut(0, cw * ch * 3)
+    let h_a = tmp.alpha.view_of()
+    let out_a = if c.has_alpha { c.alpha.slice_mut(0, cw * ch) } else { c.alpha.slice_mut(0, 0) }
     let h_max = ch.to_i64() - 1
     for py in 0..ch {
         let yi = py.to_i64()
@@ -117,6 +128,7 @@ pub fn apply_box_blur(mut c: Canvas, radius_px: u64) {
             let sr: u64 = 0
             let sg: u64 = 0
             let sb: u64 = 0
+            let sa: u64 = 0
             let dy = -r_i
             while dy <= r_i {
                 let sy = std.num.clamp(yi + dy, 0, h_max).to_u64()
@@ -124,12 +136,18 @@ pub fn apply_box_blur(mut c: Canvas, radius_px: u64) {
                 sr = sr + h_v[at].to_u64()
                 sg = sg + h_v[at + 1].to_u64()
                 sb = sb + h_v[at + 2].to_u64()
+                if c.has_alpha {
+                    sa = sa + h_a[sy * cw + pxx].to_u64()
+                }
                 dy = dy + 1
             }
             let out_at = (py * cw + pxx) * 3
             out_px[out_at] = (sr / span).to_u8()
             out_px[out_at + 1] = (sg / span).to_u8()
             out_px[out_at + 2] = (sb / span).to_u8()
+            if c.has_alpha {
+                out_a[py * cw + pxx] = (sa / span).to_u8()
+            }
         }
     }
 }
