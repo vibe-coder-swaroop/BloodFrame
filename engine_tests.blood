@@ -989,3 +989,38 @@ test "Phase 9b.3 parse_json_rows and expand_output_pattern with traversal reject
     }
     assert slash_bad
 }
+
+test "v0.12 lit 3D scene: clips loop, parenting composes, lights shade, and frames are pure" {
+    let clip = clip_library("bounce")
+    let p0 = clip_sample(clip, 0.0)
+    let p_mid = clip_sample(clip, 0.6)
+    let p_loop = clip_sample(clip, 1.2 + 0.6)
+    assert std.f64.abs(p0.pos.y) < 0.0001
+    assert std.f64.abs(p_mid.pos.y + 1.6) < 0.0001
+    assert std.f64.abs(p_loop.pos.y + 1.6) < 0.0001
+
+    let scene = build_lit_scene("studio_orbit")
+    let moon = find_object(scene, "moon")
+    let hub = find_object(scene, "hub")
+    assert moon == 2 && hub == 1
+    let wp = world_pose(scene, moon.to_u64(), 0.0)
+    // moon sits 2.2 out from the hub, and the hub is scaled 0.9, so world x = 1.98
+    assert std.f64.abs(wp.pos.x - 1.98) < 0.0001
+
+    let c1 = canvas_new(96, 72)
+    canvas_clear(mut c1, Rgb { r: 10, g: 12, b: 24 })
+    draw_lit_scene(mut c1, "studio_orbit", 0.7, 2.0)
+    let h1 = canvas_fnv1a_hash(c1)
+    let c2 = canvas_new(96, 72)
+    canvas_clear(mut c2, Rgb { r: 10, g: 12, b: 24 })
+    draw_lit_scene(mut c2, "studio_orbit", 0.7, 2.0)
+    assert canvas_fnv1a_hash(c2) == h1
+
+    let base = build_lit_scene("studio_bounce")
+    let no_lights: Vec<Light3> = []
+    let dark = Scene3 { cam: base.cam, lights: no_lights, objects: base.objects }
+    let c3 = canvas_new(96, 72)
+    canvas_clear(mut c3, Rgb { r: 10, g: 12, b: 24 })
+    render_scene3(mut c3, dark, 0.7)
+    assert canvas_fnv1a_hash(c3) != canvas_fnv1a_hash(c1)
+}

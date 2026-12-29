@@ -2,7 +2,7 @@ namespace engine
 
 /// Returns registered film-specific custom layer kind names for schema reporting.
 pub fn film_layer_kinds() -> Vec<str> {
-    ["tilt_shift_city"]
+    ["tilt_shift_city", "lit_scene_3d"]
 }
 
 /// Dispatches film-specific custom layer kinds, keeping `core/` free of hardcoded film names.
@@ -12,6 +12,12 @@ pub fn draw_film_layer(mut c: Canvas, kind: str, shot: str, local_s: f64, dur_s:
         "tilt_shift_city" => {
             let shot_name = if !shot.is_empty() { shot } else { "shot_traffic" }
             draw_tilt_shift_city(mut c, shot_name, local_s, dur_s)
+            true
+        }
+        "lit_scene_3d" => {
+            // `shape` picks the preset: "studio_bounce" (default) or "studio_orbit".
+            let preset = if !shot.is_empty() && shot != "circle" { shot } else { "studio_bounce" }
+            draw_lit_scene(mut c, preset, local_s, dur_s)
             true
         }
         _ => false,
