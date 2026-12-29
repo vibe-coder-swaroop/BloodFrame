@@ -119,7 +119,8 @@ pub struct LTri {
     pub c: V3
 }
 
-/// Triangle after projection, with per-corner view depth (inverse depth) and lit colour.
+/// Triangle after projection. Per corner: inverse view depth, view-space position and normal,
+/// and world-space position (for shadows). Shading happens per pixel from these.
 @derive(Copy)
 priv struct ZTri {
     ax: f64
@@ -131,9 +132,18 @@ priv struct ZTri {
     cx: f64
     cy: f64
     cz: f64
-    ca: V3
-    cb: V3
-    cc: V3
+    va: V3
+    vb: V3
+    vc: V3
+    na: V3
+    nb: V3
+    nc: V3
+    wa: V3
+    wb: V3
+    wc: V3
+    albedo: V3
+    specular: f64
+    shininess: f64
     alpha: f64
 }
 
@@ -440,6 +450,137 @@ pub fn world_pose(scene: Scene3, idx: u64, t_s: f64) -> Xf {
     acc
 }
 
+// ---------- shadows ----------
+
+/// Shadow map for the first directional light. Orthographic, `n` x `n` texels covering
+/// [-half, half] in light space around the world origin. `depth` holds the nearest occluder
+/// distance along the light direction. `on` is false when the scene has no directional light.
+pub struct ShadowMap {
+    pub on: bool
+    pub light: u64
+    pub n: u64
+    pub half: f64
+    pub m: M3
+    pub bias: f64
+    pub depth: Vec<f64>
+}
+
+fn shadow_off() -> ShadowMap {
+    let d: Vec<f64> = []
+    d.push(1000000000000.0)
+    ShadowMap { on: false, light: 0, n: 1, half: 1.0, m: m3_identity(), bias: 0.0, depth: d }
+}
+
+/// Fraction of the shadow-casting light that reaches world point `pw` (3x3 PCF, 1.0 = fully lit).
+fn shadow_at(sm: ShadowMap, pw: V3) -> f64 {
+    if !sm.on {
+        return 1.0
+    }
+    let q = m3_apply(sm.m, pw)
+    let scale = sm.n.to_f64() / (2.0 * sm.half)
+    let fx = (q.x + sm.half) * scale
+    let fy = (q.y + sm.half) * scale
+    let nn = sm.n.to_i64()
+    let cxi = std.f64.floor(fx).to_i64()
+    let cyi = std.f64.floor(fy).to_i64()
+    if cxi < 0 || cyi < 0 || cxi >= nn || cyi >= nn {
+        return 1.0
+    }
+    let lit = 0.0
+    for dy in 0..3 {
+        for dx in 0..3 {
+            let x = std.num.min(std.num.max(cxi + dx.to_i64() - 1, 0), nn - 1)
+            let y = std.num.min(std.num.max(cyi + dy.to_i64() - 1, 0), nn - 1)
+            let occ = sm.depth[(y * nn + x).to_u64()]
+            if occ + sm.bias >= q.z {
+                lit = lit + 1.0
+            }
+        }
+    }
+    lit / 9.0
+}
+
+/// Rasterizes one light-space triangle into the depth map, keeping the nearest depth per texel.
+fn s3_shadow_tri(mut depth: Vec<f64>, n: u64, half: f64, qa: V3, qb: V3, qc: V3) {
+    let scale = n.to_f64() / (2.0 * half)
+    let ax = (qa.x + half) * scale
+    let ay = (qa.y + half) * scale
+    let bx = (qb.x + half) * scale
+    let by = (qb.y + half) * scale
+    let cx = (qc.x + half) * scale
+    let cy = (qc.y + half) * scale
+    let min_x = std.num.max(std.f64.floor(std.f64.min(ax, std.f64.min(bx, cx))).to_i64(), 0).to_u64()
+    let max_x = std.num.min(std.num.max(std.f64.ceil(std.f64.max(ax, std.f64.max(bx, cx))).to_i64(), 0).to_u64(), n)
+    let min_y = std.num.max(std.f64.floor(std.f64.min(ay, std.f64.min(by, cy))).to_i64(), 0).to_u64()
+    let max_y = std.num.min(std.num.max(std.f64.ceil(std.f64.max(ay, std.f64.max(by, cy))).to_i64(), 0).to_u64(), n)
+    if max_x <= min_x || max_y <= min_y {
+        return
+    }
+    let area = s3_edge(ax, ay, bx, by, cx, cy)
+    if std.f64.abs(area) < 0.000001 {
+        return
+    }
+    for py in min_y..max_y {
+        let fy = py.to_f64() + 0.5
+        for px in min_x..max_x {
+            let fx = px.to_f64() + 0.5
+            let wa = s3_edge(bx, by, cx, cy, fx, fy) / area
+            let wb = s3_edge(cx, cy, ax, ay, fx, fy) / area
+            let wc = s3_edge(ax, ay, bx, by, fx, fy) / area
+            if wa < 0.0 || wb < 0.0 || wc < 0.0 {
+                continue
+            }
+            let z = wa * qa.z + wb * qb.z + wc * qc.z
+            let idx = py * n + px
+            if z < depth[idx] {
+                depth[idx] = z
+            }
+        }
+    }
+}
+
+/// Builds the shadow map for the first directional light (or an off map when there is none).
+pub fn build_shadow_map(scene: Scene3, t_s: f64) -> ShadowMap {
+    let found: i64 = -1
+    for i in 0..scene.lights.len() {
+        if found < 0 && scene.lights[i].kind == "directional" {
+            found = i.to_i64()
+        }
+    }
+    if found < 0 {
+        return shadow_off()
+    }
+    let light = scene.lights[found.to_u64()]
+    let fdir = sc_norm(light.dir)
+    let helper = if std.f64.abs(fdir.y) > 0.9 { sc_v3(1.0, 0.0, 0.0) } else { sc_v3(0.0, 1.0, 0.0) }
+    let right = sc_norm(sc_cross(helper, fdir))
+    let up = sc_cross(fdir, right)
+    let m = M3 { a: right.x, b: right.y, c: right.z, d: up.x, e: up.y, f: up.z, g: fdir.x, h: fdir.y, i: fdir.z }
+    let n: u64 = 256
+    let half = 4.0
+    let depth: Vec<f64> = []
+    for _k in 0..(n * n) {
+        depth.push(1000000000000.0)
+    }
+    for oi in 0..scene.objects.len() {
+        let obj = scene.objects[oi]
+        if obj.opacity < 0.999 {
+            continue
+        }
+        let xf = world_pose(scene, oi, t_s)
+        let mesh = resolve_mesh(scene, obj.shape)
+        let ntri = mesh.pidx.len() / 3
+        for ti in 0..ntri {
+            let i0 = ti * 3
+            let qa = m3_apply(m, xf_point(xf, mesh.pos[mesh.pidx[i0]]))
+            let qb = m3_apply(m, xf_point(xf, mesh.pos[mesh.pidx[i0 + 1]]))
+            let qc = m3_apply(m, xf_point(xf, mesh.pos[mesh.pidx[i0 + 2]]))
+            s3_shadow_tri(mut depth, n, half, qa, qb, qc)
+        }
+    }
+    ShadowMap { on: true, light: found.to_u64(), n, half, m, bias: 0.03, depth }
+}
+
 // ---------- lighting ----------
 
 /// Camera-space point or direction (orbit about the origin; a pure rotation, so it works on normals too).
@@ -453,9 +594,9 @@ fn s3_smooth(e0: f64, e1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Direct light at view-space point `p` with view-space normal `n`.
-/// Returns (diffuse RGB, specular RGB), each already multiplied by light colour.
-fn shade_point(lights: Vec<Light3>, cam: Cam3, p: V3, n: V3, eye: V3, shininess: f64) -> (V3, V3) {
+/// Direct light at view-space point `p` (world point `pw`) with view-space normal `n`.
+/// The first directional light is multiplied by its shadow factor. Returns (diffuse RGB, specular RGB).
+fn shade_point(lights: Vec<Light3>, cam: Cam3, p: V3, n: V3, eye: V3, shininess: f64, sm: ShadowMap, pw: V3) -> (V3, V3) {
     let dr: f64 = 0.0
     let dg: f64 = 0.0
     let db: f64 = 0.0
@@ -476,10 +617,14 @@ fn shade_point(lights: Vec<Light3>, cam: Cam3, p: V3, n: V3, eye: V3, shininess:
             let lvec = sc_v3(0.0, 0.0, 0.0)
             let att = 1.0
             let spot = 1.0
+            let shadow = 1.0
             if l.kind == "directional" || l.kind == "spot" {
                 let ldir2 = to_view(sc_norm(l.dir), cam)
                 if l.kind == "directional" {
                     lvec = sc_scale(ldir2, -1.0)
+                    if sm.on && sm.light == i {
+                        shadow = shadow_at(sm, pw)
+                    }
                 } else {
                     let lp = to_view(l.pos, cam)
                     let d = sc_sub(p, lp)
@@ -501,13 +646,13 @@ fn shade_point(lights: Vec<Light3>, cam: Cam3, p: V3, n: V3, eye: V3, shininess:
                 lvec = sc_scale(d, 1.0 / std.f64.max(dist, 0.000001))
             }
             let ndl = std.f64.max(0.0, sc_dot(n, lvec))
-            let k = ndl * att * spot
+            let k = ndl * att * spot * shadow
             dr = dr + col_r * k
             dg = dg + col_g * k
             db = db + col_b * k
             if ndl > 0.0 && shininess > 0.0 {
                 let h = sc_norm(sc_add(lvec, v))
-                let sp = std.f64.pow(std.f64.max(0.0, sc_dot(n, h)), shininess) * att * spot * ndl
+                let sp = std.f64.pow(std.f64.max(0.0, sc_dot(n, h)), shininess) * att * spot * ndl * shadow
                 sr = sr + col_r * sp
                 sg = sg + col_g * sp
                 sb = sb + col_b * sp
@@ -523,10 +668,11 @@ fn s3_edge(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
     (px - ax) * (by - ay) - (py - ay) * (bx - ax)
 }
 
-/// Rasterizes one triangle into the canvas with a z-buffer. `zb` holds inverse view depth
-/// (larger is nearer). Colour is interpolated perspective-correctly from the corner colours.
-/// Opaque triangles write depth; transparent ones blend over what is already there and do not.
-fn s3_raster_z(mut c: Canvas, mut zb: Vec<f64>, t: ZTri, transparent: bool) {
+/// Rasterizes one triangle with a z-buffer and per-pixel lighting. `zb` holds inverse view depth
+/// (larger is nearer). View position, view normal, and world position are interpolated
+/// perspective-correctly, then shaded (with shadows) once per covered pixel.
+/// Opaque triangles write depth; transparent ones blend over the pixel and do not write depth.
+fn s3_raster_z(mut c: Canvas, mut zb: Vec<f64>, t: ZTri, transparent: bool, lights: Vec<Light3>, cam: Cam3, eye: V3, sm: ShadowMap) {
     let cw = c.width
     let ch = c.height
     let min_x = std.num.max(std.f64.floor(std.f64.min(t.ax, std.f64.min(t.bx, t.cx))).to_i64(), 0).to_u64()
@@ -558,9 +704,13 @@ fn s3_raster_z(mut c: Canvas, mut zb: Vec<f64>, t: ZTri, transparent: bool) {
                 continue
             }
             let inv_z = 1.0 / zi
-            let r = std.f64.clamp((wa * t.ca.x * t.az + wb * t.cb.x * t.bz + wc * t.cc.x * t.cz) * inv_z, 0.0, 1.0) * 255.0
-            let g = std.f64.clamp((wa * t.ca.y * t.az + wb * t.cb.y * t.bz + wc * t.cc.y * t.cz) * inv_z, 0.0, 1.0) * 255.0
-            let b = std.f64.clamp((wa * t.ca.z * t.az + wb * t.cb.z * t.bz + wc * t.cc.z * t.cz) * inv_z, 0.0, 1.0) * 255.0
+            let pv = sc_scale(sc_add(sc_add(sc_scale(t.va, wa * t.az), sc_scale(t.vb, wb * t.bz)), sc_scale(t.vc, wc * t.cz)), inv_z)
+            let pw = sc_scale(sc_add(sc_add(sc_scale(t.wa, wa * t.az), sc_scale(t.wb, wb * t.bz)), sc_scale(t.wc, wc * t.cz)), inv_z)
+            let nv = sc_norm(sc_add(sc_add(sc_scale(t.na, wa * t.az), sc_scale(t.nb, wb * t.bz)), sc_scale(t.nc, wc * t.cz)))
+            let (dif, spe) = shade_point(lights, cam, pv, nv, eye, t.shininess, sm, pw)
+            let r = std.f64.clamp(t.albedo.x * dif.x + spe.x * t.specular, 0.0, 1.0) * 255.0
+            let g = std.f64.clamp(t.albedo.y * dif.y + spe.y * t.specular, 0.0, 1.0) * 255.0
+            let b = std.f64.clamp(t.albedo.z * dif.z + spe.z * t.specular, 0.0, 1.0) * 255.0
             let at = pix * 3
             if transparent {
                 let inv_a = 1.0 - al
@@ -580,9 +730,9 @@ fn s3_raster_z(mut c: Canvas, mut zb: Vec<f64>, t: ZTri, transparent: bool) {
 // ---------- scene rendering ----------
 
 /// Renders one frame of `scene` at `t_s` seconds onto `c`.
-/// Opaque objects first, then transparent ones. Per triangle: transform to view space, orient and
-/// cull faces (planes are two-sided), light each corner with its smooth or flat normal (Gouraud),
-/// and rasterize through the z-buffer.
+/// Builds the shadow map, then draws opaque objects and finally transparent ones. Per triangle:
+/// transform to view space, orient and cull faces (planes are two-sided), and rasterize with
+/// per-pixel lighting through the z-buffer.
 pub fn render_scene3(mut c: Canvas, scene: Scene3, t_s: f64) {
     let cam = scene.cam
     let eye = sc_v3(0.0, 0.0, -cam.dist)
@@ -592,6 +742,7 @@ pub fn render_scene3(mut c: Canvas, scene: Scene3, t_s: f64) {
     for _i in 0..(cw * ch) {
         zb.push(0.0)
     }
+    let sm = build_shadow_map(scene, t_s)
     for pass in 0..2 {
         for oi in 0..scene.objects.len() {
             let obj = scene.objects[oi]
@@ -609,9 +760,12 @@ pub fn render_scene3(mut c: Canvas, scene: Scene3, t_s: f64) {
             let ntri = mesh.pidx.len() / 3
             for ti in 0..ntri {
                 let i0 = ti * 3
-                let va = to_view(xf_point(xf, mesh.pos[mesh.pidx[i0]]), cam)
-                let vb = to_view(xf_point(xf, mesh.pos[mesh.pidx[i0 + 1]]), cam)
-                let vc = to_view(xf_point(xf, mesh.pos[mesh.pidx[i0 + 2]]), cam)
+                let wa = xf_point(xf, mesh.pos[mesh.pidx[i0]])
+                let wb = xf_point(xf, mesh.pos[mesh.pidx[i0 + 1]])
+                let wc = xf_point(xf, mesh.pos[mesh.pidx[i0 + 2]])
+                let va = to_view(wa, cam)
+                let vb = to_view(wb, cam)
+                let vc = to_view(wc, cam)
                 let centre = sc_scale(sc_add(sc_add(va, vb), vc), 1.0 / 3.0)
                 let fnrm = sc_norm(sc_cross(sc_sub(vb, va), sc_sub(vc, va)))
                 if two_sided {
@@ -646,9 +800,6 @@ pub fn render_scene3(mut c: Canvas, scene: Scene3, t_s: f64) {
                 if sc_dot(nc, fnrm) < 0.0 {
                     nc = sc_scale(nc, -1.0)
                 }
-                let la = shade_point(scene.lights, cam, va, na, eye, obj.shininess)
-                let lb = shade_point(scene.lights, cam, vb, nb, eye, obj.shininess)
-                let lc = shade_point(scene.lights, cam, vc, nc, eye, obj.shininess)
                 let tri = ZTri {
                     ax: cam.cx + va.x / da * cam.focal,
                     ay: cam.cy + va.y / da * cam.focal,
@@ -659,26 +810,24 @@ pub fn render_scene3(mut c: Canvas, scene: Scene3, t_s: f64) {
                     cx: cam.cx + vc.x / dc * cam.focal,
                     cy: cam.cy + vc.y / dc * cam.focal,
                     cz: 1.0 / dc,
-                    ca: colour_of(obj, la),
-                    cb: colour_of(obj, lb),
-                    cc: colour_of(obj, lc),
+                    va,
+                    vb,
+                    vc,
+                    na,
+                    nb,
+                    nc,
+                    wa,
+                    wb,
+                    wc,
+                    albedo: sc_v3(obj.r, obj.g, obj.b),
+                    specular: obj.specular,
+                    shininess: obj.shininess,
                     alpha: obj.opacity,
                 }
-                s3_raster_z(mut c, mut zb, tri, transparent)
+                s3_raster_z(mut c, mut zb, tri, transparent, scene.lights, cam, eye, sm)
             }
         }
     }
-}
-
-/// Object albedo times diffuse light, plus specular scaled by the object's specular amount.
-fn colour_of(obj: Object3, lit: (V3, V3)) -> V3 {
-    let diff = lit.0
-    let spec = lit.1
-    sc_v3(
-        obj.r * diff.x + spec.x * obj.specular,
-        obj.g * diff.y + spec.y * obj.specular,
-        obj.b * diff.z + spec.z * obj.specular,
-    )
 }
 
 // ---------- film presets ----------
