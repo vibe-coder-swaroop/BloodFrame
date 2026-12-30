@@ -848,8 +848,23 @@ pub fn build_lit_scene(name: str) -> Scene3 {
     lights.push(Light3 { kind: "ambient", pos: sc_v3(0.0, 0.0, 0.0), dir: sc_v3(0.0, 0.0, 1.0), r: 0.9, g: 0.95, b: 1.0, intensity: 0.18, range: 0.0, cone_deg: 0.0 })
     lights.push(Light3 { kind: "directional", pos: sc_v3(0.0, 0.0, 0.0), dir: sc_v3(-0.45, 0.8, 0.5), r: 1.0, g: 0.86, b: 0.7, intensity: 0.65, range: 0.0, cone_deg: 0.0 })
     let objects: Vec<Object3> = []
+    let meshes: Vec<Mesh3> = []
     objects.push(Object3 { name: "floor", shape: "plane", clip: "", parent: "", base: Pose3 { pos: sc_v3(0.0, 1.2, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 1.6 }, r: 0.55, g: 0.6, b: 0.7, specular: 0.05, shininess: 8.0, opacity: 1.0 })
-    if name == "studio_orbit" {
+    if name == "studio_model" {
+        // Shows the two modelling tools: a lathed vase and an extruded star. Y points down.
+        lights.push(Light3 { kind: "point", pos: sc_v3(2.5, -2.0, -2.0), dir: sc_v3(0.0, 0.0, 0.0), r: 0.6, g: 0.75, b: 1.0, intensity: 4.0, range: 9.0, cone_deg: 0.0 })
+        let profile: Vec<V3> = [sc_v3(0.0, -0.8, 0.0), sc_v3(0.35, -0.8, 0.0), sc_v3(0.25, -0.5, 0.0), sc_v3(0.7, 0.3, 0.0), sc_v3(0.6, 0.9, 0.0), sc_v3(0.35, 1.2, 0.0), sc_v3(0.0, 1.2, 0.0)]
+        meshes.push(mesh_lathe("vase", profile, 24))
+        let star: Vec<V3> = []
+        for i in 0..10 {
+            let radius = if i % 2 == 0 { 0.9 } else { 0.4 }
+            let angle = std.f64.PI * i.to_f64() / 5.0 - std.f64.PI / 2.0
+            star.push(sc_v3(radius * std.f64.cos(angle), radius * std.f64.sin(angle), 0.0))
+        }
+        meshes.push(mesh_extrude("star", star, 0.35))
+        objects.push(Object3 { name: "vase", shape: "obj:vase", clip: "", parent: "", base: Pose3 { pos: sc_v3(-1.1, 0.0, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 1.0 }, r: 0.85, g: 0.35, b: 0.3, specular: 0.6, shininess: 40.0, opacity: 1.0 })
+        objects.push(Object3 { name: "star", shape: "obj:star", clip: "spin", parent: "", base: Pose3 { pos: sc_v3(1.2, 0.1, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 1.0 }, r: 0.95, g: 0.75, b: 0.2, specular: 0.7, shininess: 50.0, opacity: 1.0 })
+    } else if name == "studio_orbit" {
         lights.push(Light3 { kind: "point", pos: sc_v3(2.5, -1.5, -1.0), dir: sc_v3(0.0, 0.0, 0.0), r: 0.3, g: 0.6, b: 1.0, intensity: 4.0, range: 9.0, cone_deg: 0.0 })
         objects.push(Object3 { name: "hub", shape: "cube", clip: "spin", parent: "", base: Pose3 { pos: sc_v3(0.0, 0.0, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 0.9 }, r: 0.85, g: 0.3, b: 0.25, specular: 0.5, shininess: 40.0, opacity: 1.0 })
         objects.push(Object3 { name: "moon", shape: "sphere", clip: "bounce", parent: "hub", base: Pose3 { pos: sc_v3(2.2, 0.0, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 0.5 }, r: 0.9, g: 0.9, b: 0.95, specular: 0.9, shininess: 60.0, opacity: 1.0 })
@@ -859,7 +874,6 @@ pub fn build_lit_scene(name: str) -> Scene3 {
         objects.push(Object3 { name: "ball", shape: "sphere", clip: "bounce", parent: "", base: Pose3 { pos: sc_v3(0.0, 0.2, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 1.0 }, r: 0.95, g: 0.55, b: 0.2, specular: 0.7, shininess: 48.0, opacity: 1.0 })
         objects.push(Object3 { name: "gem", shape: "octahedron", clip: "tumble", parent: "", base: Pose3 { pos: sc_v3(1.8, -0.4, 0.8), rot: sc_v3(0.0, 0.0, 0.0), scale: 0.6 }, r: 0.3, g: 0.9, b: 0.7, specular: 1.0, shininess: 90.0, opacity: 1.0 })
     }
-    let meshes: Vec<Mesh3> = []
     Scene3 { cam, lights, objects, meshes }
 }
 
