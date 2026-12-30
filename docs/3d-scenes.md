@@ -124,3 +124,11 @@ the development sandbox. Before merging, run `blood` on `engine_tests.blood`. Ch
 - `v0.13 z-buffer: opaque results do not depend on object order`
 
 Then render `lit_scene_3d` with `render.sh` to check the picture.
+
+## Modelling tools
+
+- `mesh_lathe(name, profile, segs)` spins a profile (x = radius, y = height) around the Y axis.
+- `mesh_extrude(name, outline, depth)` thickens a flat outline that does not cross itself.
+
+Add the mesh to `Scene3.meshes` and give an object the shape `obj:<name>`.
+The `studio_model` preset shows both. These are Blood functions, not JSON settings yet.

@@ -1264,3 +1264,32 @@ test "3D soft_clip keeps mid tones and never reaches past white" {
     assert soft_clip(1.0) == 0.875
     assert soft_clip(100.0) < 1.0
 }
+
+/// Volume enclosed by a closed mesh; negative if its faces point inwards.
+fn mesh_volume(m: Mesh3) -> f64 {
+    let sum = 0.0
+    for t in 0..mesh_tri_count(m) {
+        let a = m.pos[m.pidx[t * 3]]
+        let b = m.pos[m.pidx[t * 3 + 1]]
+        let c = m.pos[m.pidx[t * 3 + 2]]
+        sum = sum + sc_dot(a, sc_cross(b, c))
+    }
+    sum / 6.0
+}
+
+test "3D extrude fills a concave outline and faces outwards in either direction" {
+    let l: Vec<V3> = [sc_v3(0.0, 0.0, 0.0), sc_v3(2.0, 0.0, 0.0), sc_v3(2.0, 1.0, 0.0), sc_v3(1.0, 1.0, 0.0), sc_v3(1.0, 2.0, 0.0), sc_v3(0.0, 2.0, 0.0)]
+    let back: Vec<V3> = []
+    for i in 0..l.len() {
+        back.push(l[l.len() - 1 - i])
+    }
+    assert std.f64.abs(mesh_volume(mesh_extrude("l", l, 2.0)) - 6.0) < 0.000001
+    assert std.f64.abs(mesh_volume(mesh_extrude("l", back, 2.0)) - 6.0) < 0.000001
+}
+
+test "3D lathe builds a closed cylinder with outward faces" {
+    let p: Vec<V3> = [sc_v3(0.0, 0.0, 0.0), sc_v3(1.0, 0.0, 0.0), sc_v3(1.0, 2.0, 0.0), sc_v3(0.0, 2.0, 0.0)]
+    let m = mesh_lathe("can", p, 6)
+    assert mesh_tri_count(m) == 24
+    assert std.f64.abs(mesh_volume(m) - 6.0 * std.f64.sin(std.f64.PI / 3.0)) < 0.000001
+}

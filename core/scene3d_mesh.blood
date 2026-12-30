@@ -292,3 +292,111 @@ pub fn parse_obj(source: str, name: str) -> ObjLoad {
     }
     ObjLoad { mesh: Mesh3 { name: name.clone(), pos, nrm, pidx, nidx }, errors }
 }
+
+/// Spins a profile around the Y axis. Each profile point is (x = radius, y = height); z is ignored.
+/// List points with y increasing. Start and end at radius 0 to get a closed solid.
+pub fn mesh_lathe(name: str, profile: Vec<V3>, segs: u64) -> Mesh3 {
+    let tris: Vec<LTri> = []
+    let n = std.num.max(segs, 3)
+    for i in 1..profile.len() {
+        let hi = profile[i - 1]
+        let lo = profile[i]
+        for s in 0..n {
+            let a = lathe_point(hi, s, n)
+            let b = lathe_point(lo, s, n)
+            let c = lathe_point(lo, s + 1, n)
+            let d = lathe_point(hi, s + 1, n)
+            // A radius of 0 collapses one of the two triangles, so leave that one out.
+            if lo.x > 0.0 {
+                tris.push(mesh_tri(a, b, c))
+            }
+            if hi.x > 0.0 {
+                tris.push(mesh_tri(a, c, d))
+            }
+        }
+    }
+    mesh_from_tris(name, tris)
+}
+
+fn lathe_point(p: V3, s: u64, segs: u64) -> V3 {
+    let angle = 2.0 * std.f64.PI * (s % segs).to_f64() / segs.to_f64()
+    sc_v3(p.x * std.f64.cos(angle), p.y, p.x * std.f64.sin(angle))
+}
+
+/// Gives a flat outline in the XY plane some thickness along Z. The outline must not cross
+/// itself; it may be concave, listed in either direction, without repeating the first point.
+pub fn mesh_extrude(name: str, outline: Vec<V3>, depth: f64) -> Mesh3 {
+    let tris: Vec<LTri> = []
+    let count = outline.len()
+    if count < 3 {
+        return mesh_from_tris(name, tris)
+    }
+    let area = 0.0
+    for i in 0..count {
+        let p = outline[i]
+        let q = outline[(i + 1) % count]
+        area = area + p.x * q.y - q.x * p.y
+    }
+    // Work counter-clockwise whichever way the outline was listed.
+    let left: Vec<V3> = []
+    for i in 0..count {
+        let p = if area >= 0.0 { outline[i] } else { outline[count - 1 - i] }
+        left.push(p)
+    }
+    let back = -depth / 2.0
+    let front = depth / 2.0
+    for i in 0..count {
+        let p = left[i]
+        let q = left[(i + 1) % count]
+        tris.push(mesh_tri(sc_v3(p.x, p.y, back), sc_v3(q.x, q.y, back), sc_v3(q.x, q.y, front)))
+        tris.push(mesh_tri(sc_v3(p.x, p.y, back), sc_v3(q.x, q.y, front), sc_v3(p.x, p.y, front)))
+    }
+    // Ear clipping for the two end caps: cut off one convex, empty corner at a time.
+    while left.len() >= 3 {
+        let ear = find_ear(left)
+        let m = left.len()
+        let a = left[(ear + m - 1) % m]
+        let b = left[ear]
+        let c = left[(ear + 1) % m]
+        tris.push(mesh_tri(sc_v3(a.x, a.y, front), sc_v3(b.x, b.y, front), sc_v3(c.x, c.y, front)))
+        tris.push(mesh_tri(sc_v3(a.x, a.y, back), sc_v3(c.x, c.y, back), sc_v3(b.x, b.y, back)))
+        let rest: Vec<V3> = []
+        for i in 0..m {
+            if i != ear {
+                rest.push(left[i])
+            }
+        }
+        left = rest
+    }
+    mesh_from_tris(name, tris)
+}
+
+fn turn2(a: V3, b: V3, c: V3) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+/// Index of a corner that can be cut off. Falls back to 0 so a bad outline still terminates.
+fn find_ear(poly: Vec<V3>) -> u64 {
+    let m = poly.len()
+    for i in 0..m {
+        let a = poly[(i + m - 1) % m]
+        let b = poly[i]
+        let c = poly[(i + 1) % m]
+        if turn2(a, b, c) <= 0.0 {
+            continue
+        }
+        let empty = true
+        for k in 0..m {
+            if k != i && k != (i + 1) % m && k != (i + m - 1) % m {
+                let p = poly[k]
+                if turn2(a, b, p) >= 0.0 && turn2(b, c, p) >= 0.0 && turn2(c, a, p) >= 0.0 {
+                    empty = false
+                }
+            }
+        }
+        if empty {
+            return i
+        }
+    }
+    0
+}
