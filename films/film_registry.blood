@@ -7,7 +7,7 @@ pub fn film_layer_kinds() -> Vec<str> {
 
 /// Dispatches film-specific custom layer kinds, keeping `core/` free of hardcoded film names.
 /// Returns `true` if `kind` matched a registered film layer renderer.
-pub fn draw_film_layer(mut c: Canvas, kind: str, shot: str, local_s: f64, dur_s: f64) -> bool {
+pub fn draw_film_layer(mut c: Canvas, kind: str, shot: str, local_s: f64, dur_s: f64, models: Vec<ModelSpec>) -> bool {
     match kind {
         "tilt_shift_city" => {
             let shot_name = if !shot.is_empty() { shot } else { "shot_traffic" }
@@ -17,9 +17,40 @@ pub fn draw_film_layer(mut c: Canvas, kind: str, shot: str, local_s: f64, dur_s:
         "lit_scene_3d" => {
             // `shape` picks the preset: "studio_bounce" (default) or "studio_orbit".
             let preset = if !shot.is_empty() && shot != "circle" { shot } else { "studio_bounce" }
-            draw_lit_scene(mut c, preset, local_s, dur_s)
+            if models.is_empty() {
+                draw_lit_scene(mut c, preset, local_s, dur_s)
+            } else {
+                render_fitted(mut c, build_model_scene(models), local_s)
+            }
             true
         }
         _ => false,
     }
+}
+
+/// Studio floor and lights with the objects described in JSON. Specs with an unknown tool or
+/// too few points are skipped; point and segment counts are capped to keep renders bounded.
+pub fn build_model_scene(models: Vec<ModelSpec>) -> Scene3 {
+    let studio = build_lit_scene("studio_model")
+    let objects: Vec<Object3> = []
+    objects.push(studio.objects[0].clone())
+    let meshes: Vec<Mesh3> = []
+    for i in 0..std.num.min(models.len(), 16) {
+        let spec = models[i].clone()
+        let outline: Vec<V3> = []
+        for k in 0..std.num.min(spec.profile.len(), 128) {
+            outline.push(sc_v3(spec.profile[k].x, spec.profile[k].y, 0.0))
+        }
+        let name = "model${i}"
+        if spec.tool == "lathe" && outline.len() >= 2 {
+            meshes.push(mesh_lathe(name, outline, std.num.min(spec.segments, 96)))
+        } else if spec.tool == "extrude" && outline.len() >= 3 {
+            meshes.push(mesh_extrude(name, outline, spec.depth))
+        } else {
+            continue
+        }
+        let clip = if spec.spin { "spin" } else { "" }
+        objects.push(Object3 { name: name.clone(), shape: "obj:${name}", clip, parent: "", base: Pose3 { pos: sc_v3(spec.x, spec.y, spec.z), rot: sc_v3(0.0, 0.0, 0.0), scale: spec.scale }, r: spec.red, g: spec.green, b: spec.blue, specular: 0.6, shininess: 40.0, opacity: 1.0 })
+    }
+    Scene3 { cam: studio.cam, lights: studio.lights, objects, meshes }
 }

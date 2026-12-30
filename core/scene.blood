@@ -966,7 +966,7 @@ priv fn draw_layer_inner(
             }
         }
         _ => {
-            let _handled = draw_film_layer(mut c, layer.kind, layer.shape, local_s, dur_s)
+            let _handled = draw_film_layer(mut c, layer.kind, layer.shape, local_s, dur_s, layer.models)
         }
     }
 }
