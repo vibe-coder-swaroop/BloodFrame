@@ -1293,3 +1293,13 @@ test "3D lathe builds a closed cylinder with outward faces" {
     assert mesh_tri_count(m) == 24
     assert std.f64.abs(mesh_volume(m) - 6.0 * std.f64.sin(std.f64.PI / 3.0)) < 0.000001
 }
+
+test "3D JSON models: builds valid specs and skips unusable ones" {
+    let tri: Vec<Point2> = [Point2 { x: 0.0, y: 0.0 }, Point2 { x: 1.0, y: 0.0 }, Point2 { x: 0.0, y: 1.0 }]
+    let good = ModelSpec { tool: "extrude", profile: tri.clone() }
+    let bad = ModelSpec { tool: "sweep", profile: tri.clone() }
+    let scene = build_model_scene([good, bad])
+    assert scene.objects.len() == 2
+    assert scene.meshes.len() == 1
+    assert mesh_tri_count(scene.meshes[0]) == 8
+}

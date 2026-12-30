@@ -132,3 +132,13 @@ Then render `lit_scene_3d` with `render.sh` to check the picture.
 
 Add the mesh to `Scene3.meshes` and give an object the shape `obj:<name>`.
 The `studio_model` preset shows both. These are Blood functions, not JSON settings yet.
+
+## Models from JSON
+
+Give a `lit_scene_3d` layer a `models` list (see `examples/models_3d.json`).
+
+- `tool`: `lathe` or `extrude`. `profile`: points with `x` and `y` (y points down).
+- Optional: `x`, `y`, `z`, `scale`, `spin`, `red`, `green`, `blue` (0 to 1), `depth` (extrude), `segments` (lathe).
+
+A model with an unknown tool or too few points is skipped without an error.
+Limits: 16 models, 128 points each, 96 segments.

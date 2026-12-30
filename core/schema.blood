@@ -99,6 +99,30 @@ pub struct CompositionPreset {
     pub props: Vec<PropEntry> = []
 }
 
+/// One outline point for a 3D model.
+@derive(std.Json)
+pub struct Point2 {
+    pub x: f64
+    pub y: f64
+}
+
+/// A shape described in JSON for a `lit_scene_3d` layer.
+@derive(std.Json)
+pub struct ModelSpec {
+    pub tool: str
+    pub profile: Vec<Point2> = []
+    pub segments: u64 = 24
+    pub depth: f64 = 0.35
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub scale: f64 = 1.0
+    pub red: f64 = 0.8
+    pub green: f64 = 0.8
+    pub blue: f64 = 0.8
+    pub spin: bool = false
+}
+
 /// One declarative layer on the timeline (`video.json` -> `layers`).
 @derive(std.Json)
 pub struct Layer {
@@ -220,6 +244,7 @@ pub struct Layer {
     pub color_hex: str = ""
     pub color_to_hex: str = ""
     pub bars: Vec<BarItem> = []
+    pub models: Vec<ModelSpec> = []
 }
 
 /// Full declarative configuration loaded from `video.json`.

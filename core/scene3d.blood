@@ -881,7 +881,11 @@ pub fn build_lit_scene(name: str) -> Scene3 {
 /// The animation loops on its own clips; `dur_s` is accepted for the film-layer signature.
 pub fn draw_lit_scene(mut c: Canvas, name: str, local_s: f64, dur_s: f64) {
     let _len = dur_s
-    let scene = build_lit_scene(name)
+    render_fitted(mut c, build_lit_scene(name), local_s)
+}
+
+/// Renders a scene framed for a 320x220 view onto a canvas of any size.
+pub fn render_fitted(mut c: Canvas, move scene: Scene3, local_s: f64) {
     // The presets are framed for a 320x220 view: fit that view to the real canvas.
     let fit = std.f64.min(c.width.to_f64() / 320.0, c.height.to_f64() / 220.0)
     scene.cam.focal = scene.cam.focal * fit

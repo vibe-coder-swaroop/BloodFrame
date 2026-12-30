@@ -1,0 +1,99 @@
+{
+ "style": "glass",
+ "width": 1280,
+ "height": 720,
+ "fps_num": 30,
+ "fps_den": 1,
+ "shutter_samples": 1,
+ "fade_in_ms": 280,
+ "fade_out_ms": 380,
+ "linear_blend": true,
+ "audio_enabled": true,
+ "audio_bed": true,
+ "audio_bed_db": -22.0,
+ "audio_target_lufs": -14.0,
+ "captions_burn_in": false,
+ "captions": [],
+ "layers": [
+  {
+   "kind": "lit_scene_3d",
+   "from": 0,
+   "duration": 90,
+   "models": [
+    {
+     "tool": "lathe",
+     "profile": [
+      {
+       "x": 0,
+       "y": -0.6
+      },
+      {
+       "x": 0.7,
+       "y": -0.6
+      },
+      {
+       "x": 0.55,
+       "y": 0
+      },
+      {
+       "x": 0.1,
+       "y": 0.15
+      },
+      {
+       "x": 0.1,
+       "y": 0.9
+      },
+      {
+       "x": 0.5,
+       "y": 1.2
+      },
+      {
+       "x": 0,
+       "y": 1.2
+      }
+     ],
+     "x": -1.1,
+     "red": 0.3,
+     "green": 0.7,
+     "blue": 0.9
+    },
+    {
+     "tool": "extrude",
+     "profile": [
+      {
+       "x": -0.8,
+       "y": -0.8
+      },
+      {
+       "x": 0.8,
+       "y": -0.8
+      },
+      {
+       "x": 0.8,
+       "y": -0.3
+      },
+      {
+       "x": -0.3,
+       "y": -0.3
+      },
+      {
+       "x": -0.3,
+       "y": 0.8
+      },
+      {
+       "x": -0.8,
+       "y": 0.8
+      }
+     ],
+     "x": 1.2,
+     "y": 0.2,
+     "depth": 0.4,
+     "spin": true,
+     "red": 0.95,
+     "green": 0.55,
+     "blue": 0.2
+    }
+   ]
+  }
+ ]
+}
