@@ -82,7 +82,7 @@ TIER_NAMES = {
 CORE_TIER0 = {
     # Pure primitives with zero dependency on Config/Layer/Caption/Asset/StyleTheme/CliError host.
     "errors", "color_util", "interpolation", "camera", "canvas", "font",
-    "mesh3d", "lottie", "yuv", "animations", "post_fx",
+    "mesh3d", "lottie", "yuv", "animations", "post_fx", "scene3d", "scene3d_mesh",
 }
 CORE_TIER1 = {
     # Scene/model layer: defines or consumes Config, Layer, Caption, Asset, PropEntry, Cue, StyleTheme.

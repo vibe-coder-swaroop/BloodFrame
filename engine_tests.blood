@@ -1190,3 +1190,70 @@ test "Wave 7 core/cues TimingGrid spans, stagger, and beat snapping" {
     assert timing_snap_beat_ns(g, 740_000_000) == 500_000_000
     assert timing_snap_beat_ns(g, 760_000_000) == 1_000_000_000
 }
+
+test "v0.12 lit 3D scene: clips loop, parenting composes, lights shade, and frames are pure" {
+    let clip = clip_library("bounce")
+    let p0 = clip_sample(clip, 0.0)
+    let p_mid = clip_sample(clip, 0.6)
+    let p_loop = clip_sample(clip, 1.2 + 0.6)
+    assert std.f64.abs(p0.pos.y) < 0.0001
+    assert std.f64.abs(p_mid.pos.y + 1.6) < 0.0001
+    assert std.f64.abs(p_loop.pos.y + 1.6) < 0.0001
+
+    let scene = build_lit_scene("studio_orbit")
+    let moon = find_object(scene, "moon")
+    let hub = find_object(scene, "hub")
+    assert moon == 2 && hub == 1
+    let wp = world_pose(scene, moon.to_u64(), 0.0)
+    // moon sits 2.2 out from the hub, and the hub is scaled 0.9, so world x = 1.98
+    assert std.f64.abs(wp.pos.x - 1.98) < 0.0001
+
+    let c1 = canvas_new(96, 72)
+    canvas_clear(mut c1, Rgb { r: 10, g: 12, b: 24 })
+    draw_lit_scene(mut c1, "studio_orbit", 0.7, 2.0)
+    let h1 = canvas_fnv1a_hash(c1)
+    let c2 = canvas_new(96, 72)
+    canvas_clear(mut c2, Rgb { r: 10, g: 12, b: 24 })
+    draw_lit_scene(mut c2, "studio_orbit", 0.7, 2.0)
+    assert canvas_fnv1a_hash(c2) == h1
+
+    let base = build_lit_scene("studio_bounce")
+    let no_lights: Vec<Light3> = []
+    let dark = Scene3 { cam: base.cam, lights: no_lights, objects: base.objects, meshes: base.meshes }
+    let c3 = canvas_new(96, 72)
+    canvas_clear(mut c3, Rgb { r: 10, g: 12, b: 24 })
+    render_scene3(mut c3, dark, 0.7)
+    assert canvas_fnv1a_hash(c3) != canvas_fnv1a_hash(c1)
+}
+
+test "v0.13 OBJ import: fan triangulation, negative indices, flat normals, and malformed records" {
+    let src = "# quad\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\nv 0 0 1\nf -1 -2 -3\nv bad 0 0\n"
+    let load = parse_obj(src, "quad")
+    assert load.errors == 1
+    assert load.mesh.pos.len() == 5
+    assert mesh_tri_count(load.mesh) == 3
+    // Quad fan: (0,1,2) then (0,2,3). Second face uses negative indices -1, -2, -3 -> 4, 3, 2.
+    assert load.mesh.pidx[0] == 0 && load.mesh.pidx[1] == 1 && load.mesh.pidx[2] == 2
+    assert load.mesh.pidx[3] == 0 && load.mesh.pidx[4] == 2 && load.mesh.pidx[5] == 3
+    assert load.mesh.pidx[6] == 4 && load.mesh.pidx[7] == 3 && load.mesh.pidx[8] == 2
+    // No normals in the file, so the quad's flat face normal (+Z) is used.
+    assert std.f64.abs(load.mesh.nrm[load.mesh.nidx[0]].z - 1.0) < 0.0001
+}
+
+test "v0.13 z-buffer: opaque results do not depend on object order" {
+    let a = build_lit_scene("studio_orbit")
+    let b0 = build_lit_scene("studio_orbit")
+    let n = b0.objects.len()
+    let rev: Vec<Object3> = []
+    for i in 0..n {
+        rev.push(b0.objects[n - 1 - i].clone())
+    }
+    let b = Scene3 { cam: b0.cam, lights: b0.lights, objects: rev, meshes: b0.meshes }
+    let ca = canvas_new(96, 72)
+    canvas_clear(mut ca, Rgb { r: 10, g: 12, b: 24 })
+    render_scene3(mut ca, a, 0.4)
+    let cb = canvas_new(96, 72)
+    canvas_clear(mut cb, Rgb { r: 10, g: 12, b: 24 })
+    render_scene3(mut cb, b, 0.4)
+    assert canvas_fnv1a_hash(ca) == canvas_fnv1a_hash(cb)
+}

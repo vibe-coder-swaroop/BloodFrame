@@ -188,3 +188,17 @@ Extend existing timing, readability and loudness checks instead of adding second
 ### Not for now
 
 3D path tracing, physics, fluids and character rigs. Each is a large project and depends on GPU support. Revisit after 2D is smooth and verified.
+
+## Phase 3D: lit scenes and animation (in progress)
+- [x] Multi-light shading: ambient, directional, point (range falloff), and spot (cone) lights; Lambert diffuse + Blinn-Phong specular per face (`core/scene3d.blood`)
+- [x] Keyframed clips (position, Euler rotation, scale) with smoothstep easing, looping, and a named clip library (`clip_library`); JSON clip form (`Clip3Def` → `clip_from_def`)
+- [x] Parented objects (scene graph) and an orbit camera
+- [x] `lit_scene_3d` film layer with `studio_bounce` and `studio_orbit` presets; docs in `docs/3d-scenes.md`
+- [ ] Verify under the Blood toolchain (compile and run the `v0.12 lit 3D scene` test, render stills)
+- [ ] Wire JSON clips into `video.json` (like 2D custom animations)
+- [x] Matrix (not Euler-add) hierarchy transforms
+- [x] Per-vertex smooth normals (Gouraud) and a z-buffer rasterizer
+- [ ] Shadow maps and environment light
+- [x] OBJ import (`core/scene3d_mesh.blood`)
+- [ ] glTF import and export
+- [ ] Full status and plan: `3d engain repot.md` §9.2
