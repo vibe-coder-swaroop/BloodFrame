@@ -1,0 +1,7 @@
+namespace engine
+
+/// Shared CLI argument, validation, codec, and readability error type (Tier 0 primitive).
+@derive(Eq, Show)
+pub struct CliError {
+    pub msg: str
+}

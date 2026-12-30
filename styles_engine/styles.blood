@@ -677,3 +677,28 @@ pub fn style_pack_md_template(slug: str) -> str {
 pub fn style_pack_demo_template(slug: str) -> str {
     "{\n  \"style\": \"${slug}\",\n  \"width\": 1280,\n  \"height\": 720,\n  \"fps_num\": 30,\n  \"fps_den\": 1,\n  \"audio_enabled\": true,\n  \"audio_bed\": true,\n  \"layers\": [\n    { \"kind\": \"aurora_bg\", \"from\": 0, \"duration\": 300, \"alpha\": 90 },\n    { \"kind\": \"sketch_stroke\", \"shape\": \"rect\", \"from\": 10, \"duration\": 280, \"x\": 100, \"y\": 100, \"w\": 1080, \"h\": 520, \"stroke_width\": 3.0, \"jitter\": 1.8, \"tracks\": [{ \"prop\": \"draw_on\", \"input\": [0, 65], \"output\": [0.0, 1.0], \"ease\": \"ease_out\" }] },\n    { \"kind\": \"rich_text\", \"from\": 15, \"duration\": 270, \"x\": 160, \"y\": 260, \"title\": \"${slug}\", \"subtitle\": \"Original style pack demo\", \"size\": 72, \"weight\": 800, \"anim\": \"slide_up\" }\n  ]\n}\n"
 }
+
+/// Sleek frosted glass card wrapper adapting `StyleTheme` (Tier 1) onto `fill_glass_card_styled` (Tier 0).
+pub fn fill_glass_card(
+    mut c: Canvas,
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    radius: f64,
+    theme: StyleTheme,
+) {
+    fill_glass_card_styled(
+        mut c,
+        x,
+        y,
+        w,
+        h,
+        radius,
+        theme.card_bg,
+        theme.card_alpha,
+        theme.card_border,
+        theme.card_border_alpha,
+        theme.is_light,
+    )
+}

@@ -69,6 +69,9 @@ jobs:
       - name: Check architecture boundaries
         run: bash scripts/check_architecture.sh
 
+      - name: Check downward-only layer dependencies
+        run: bash scripts/check_layers.sh --strict
+
       - name: Check, test, and build engine
         run: |
           blood check
@@ -83,7 +86,7 @@ jobs:
           set -euo pipefail
           for t in scripts/test_*.sh; do
             case "${t}" in
-              scripts/test_pictures.sh|scripts/test_snapshot.sh|scripts/test_install.sh|scripts/test_phase9_parallel.sh|scripts/test_alpha_exports.sh)
+              scripts/test_pictures.sh|scripts/test_snapshot.sh|scripts/test_install.sh|scripts/test_phase9_parallel.sh|scripts/test_alpha_exports.sh|scripts/test_rational_fps.sh)
                 continue
                 ;;
             esac
@@ -92,7 +95,7 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Run Wave 6A/6B verification scripts
+      - name: Run Wave 6A/6B/8 verification scripts
         run: |
           set -euo pipefail
           for t in \
@@ -100,7 +103,8 @@ jobs:
             scripts/test_snapshot.sh \
             scripts/test_install.sh \
             scripts/test_phase9_parallel.sh \
-            scripts/test_alpha_exports.sh; do
+            scripts/test_alpha_exports.sh \
+            scripts/test_rational_fps.sh; do
             echo "::group::${t}"
             bash "${t}"
             echo "::endgroup::"

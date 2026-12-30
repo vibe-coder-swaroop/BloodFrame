@@ -742,27 +742,31 @@ pub fn fill_glow_orb(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
     }
 }
 
-/// Sleek frosted glass card: soft shadow + translucent fill + top sheen + specular border.
-pub fn fill_glass_card(
+/// Sleek frosted glass card primitive decoupled from `StyleTheme` (Tier-0 canvas helper).
+pub fn fill_glass_card_styled(
     mut c: Canvas,
     x: i64,
     y: i64,
     w: i64,
     h: i64,
     radius: f64,
-    theme: StyleTheme,
+    card_bg: Rgb,
+    card_alpha: u8,
+    card_border: Rgb,
+    card_border_alpha: u8,
+    is_light: bool,
 ) {
     if w <= 0 || h <= 0 {
         return
     }
-    let shadow_a: u8 = if theme.is_light { 42 } else { 118 }
+    let shadow_a: u8 = if is_light { 42 } else { 118 }
     fill_drop_shadow(mut c, x + 4, y + 10, w, h, radius, 20.0, Rgba { r: 6, g: 8, b: 18, a: shadow_a })
-    fill_rounded_rect(mut c, x, y, w, h, radius, rgba(theme.card_bg, theme.card_alpha))
-    if !theme.is_light && h > 20 {
+    fill_rounded_rect(mut c, x, y, w, h, radius, rgba(card_bg, card_alpha))
+    if !is_light && h > 20 {
         let sheen_h = std.num.max(h / 3, 14)
         fill_rounded_rect(mut c, x + 2, y + 2, std.num.max(w - 4, 4), sheen_h, radius * 0.85, Rgba { r: 255, g: 255, b: 255, a: 18 })
     }
-    stroke_rounded_rect(mut c, x, y, w, h, radius, 1.5, rgba(theme.card_border, theme.card_border_alpha))
+    stroke_rounded_rect(mut c, x, y, w, h, radius, 1.5, rgba(card_border, card_border_alpha))
 }
 
 /// Anti-aliased SDF rounded rectangle rotated by `angle_deg` around `(cx, cy)`.

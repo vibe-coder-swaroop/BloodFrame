@@ -1,4 +1,4 @@
-# Build plan (`v0.19.0` progress)
+# Build plan (`v0.20.0` progress)
 
 Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add features of our own.
 
@@ -8,10 +8,10 @@ Goal: close the gaps in [the Remotion comparison](docs/COMPARISON.md), then add 
 2. Reuse Blood's `pkg/` libraries before writing our own (`motion`, `timeline`, `color`, `image`, `svg`, `audio`, `audio.sfx`).
 3. FFmpeg handles final-master video encoding/decoding behind `render.sh` and `scripts/render_parallel.sh`; pure-Blood image sequences, draft H.264 + AAC-LC `+faststart` MP4s, and MP4 header probing live in `core/encoders.blood` and `codecs/`.
 4. Every phase ends with tests and a rendered demo.
-5. Architecture boundaries are enforced by [`scripts/check_architecture.sh`](scripts/check_architecture.sh): `core/` (29 files, zero film symbols), `styles_engine/` (3 files), `films/` (2 files), `codecs/h264/` (8 files, `namespace engine.h264`), `codecs/sound/` (8 files, `namespace engine.sound`), `codecs/mp4_probe.blood` (1 file, `namespace engine.mp4_probe`), root (`package.blood`, `engine_tests.blood`), `styles/` (100 pure-data packs), zero nested `codecs/*/package.blood`, zero `Pipe`/C FFI inside the Blood package (53 total `.blood` files).
+5. Architecture boundaries are enforced by [`scripts/check_architecture.sh`](scripts/check_architecture.sh) and [`scripts/check_layers.sh`](scripts/check_layers.sh) (`--strict` exit `0`, `0` upward refs): `core/` (30 files incl. `errors.blood`, zero film symbols), `styles_engine/` (3 files), `films/` (2 files), `codecs/h264/` (8 files, `namespace engine.h264`), `codecs/sound/` (8 files, `namespace engine.sound`), `codecs/mp4_probe.blood` (1 file, `namespace engine.mp4_probe`), root (`package.blood`, `engine_tests.blood`), `styles/` (100 pure-data packs), zero nested `codecs/*/package.blood`, zero `Pipe`/C FFI inside the Blood package (54 total `.blood` files).
 
 ## Phase 0: foundation
-- [x] Split code into focused modules and enforced directories (`core/`: 29 files incl. `pick`, `frame_cache`, `yuv`, `doctor`, `encoders`, `schema`, `scene`, `canvas`, `tracks`, `layer_fx`, `remotion_sdk`, `interpolation`, `post_fx`, `mesh3d`, `lottie`, `batch`, `captions`, `audio_mix`, `cues`, `readcheck`, `props`, `main`; `styles_engine/`: `styles`, `style_strokes`, `custom_defs`; `films/`: `tilt_shift_film`, `film_registry`; `codecs/h264/`: 8 files; `codecs/sound/`: 8 files; `codecs/mp4_probe.blood`; checked by `scripts/check_architecture.sh`)
+- [x] Split code into focused modules and enforced directories (`core/`: 30 files incl. `errors`, `pick`, `frame_cache`, `yuv`, `doctor`, `encoders`, `schema`, `scene`, `canvas`, `tracks`, `layer_fx`, `remotion_sdk`, `interpolation`, `post_fx`, `mesh3d`, `lottie`, `batch`, `captions`, `audio_mix`, `cues`, `readcheck`, `props`, `main`; `styles_engine/`: `styles`, `style_strokes`, `custom_defs`; `films/`: `tilt_shift_film`, `film_registry`; `codecs/h264/`: 8 files; `codecs/sound/`: 8 files; `codecs/mp4_probe.blood`; checked by `scripts/check_architecture.sh` and `scripts/check_layers.sh --strict`)
 - [x] Composition struct with width, height, fps, duration, layers (incl. vertical 1080×1920)
 - [x] Input validation rejecting invalid sizes, durations, playback rates, and missing paths cleanly
 - [x] Typed JSON scene list decoded via `std.json`
@@ -123,16 +123,18 @@ Goal: no judder, shimmer, jagged edges, colour banding or sudden jumps. Some ite
 | Step | Work | How | Pass when |
 |---|---|---|---|
 | [x] 1. Measure | [`scripts/check_smooth.sh`](scripts/check_smooth.sh) + [`scripts/test_check_smooth.sh`](scripts/test_check_smooth.sh) | `ffmpeg` `split=2` raw `YAVG` + `tblend=difference` `YAVG` | Flags frozen `dup_runs`, pop `jumps`, and strobe `flicker_events` (exit `1`); smooth 60 fps clip passes (exit `0`) |
-| [ ] 2. Frame rate | 60 fps preset, exact rational time | Compute time from frame number; never add up deltas | Audit same motion at 24, 30 and 60 fps |
-| [x] 3. Subpixel motion (API) | `sample_rgb_bilinear` + `blit_image_subpixel` (`core/canvas.blood`) | Edge-clamped bilinear RGB24 sampler + float-coordinate coverage blit; default draw paths still need full audit before claiming complete | Tested `0.25 px` smooth delta (`engine_tests.blood`) |
-| [ ] 4. Anti-aliasing | Coverage-based edges | All shapes, strokes, masks and rotated images | No stair-step crawl on a slowly rotating box |
+| [x] 2. Frame rate | 60 fps preset, exact rational time ([`scripts/test_rational_fps.sh`](scripts/test_rational_fps.sh)) | `24/1` (`48`f), `30/1` (`60`f), `60/1` (`120`f) computed from frame index | `12/12` pairs byte-exact (`MAE=0.000000`, `PSNR=inf`) with `grain=0`; caveat: default `keynote` frame-index-seeded grain drifts (`PSNR=36.82–36.91 dB`, identical rect bounds), tracked as #5 in [`docs/PHASE10_AUDIT.md`](docs/PHASE10_AUDIT.md) |
+| [x] 3. Subpixel motion (API) | `sample_rgb_bilinear` + `blit_image_subpixel` (`core/canvas.blood`) | Edge-clamped bilinear RGB24 sampler + float-coordinate coverage blit; default `blit_rgba*` gaps audited in [`docs/PHASE10_AUDIT.md`](docs/PHASE10_AUDIT.md) (line numbers reflect pre-Wave-8 state) | Tested `0.25 px` smooth delta (`engine_tests.blood`) |
+| [ ] 4. Anti-aliasing | Coverage-based edges | All shapes, strokes, masks and rotated images (see [`docs/PHASE10_AUDIT.md`](docs/PHASE10_AUDIT.md)) | No stair-step crawl on a slowly rotating box |
 | [x] 5. Motion curves | `cubic_hermite` + `interpolate_hermite` (`core/interpolation.blood`) | Monotone-safe finite-difference tangents with continuous velocity across keyframes | Tested endpoints, clamping, and velocity continuity (`engine_tests.blood`) |
-| [x] 6. Motion blur (`--quality`) | `--quality draft\|standard\|high` (`core/main.blood`: `draft` `1`/`26`, `standard` `3`/`180°`/`19`, `high` `5`/`180°`/`15`) | 180-degree shutter presets; dynamic velocity-scaled sampling still open | Tested in `scripts/test_pick.sh` |
-| [ ] 7. Text | Smooth moving text | Subpixel placement; render larger then downscale when scaling | No shimmer on a slow zoom |
-| [ ] 8. Colour | Linear-light compositing by default for new projects | Dither gradients before 8-bit output; tag BT.709 | No visible banding or dark fringes |
+| [x] 6. Motion blur (`--quality`) | `--quality draft\|standard\|high` (`core/main.blood`: `draft` `1`/`26`, `standard` `3`/`180°`/`19`, `high` `5`/`180°`/`15`) | 180-degree shutter presets; dynamic velocity-scaled sampling still open (see [`docs/PHASE10_AUDIT.md`](docs/PHASE10_AUDIT.md)) | Tested in `scripts/test_pick.sh` |
+| [ ] 7. Text | Smooth moving text | Subpixel placement; render larger then downscale when scaling (see [`docs/PHASE10_AUDIT.md`](docs/PHASE10_AUDIT.md)) | No shimmer on a slow zoom |
+| [ ] 8. Colour | Linear-light compositing by default for new projects | Dither gradients before 8-bit output; tag BT.709 (see [`docs/PHASE10_AUDIT.md`](docs/PHASE10_AUDIT.md)) | No visible banding or dark fringes |
 | [ ] 9. Transitions | Ease every fade, wipe and camera move | Overlap clips; blend premultiplied alpha | No flash or pop at cuts |
 | [ ] 10. Sound timing | Cues from the same timeline | Sample-accurate offsets | Sound within one frame of its picture |
 | [x] 11. Encoding (`--quality`) | `--quality draft\|standard\|high` CRF preset mapping (`26`/`19`/`15`) | Final master preset still uses `render.sh` / `render_parallel.sh` `libx264` | Verified via `scripts/test_pick.sh` |
+
+Audit & Wave 9 prioritized fixes: [`docs/PHASE10_AUDIT.md`](docs/PHASE10_AUDIT.md) (note: cited line numbers reflect pre-Wave-8 start state before `core/` tier refactoring).
 
 ### Render speed (needed for 60 fps and blur)
 
@@ -164,7 +166,7 @@ Source: https://github.com/anomalyco/bloodshot (MIT; keep the notice for any por
 
 | Step | What to do | Done when |
 |---|---|---|
-| [ ] Layers that only depend downwards | `core < scene < verify < host < cli` — checker exists ([`scripts/check_layers.sh`](scripts/check_layers.sh)), baseline **78 upward sites / 14 edges** (52 are `CliError` in `core/main.blood`) | `scripts/check_layers.sh --strict` exits `0` |
+| [x] Layers that only depend downwards | `primitives/codecs (T0: 28) < scene/styles/films (T1: 22) < verify (T2: 1) < cli/host (T3: 1)` (`52` mapped + root `package.blood` + `engine_tests.blood` = `54` `.blood` files; `core/errors.blood` holds `CliError`, `fill_glass_card` wrapper in `styles_engine/styles.blood`) | [`scripts/check_layers.sh`](scripts/check_layers.sh) `--strict` exits `0` (**`0` upward refs / `0` edges**, enforced in CI) |
 | [ ] Pure scene function | `frame(scene, time)` with integer nanoseconds; no files or clock inside | Any frame renders alone with the same pixels |
 | [ ] Load assets before drawing | Only `host` reads files, fonts and media | Scene tests run with no disk access |
 | [ ] Separate native code | All C bridges behind `host` services | Core builds without them |
@@ -179,7 +181,7 @@ Source: https://github.com/anomalyco/bloodshot (MIT; keep the notice for any por
 | [x] `--set name=value` | `tools/render_set.py` (`--set PATH=VALUE` without editing JSON, tested by `tools/test_render_set.py`) |
 | [x] `catalog` command | `tools/catalog.py` (plus `examples/catalog_gallery.json` and `core/text_manifest.blood` real fonts inside `group`/`series`, tested by `tools/test_catalog.py`) |
 | [x] One timing grid | Shared `TimingGrid` / `TimingSpan` API in `core/cues.blood` (`timing_grid_new`, `timing_add_span`, `timing_span_ns`, `timing_stagger_ns`, `timing_snap_beat_ns`, tested in `engine_tests.blood`) |
-| [ ] Agent skill with lessons | Small example films: block, check, adjust, render |
+| [x] Agent skill with lessons | [`skills/video/SKILL.md`](skills/video/SKILL.md) updated with Wave 7/8 CLI flags and Block → Check → Adjust → Render Lessons Learned |
 
 Extend existing timing, readability and loudness checks instead of adding second copies.
 

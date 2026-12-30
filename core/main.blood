@@ -1,11 +1,5 @@
 namespace engine
 
-/// CLI argument, validation, or readability failure returned by `main`.
-@derive(Eq, Show)
-pub struct CliError {
-    pub msg: str
-}
-
 @derive(Copy)
 priv struct RangeSpec {
     start: u64

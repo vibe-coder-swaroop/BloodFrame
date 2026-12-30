@@ -3,11 +3,11 @@
 </p>
 
 
-# <img src="assets/logo.svg" alt="" width="36" align="absmiddle" /> blood-video-engine (v0.19.0)
+# <img src="assets/logo.svg" alt="" width="36" align="absmiddle" /> blood-video-engine (v0.20.0)
 
-A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **100 original style packs across 15 categories ([`styles/INDEX.md`](styles/INDEX.md))**, **transparent RGBA WebM/MOV/PNG exports**, **per-frame content-addressed caching**, **pure-Blood zero-FFmpeg draft H.264 + 48 kHz stereo AAC-LC `+faststart` MP4 export & MP4 header probe**, **smooth 60 fps presets/splines/analyzer**, **pixel-accurate `--pick` layer inspection**, parallel chunked rendering, `std.tasks` multi-core row bands, Agent DX JSON CLI modes, contact-sheet snapshots, SSIM picture tests, POSIX Linux installer, interactive HTML5 Studio player, HTTP render job queue API, AI scene writer CLI, Whisper.cpp transcription wrapper, pre-render layout & flash/loop checks, software 3D, Lottie, bilingual captions, spectral audio reactivity, and cinema post-FX:
+A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics engine with **100 original style packs across 15 categories ([`styles/INDEX.md`](styles/INDEX.md))**, **strict downward-only module layering (`0` upward refs)**, **transparent RGBA WebM/MOV/PNG exports**, **per-frame content-addressed caching**, **pure-Blood zero-FFmpeg draft H.264 + 48 kHz stereo AAC-LC `+faststart` MP4 export & MP4 header probe**, **smooth 60 fps presets/splines/analyzer**, **pixel-accurate `--pick` layer inspection**, parallel chunked rendering, `std.tasks` multi-core row bands, Agent DX JSON CLI modes, contact-sheet snapshots, SSIM picture tests, POSIX Linux installer, interactive HTML5 Studio player, HTTP render job queue API, AI scene writer CLI, Whisper.cpp transcription wrapper, pre-render layout & flash/loop checks, software 3D, Lottie, bilingual captions, spectral audio reactivity, and cinema post-FX:
 
-- **Enforced Modular Architecture ([`scripts/check_architecture.sh`](scripts/check_architecture.sh))**: 53 pure-Blood files with zero `Pipe` or C FFI split into `core/` (29 files incl. `pick.blood` & `frame_cache.blood`, zero film symbols), `codecs/h264/` (8 files, `namespace engine.h264`), `codecs/sound/` (8 files, `namespace engine.sound`), `codecs/mp4_probe.blood` (1 file, `namespace engine.mp4_probe`), `styles_engine/` (3 files), `films/` (2 files via `film_registry.blood`), root (`package.blood`, `engine_tests.blood`), and pure-data `styles/` (100 packs). Downward-only tier audit available via [`scripts/check_layers.sh`](scripts/check_layers.sh) (current baseline: 78 upward sites / 14 edges, 52 `CliError`).
+- **Enforced Modular Architecture ([`scripts/check_architecture.sh`](scripts/check_architecture.sh), [`scripts/check_layers.sh`](scripts/check_layers.sh))**: 54 pure-Blood files with zero `Pipe` or C FFI split into `core/` (30 files incl. `errors.blood`, `pick.blood` & `frame_cache.blood`, zero film symbols), `codecs/h264/` (8 files, `namespace engine.h264`), `codecs/sound/` (8 files, `namespace engine.sound`), `codecs/mp4_probe.blood` (1 file, `namespace engine.mp4_probe`), `styles_engine/` (3 files), `films/` (2 files via `film_registry.blood`), root (`package.blood`, `engine_tests.blood`), and pure-data `styles/` (100 packs). `bash scripts/check_layers.sh --strict` exits `0` (**`0` upward refs / `0` edges**; T0=`28`, T1=`22`, T2=`1`, T3=`1`).
 - **100 Original Style Packs ([`styles/INDEX.md`](styles/INDEX.md))**: `styles/<slug>/{style.json,GUIDE.md,demo.json}` covering 15 categories — 100% original MIT-licensed guides and 10s demos (zero CC BY-NC text copied). Verified 100/100 by [`scripts/verify_styles.sh`](scripts/verify_styles.sh) + [`styles/hashes.json`](styles/hashes.json).
 - **Pure-Blood Zero-FFmpeg Video, Audio, Probe & Sequence Export ([`codecs/`](codecs/mp4_probe.blood), [`core/encoders.blood`](core/encoders.blood), [`core/yuv.blood`](core/yuv.blood))**:
   - `--pure-mp4 OUT.mp4 [--pure-qp 12..51]` writes a Constrained Baseline H.264 `+faststart` (`moov` before `mdat`) draft MP4 with **48 kHz stereo AAC-LC audio @ 192 kbps (`-1.0 dBTP` true-peak limiter)** automatically when `audio_enabled` and unmuted (or video-only with `--muted`), with zero FFmpeg calls (tested with blocking `ffmpeg`/`ffprobe` shims in [`scripts/test_pure_mp4.sh`](scripts/test_pure_mp4.sh) and [`scripts/test_pure_mp4_audio.sh`](scripts/test_pure_mp4_audio.sh)). Use `render.sh` / `scripts/render_parallel.sh` (`libx264`) for final masters or `--transparent` WebM/ProRes 4444.
@@ -16,6 +16,7 @@ A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics en
   - `--export-seq DIR --seq-fmt png|bmp|ppm|qoi` exports deterministic frame sequences via `pkg/image` with zero FFmpeg calls (tested by [`scripts/test_encoders.sh`](scripts/test_encoders.sh)).
 - **Smooth Motion, Quality Presets, Hit-Testing & Shared Timing Grid (Phase 10 & Phase 11)**:
   - `--quality draft|standard|high` sets shutter & CRF presets (`draft`: 1 / 26, `standard`: 3 / 180° / 19, `high`: 5 / 180° / 15).
+  - Rational `24`/`30`/`60` fps parity verified by [`scripts/test_rational_fps.sh`](scripts/test_rational_fps.sh) (`12/12` pairs byte-exact with `grain=0`; frame-index-seeded grain drift documented and tracked in [`docs/PHASE10_AUDIT.md`](docs/PHASE10_AUDIT.md), whose line numbers reflect pre-Wave-8 state).
   - Continuous-velocity Hermite splines (`cubic_hermite`, `interpolate_hermite` in [`core/interpolation.blood`](core/interpolation.blood)), named spring presets (`smooth`, `snappy`, `gentle`, `bounce` in [`core/animations.blood`](core/animations.blood)), subpixel bilinear helpers (`sample_rgb_bilinear`, `blit_image_subpixel` in [`core/canvas.blood`](core/canvas.blood)), and shared `TimingGrid` ([`core/cues.blood`](core/cues.blood)).
   - Smoothness analyzer ([`scripts/check_smooth.sh`](scripts/check_smooth.sh), [`scripts/test_check_smooth.sh`](scripts/test_check_smooth.sh)) detecting frozen duplicate runs, pops/jumps, and strobe flicker; 60 fps showcase template ([`templates/smooth_showcase.json`](templates/smooth_showcase.json), [`scripts/test_smooth_template.sh`](scripts/test_smooth_template.sh)).
   - `--pick X,Y,FRAME` ([`core/pick.blood`](core/pick.blood), [`scripts/test_pick.sh`](scripts/test_pick.sh)): cumulative pixel-accurate hit-testing returning topmost layer index, kind, title, and hex color.
@@ -26,16 +27,16 @@ A deterministic, zero-FFI pure **Blood** programmatic video & motion-graphics en
 - **Verification, Benchmarks, Installer & Agent Tooling**:
   - Per-struct unknown/misplaced JSON key checking in `--check-json` ([`core/doctor.blood`](core/doctor.blood)) + [`tools/check_fields.py`](tools/check_fields.py), `--doctor`, and `--review-frames` ([`scripts/test_dx.sh`](scripts/test_dx.sh)).
   - Labeled contact-sheet snapshots ([`scripts/snapshot.sh`](scripts/snapshot.sh)), SSIM picture tests ([`scripts/test_pictures.sh`](scripts/test_pictures.sh), `tests/pictures/*.png` — 4/4 `SSIM=1.000000`), worker-count & cache determinism ([`scripts/test_determinism.sh`](scripts/test_determinism.sh)), stage cost profiler ([`scripts/bench_costs.sh`](scripts/bench_costs.sh)), and 5-run public benchmark ([`scripts/bench_public.sh`](scripts/bench_public.sh), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)).
-  - Agent skill ([`skills/video/SKILL.md`](skills/video/SKILL.md)), POSIX Linux installer ([`install.sh`](install.sh), `.github/workflows/release.yml`, [`scripts/test_install.sh`](scripts/test_install.sh)).
+  - Agent skill with filmmaking Lessons Learned ([`skills/video/SKILL.md`](skills/video/SKILL.md)), POSIX Linux installer ([`install.sh`](install.sh), `.github/workflows/release.yml`, [`scripts/test_install.sh`](scripts/test_install.sh)).
   - Phase 11 Python helpers (**14/14** unit tests): [`tools/verify_layout.py`](tools/verify_layout.py) (incl. `--text`), [`tools/check_video.py`](tools/check_video.py) (incl. `--loop`), [`tools/render_set.py`](tools/render_set.py) (`--set PATH=VALUE`), and [`tools/catalog.py`](tools/catalog.py) (plus [`examples/catalog_gallery.json`](examples/catalog_gallery.json)).
 - **Studio, API, Scene Writer, Captions & Film**: HTML5 Studio Player ([`tools/studio_player.py`](tools/studio_player.py)), HTTP job queue API ([`tools/render_api.py`](tools/render_api.py)), AI scene writer CLI ([`tools/scene_writer.py`](tools/scene_writer.py)), Whisper.cpp wrapper ([`scripts/transcribe.sh`](scripts/transcribe.sh)), `Harbor Morning` 1080p60 38s film ([`examples/harbor_morning.json`](examples/harbor_morning.json)), 17 CSS blend modes + `std.tasks` parallel row bands, 3D `mesh_3d`, Lottie subset, `video` layers, 10-band DFT `audio_meter`, `sketch_stroke`, Bayer dither, bloom, pixelate, 14 `grid_mode` overlays, bilingual Hindi/English SRT/WebVTT captions (`text_alt`), `-14 LUFS` mastering, universal `tracks`/`color_tracks`, `CompositionRegistry`, `--csv`, `--multi-aspect`, `--hashes`, and `--preview`.
 
-See [`NOTICE.md`](NOTICE.md), [`styles/INDEX.md`](styles/INDEX.md), [`styles/LICENSES.md`](styles/LICENSES.md), [`STYLES_PLAN.md`](STYLES_PLAN.md), [`BUILD_PLAN.md`](BUILD_PLAN.md), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md), [`docs/COMPARISON.md`](docs/COMPARISON.md), [`docs/GUIDE.md`](docs/GUIDE.md), [`CUSTOMIZATION.md`](CUSTOMIZATION.md), [`skills/video/SKILL.md`](skills/video/SKILL.md), and [`CONTEXT.md`](CONTEXT.md).
+See [`NOTICE.md`](NOTICE.md), [`styles/INDEX.md`](styles/INDEX.md), [`styles/LICENSES.md`](styles/LICENSES.md), [`STYLES_PLAN.md`](STYLES_PLAN.md), [`BUILD_PLAN.md`](BUILD_PLAN.md), [`docs/PHASE10_AUDIT.md`](docs/PHASE10_AUDIT.md), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), [`docs/PLATFORM_SUPPORT.md`](docs/PLATFORM_SUPPORT.md), [`docs/COMPARISON.md`](docs/COMPARISON.md), [`docs/GUIDE.md`](docs/GUIDE.md), [`CUSTOMIZATION.md`](CUSTOMIZATION.md), [`skills/video/SKILL.md`](skills/video/SKILL.md), and [`CONTEXT.md`](CONTEXT.md).
 
 ## Directory Layout
 
 ```text
-core/                   29 pure-Blood engine modules (incl. pick, frame_cache, yuv, doctor, encoders, scene, main)
+core/                   30 pure-Blood engine modules (incl. errors, pick, frame_cache, yuv, doctor, encoders, scene, main)
 codecs/h264/             8 pure-Blood H.264 encoder & +faststart MP4 muxer files (engine.h264, Apache-2.0)
 codecs/sound/            8 pure-Blood AAC-LC / MP3 codec files (engine.sound, Apache-2.0 + CC0 minimp3 + ISO)
 codecs/mp4_probe.blood   Zero-ffprobe MP4 header probe (engine.mp4_probe, Apache-2.0)
@@ -49,9 +50,9 @@ tools/                 text_bridge.c, studio_player.py, render_api.py, scene_wri
                        verify_layout.py, check_video.py, render_set.py, catalog.py (+ 4 test_*.py, 14 tests)
 scripts/               check_architecture.sh, check_layers.sh, check_smooth.sh, verify_styles.sh,
                        render_parallel.sh, snapshot.sh, bench_costs.sh, bench_public.sh,
-                       transcribe.sh, test_*.sh (17 suites)
-skills/video/SKILL.md  Original BloodFrame agent skill guide
-docs/                  BENCHMARKS.md, COMPARISON.md, GUIDE.md, PLATFORM_SUPPORT.md
+                       transcribe.sh, test_*.sh (18 suites)
+skills/video/SKILL.md  Original BloodFrame agent skill guide (with Lessons Learned)
+docs/                  BENCHMARKS.md, COMPARISON.md, GUIDE.md, PHASE10_AUDIT.md, PLATFORM_SUPPORT.md
 .github/workflows/     ci.yml & release.yml (ubuntu-24.04, pinned checkout SHA & Blood 0.0.25 SHA-256)
 install.sh             POSIX Linux x86_64/aarch64 installer with SHA-256 verification
 package.blood          Zero-FFI Blood package manifest
@@ -81,7 +82,7 @@ blood test
 blood lint
 python3 -m unittest discover -s tools -p 'test_*.py'
 bash scripts/check_architecture.sh
-bash scripts/check_layers.sh --report
+bash scripts/check_layers.sh --strict
 bash scripts/verify_styles.sh
 
 # Build & render default 1280x720 showcase (or Harbor Morning 1080p60 film)
@@ -89,10 +90,11 @@ blood build -o engine-bin
 bash render.sh out/glass.mp4 video.json
 bash render.sh out/harbor_morning.mp4 examples/harbor_morning.json
 
-# Smooth 60 fps showcase, --quality preset & smoothness analyzer
+# Smooth 60 fps showcase, --quality preset, rational FPS proof & smoothness analyzer
 ./engine-bin --config templates/smooth_showcase.json --quality high --info
 bash scripts/render_parallel.sh --config templates/smooth_showcase.json --out out/smooth.mp4 --workers 4 --muted
 bash scripts/check_smooth.sh --video out/smooth.mp4 --json
+bash scripts/test_rational_fps.sh
 
 # Pixel-accurate layer hit-testing (--pick X,Y,FRAME)
 ./engine-bin --config templates/quote.json --pick 640,360,30
@@ -137,9 +139,10 @@ bash scripts/transcribe.sh --from-whisper-json sample.json --format srt --out ou
 sh install.sh --help
 ```
 
-Run the standalone verification suites (17 scripts):
+Run the standalone verification suites (18 scripts):
 
 ```sh
+bash scripts/test_rational_fps.sh
 bash scripts/test_pick.sh
 bash scripts/test_check_smooth.sh
 bash scripts/test_smooth_template.sh

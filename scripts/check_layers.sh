@@ -2,12 +2,15 @@
 # Downward-only layering checker for BloodFrame Phase 11 architecture tiers.
 #
 # Tiers:
-#   Tier 0 (primitives/core): color_util, interpolation, camera, canvas, vector_font,
-#                             font, mesh3d, lottie, yuv, batch, props, tracks, cues,
-#                             readcheck, animations, post_fx, layer_fx, codecs/**
-#   Tier 1 (scene/styles):    schema, styles_engine/**, films/**, assets, captions,
-#                             audio_mix, scene, remotion_sdk, text_manifest, encoders,
-#                             frame_cache, pick (optional)
+#   Tier 0 (primitives/core): pure zero-schema primitives + codecs:
+#                             errors, color_util, interpolation, camera, canvas,
+#                             font, mesh3d, lottie, yuv, animations, post_fx, codecs/**
+#   Tier 1 (scene/styles):    schema + modules operating on Config/Layer/Caption/Asset/
+#                             PropEntry/Cue/StyleTheme:
+#                             schema, styles_engine/**, films/**, assets, captions,
+#                             audio_mix, batch, cues, layer_fx, props, readcheck, tracks,
+#                             vector_font, scene, remotion_sdk, text_manifest, encoders,
+#                             frame_cache, pick
 #   Tier 2 (verify):          doctor
 #   Tier 3 (cli/host):        main
 #
@@ -32,12 +35,13 @@ while [[ $# -gt 0 ]]; do
 Usage: scripts/check_layers.sh [--report] [--strict] [--help]
 
 Statically checks downward-only symbol references across Phase 11 tiers:
-  Tier 0 (primitives/core): core/{color_util,interpolation,camera,canvas,vector_font,
-                            font,mesh3d,lottie,yuv,batch,props,tracks,cues,readcheck,
-                            animations,post_fx,layer_fx}.blood, codecs/**/*.blood
-  Tier 1 (scene/styles):    core/{schema,assets,captions,audio_mix,scene,remotion_sdk,
-                            text_manifest,encoders,frame_cache,pick}.blood,
-                            styles_engine/**/*.blood, films/**/*.blood
+  Tier 0 (primitives/core): core/{errors,color_util,interpolation,camera,canvas,
+                            font,mesh3d,lottie,yuv,animations,post_fx}.blood,
+                            codecs/**/*.blood
+  Tier 1 (scene/styles):    core/{schema,assets,captions,audio_mix,batch,cues,
+                            layer_fx,props,readcheck,tracks,vector_font,scene,
+                            remotion_sdk,text_manifest,encoders,frame_cache,
+                            pick}.blood, styles_engine/**/*.blood, films/**/*.blood
   Tier 2 (verify):          core/doctor.blood
   Tier 3 (cli/host):        core/main.blood
 
@@ -76,12 +80,14 @@ TIER_NAMES = {
 }
 
 CORE_TIER0 = {
-    "color_util", "interpolation", "camera", "canvas", "vector_font", "font",
-    "mesh3d", "lottie", "yuv", "batch", "props", "tracks", "cues", "readcheck",
-    "animations", "post_fx", "layer_fx",
+    # Pure primitives with zero dependency on Config/Layer/Caption/Asset/StyleTheme/CliError host.
+    "errors", "color_util", "interpolation", "camera", "canvas", "font",
+    "mesh3d", "lottie", "yuv", "animations", "post_fx",
 }
 CORE_TIER1 = {
-    "schema", "assets", "captions", "audio_mix", "scene", "remotion_sdk",
+    # Scene/model layer: defines or consumes Config, Layer, Caption, Asset, PropEntry, Cue, StyleTheme.
+    "schema", "assets", "captions", "audio_mix", "batch", "cues", "layer_fx",
+    "props", "readcheck", "tracks", "vector_font", "scene", "remotion_sdk",
     "text_manifest", "encoders", "frame_cache", "pick",
 }
 CORE_TIER2 = {"doctor"}
