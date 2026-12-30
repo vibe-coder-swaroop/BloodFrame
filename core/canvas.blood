@@ -742,27 +742,31 @@ pub fn fill_glow_orb(mut c: Canvas, cx: f64, cy: f64, radius: f64, col: Rgba) {
     }
 }
 
-/// Sleek frosted glass card: soft shadow + translucent fill + top sheen + specular border.
-pub fn fill_glass_card(
+/// Sleek frosted glass card primitive decoupled from `StyleTheme` (Tier-0 canvas helper).
+pub fn fill_glass_card_styled(
     mut c: Canvas,
     x: i64,
     y: i64,
     w: i64,
     h: i64,
     radius: f64,
-    theme: StyleTheme,
+    card_bg: Rgb,
+    card_alpha: u8,
+    card_border: Rgb,
+    card_border_alpha: u8,
+    is_light: bool,
 ) {
     if w <= 0 || h <= 0 {
         return
     }
-    let shadow_a: u8 = if theme.is_light { 42 } else { 118 }
+    let shadow_a: u8 = if is_light { 42 } else { 118 }
     fill_drop_shadow(mut c, x + 4, y + 10, w, h, radius, 20.0, Rgba { r: 6, g: 8, b: 18, a: shadow_a })
-    fill_rounded_rect(mut c, x, y, w, h, radius, rgba(theme.card_bg, theme.card_alpha))
-    if !theme.is_light && h > 20 {
+    fill_rounded_rect(mut c, x, y, w, h, radius, rgba(card_bg, card_alpha))
+    if !is_light && h > 20 {
         let sheen_h = std.num.max(h / 3, 14)
         fill_rounded_rect(mut c, x + 2, y + 2, std.num.max(w - 4, 4), sheen_h, radius * 0.85, Rgba { r: 255, g: 255, b: 255, a: 18 })
     }
-    stroke_rounded_rect(mut c, x, y, w, h, radius, 1.5, rgba(theme.card_border, theme.card_border_alpha))
+    stroke_rounded_rect(mut c, x, y, w, h, radius, 1.5, rgba(card_border, card_border_alpha))
 }
 
 /// Anti-aliased SDF rounded rectangle rotated by `angle_deg` around `(cx, cy)`.
@@ -1198,6 +1202,96 @@ pub fn blit_rgba_transform(
             } else {
                 blend_pixel_pd(mut px, mut apx, c.has_alpha, cw, pxx, py, src_px[sat], src_px[sat + 1], src_px[sat + 2], a)
             }
+        }
+    }
+}
+
+/// Bilinearly samples a tightly packed RGB24 image buffer at floating-point coordinates `(sx, sy)`
+/// with edge clamping so subpixel motion interpolates smoothly without stepping.
+pub fn sample_rgb_bilinear(pixels: [u8], w: u64, h: u64, sx: f64, sy: f64) -> Rgb {
+    if w == 0 || h == 0 || pixels.len() < w * h * 3 {
+        return Rgb { r: 0, g: 0, b: 0 }
+    }
+    let max_x = (w - 1).to_f64()
+    let max_y = (h - 1).to_f64()
+    let cx = std.f64.clamp(sx, 0.0, max_x)
+    let cy = std.f64.clamp(sy, 0.0, max_y)
+    let x0_f = std.f64.floor(cx)
+    let y0_f = std.f64.floor(cy)
+    let x0 = x0_f.to_u64()
+    let y0 = y0_f.to_u64()
+    let x1 = std.num.min(x0 + 1, w - 1)
+    let y1 = std.num.min(y0 + 1, h - 1)
+    let fx = cx - x0_f
+    let fy = cy - y0_f
+    let w00 = (1.0 - fx) * (1.0 - fy)
+    let w10 = fx * (1.0 - fy)
+    let w01 = (1.0 - fx) * fy
+    let w11 = fx * fy
+    let i00 = (y0 * w + x0) * 3
+    let i10 = (y0 * w + x1) * 3
+    let i01 = (y1 * w + x0) * 3
+    let i11 = (y1 * w + x1) * 3
+    let r = pixels[i00].to_f64() * w00 + pixels[i10].to_f64() * w10 + pixels[i01].to_f64() * w01 + pixels[i11].to_f64() * w11
+    let g = pixels[i00 + 1].to_f64() * w00 + pixels[i10 + 1].to_f64() * w10 + pixels[i01 + 1].to_f64() * w01 + pixels[i11 + 1].to_f64() * w11
+    let b = pixels[i00 + 2].to_f64() * w00 + pixels[i10 + 2].to_f64() * w10 + pixels[i01 + 2].to_f64() * w01 + pixels[i11 + 2].to_f64() * w11
+    Rgb {
+        r: std.f64.round(std.f64.clamp(r, 0.0, 255.0)).to_u8(),
+        g: std.f64.round(std.f64.clamp(g, 0.0, 255.0)).to_u8(),
+        b: std.f64.round(std.f64.clamp(b, 0.0, 255.0)).to_u8(),
+    }
+}
+
+/// Blits a tightly packed RGB24 image onto `dst` at floating-point top-left `(dx, dy)`
+/// with bilinear interior filtering and subpixel edge coverage (smooth even at `0.25 px/frame`).
+pub fn blit_image_subpixel(
+    mut dst: Canvas,
+    src: [u8],
+    sw: u64,
+    sh: u64,
+    dx: f64,
+    dy: f64,
+    scale_x: f64,
+    scale_y: f64,
+    opacity: f64,
+) {
+    let op = std.f64.clamp(opacity, 0.0, 1.0)
+    if sw == 0 || sh == 0 || src.len() < sw * sh * 3 || scale_x <= 0.0001 || scale_y <= 0.0001 || op <= 0.001 {
+        return
+    }
+    let dw = sw.to_f64() * scale_x
+    let dh = sh.to_f64() * scale_y
+    let cw = dst.width
+    let ch = dst.height
+    let x0 = std.num.max(std.f64.floor(dx).to_i64(), 0).to_u64()
+    let y0 = std.num.max(std.f64.floor(dy).to_i64(), 0).to_u64()
+    let x1 = std.num.min(std.num.max(std.f64.ceil(dx + dw).to_i64(), 0).to_u64(), cw)
+    let y1 = std.num.min(std.num.max(std.f64.ceil(dy + dh).to_i64(), 0).to_u64(), ch)
+    if x1 <= x0 || y1 <= y0 {
+        return
+    }
+    let px = dst.pixels.slice_mut(0, cw * ch * 3)
+    let apx = if dst.has_alpha { dst.alpha.slice_mut(0, cw * ch) } else { dst.alpha.slice_mut(0, 0) }
+    for py in y0..y1 {
+        let py_f = py.to_f64()
+        let cov_y = std.f64.clamp(std.f64.min(py_f + 1.0 - dy, (dy + dh) - py_f), 0.0, 1.0)
+        if cov_y <= 0.0 {
+            continue
+        }
+        let sy = (py_f + 0.5 - dy) / scale_y - 0.5
+        for pxx in x0..x1 {
+            let px_f = pxx.to_f64()
+            let cov_x = std.f64.clamp(std.f64.min(px_f + 1.0 - dx, (dx + dw) - px_f), 0.0, 1.0)
+            if cov_x <= 0.0 {
+                continue
+            }
+            let eff_a = std.f64.round(std.f64.clamp(op * cov_x * cov_y, 0.0, 1.0) * 255.0).to_u64()
+            if eff_a == 0 {
+                continue
+            }
+            let sx = (px_f + 0.5 - dx) / scale_x - 0.5
+            let col = sample_rgb_bilinear(src, sw, sh, sx, sy)
+            blend_pixel_pd(mut px, mut apx, dst.has_alpha, cw, pxx, py, col.r, col.g, col.b, eff_a)
         }
     }
 }

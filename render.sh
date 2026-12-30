@@ -19,6 +19,7 @@
 #   --every-nth N        Render every Nth frame
 #   --no-overwrite       Fail if OUT already exists
 #   --muted              Omit audio track
+#   --transparent        Preserve RGBA alpha (vp9 -> yuva420p WebM, prores -> 4444 yuva444p10le MOV, png_seq -> RGBA)
 #   --grain N            Encode-time ffmpeg film grain strength (0..20)
 #   --bt709              Tag BT.709 color range/matrix/primaries
 #   --still FRAME        Render a single PNG/JPG still frame to OUT
@@ -36,6 +37,7 @@ CRF_OVR=""
 GRAIN_OVR=""
 BT709_OVR=""
 MUTED_OVR=""
+TRANSPARENT_OVR=0
 STILL_FRAME=""
 FRAMES_SPEC=""
 NO_OVERWRITE=0
@@ -62,6 +64,7 @@ while [[ $# -gt 0 ]]; do
         --no-overwrite) NO_OVERWRITE=1; shift ;;
         --bt709) BT709_OVR=1; shift ;;
         --muted) MUTED_OVR=1; CLI_FLAGS+=("--muted"); shift ;;
+        --transparent) TRANSPARENT_OVR=1; shift ;;
         --still) STILL_FRAME="$2"; shift 2 ;;
         --poster) WANT_POSTER=1; shift ;;
         --sheet)
@@ -72,7 +75,7 @@ while [[ $# -gt 0 ]]; do
             fi ;;
         --strip) STRIP_SPEC="$2"; shift 2 ;;
         --help|-h)
-            sed -n '2,28p' "$0"; exit 0 ;;
+            sed -n '2,29p' "$0"; exit 0 ;;
         *)
             if [[ $POS_IDX -eq 0 ]]; then OUT="$1"; POS_IDX=1
             elif [[ $POS_IDX -eq 1 ]]; then CFG="$1"; POS_IDX=2
@@ -140,6 +143,27 @@ CRF="${CRF_OVR:-$CFG_CRF}"
 GRAIN="${GRAIN_OVR:-$CFG_GRAIN}"
 BT709="${BT709_OVR:-$CFG_BT709}"
 [[ "$MUTED_OVR" == "1" ]] && AUDIO_ENABLED=0
+
+TRANSPARENT=0
+if [[ "$TRANSPARENT_OVR" == "1" ]]; then
+    TRANSPARENT=1
+elif [[ -f "$CFG" ]]; then
+    TRANSPARENT="$(python3 -c '
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    print("1" if isinstance(d, dict) and d.get("transparent") is True else "0")
+except Exception:
+    print("0")
+' "$CFG")"
+fi
+if [[ "$TRANSPARENT" == "1" ]]; then
+    IN_PIXFMT="rgba"
+    RENDER_ALPHA_FLAGS=(--transparent --rgba)
+else
+    IN_PIXFMT="rgb24"
+    RENDER_ALPHA_FLAGS=()
+fi
 
 # Pre-decode any video clip layers into temp PNG frames (zero FFI in Blood)
 VIDEO_ARGS=()
@@ -287,10 +311,10 @@ fi
 
 if [[ "$CODEC" == "png_seq" ]]; then
     mkdir -p "$OUT"
-    ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${TEXT_ARGS[@]}" "${VIDEO_ARGS[@]}" | ffmpeg -y -loglevel error \
-        -f rawvideo -pix_fmt rgb24 -s "${WIDTH}x${HEIGHT}" -r "${FPS_NUM}/${FPS_DEN}" -i - \
+    ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${RENDER_ALPHA_FLAGS[@]}" "${TEXT_ARGS[@]}" "${VIDEO_ARGS[@]}" | ffmpeg -y -loglevel error \
+        -f rawvideo -pix_fmt "$IN_PIXFMT" -s "${WIDTH}x${HEIGHT}" -r "${FPS_NUM}/${FPS_DEN}" -i - \
         "${OUT}/frame_%05d.png"
-    echo "wrote PNG sequence $OUT/frame_*.png (${WIDTH}x${HEIGHT}, ${TOTAL} frames)"
+    echo "wrote PNG sequence $OUT/frame_*.png (${WIDTH}x${HEIGHT}, ${TOTAL} frames, transparent=${TRANSPARENT})"
     exit 0
 fi
 
@@ -305,24 +329,50 @@ fi
 V_ARGS=(-c:v libx264 -crf "$CRF" -movflags +faststart)
 A_ARGS=(-c:a aac -b:a 192k)
 case "$CODEC" in
-    h264) V_ARGS=(-c:v libx264 -crf "$CRF" -movflags +faststart) ;;
-    hevc|h265) V_ARGS=(-c:v libx265 -crf "$CRF" -tag:v hvc1 -movflags +faststart) ;;
-    vp9) V_ARGS=(-c:v libvpx-vp9 -crf "$CRF" -b:v 0); A_ARGS=(-c:a libopus -b:a 128k) ;;
-    prores) V_ARGS=(-c:v prores_ks -profile:v 3); VF="format=yuv422p10le"; A_ARGS=(-c:a pcm_s16le) ;;
+    h264)
+        V_ARGS=(-c:v libx264 -crf "$CRF" -movflags +faststart)
+        if [[ "$TRANSPARENT" == "1" ]]; then
+            echo "warning: codec 'h264' does not preserve alpha; use vp9 (.webm), prores (.mov), or png_seq" >&2
+        fi ;;
+    hevc|h265)
+        V_ARGS=(-c:v libx265 -crf "$CRF" -tag:v hvc1 -movflags +faststart)
+        if [[ "$TRANSPARENT" == "1" ]]; then
+            echo "warning: codec '$CODEC' does not preserve alpha; use vp9 (.webm), prores (.mov), or png_seq" >&2
+        fi ;;
+    vp9)
+        if [[ "$TRANSPARENT" == "1" ]]; then
+            V_ARGS=(-c:v libvpx-vp9 -crf "$CRF" -b:v 0 -pix_fmt yuva420p -auto-alt-ref 0)
+            VF="format=yuva420p"
+            if [[ "$BT709" == "1" ]]; then
+                VF="scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuva420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+            fi
+        else
+            V_ARGS=(-c:v libvpx-vp9 -crf "$CRF" -b:v 0)
+        fi
+        A_ARGS=(-c:a libopus -b:a 128k) ;;
+    prores)
+        if [[ "$TRANSPARENT" == "1" ]]; then
+            V_ARGS=(-c:v prores_ks -profile:v 4 -pix_fmt yuva444p10le)
+            VF="format=yuva444p10le"
+        else
+            V_ARGS=(-c:v prores_ks -profile:v 3)
+            VF="format=yuv422p10le"
+        fi
+        A_ARGS=(-c:a pcm_s16le) ;;
     *) echo "error: unsupported codec '$CODEC'" >&2; exit 1 ;;
 esac
 
 if [[ "$AUDIO_ENABLED" == "1" ]]; then
     TMP_WAV="$(mktemp "${OUT_DIR}/.mix.XXXXXX.wav")"
     ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" --audio "$TMP_WAV" >&2
-    ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${TEXT_ARGS[@]}" "${VIDEO_ARGS[@]}" | ffmpeg -y -loglevel error \
-        -f rawvideo -pix_fmt rgb24 -s "${WIDTH}x${HEIGHT}" -r "${FPS_NUM}/${FPS_DEN}" -i - \
+    ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${RENDER_ALPHA_FLAGS[@]}" "${TEXT_ARGS[@]}" "${VIDEO_ARGS[@]}" | ffmpeg -y -loglevel error \
+        -f rawvideo -pix_fmt "$IN_PIXFMT" -s "${WIDTH}x${HEIGHT}" -r "${FPS_NUM}/${FPS_DEN}" -i - \
         -i "$TMP_WAV" \
         -vf "$VF" "${CARGS[@]}" "${V_ARGS[@]}" "${A_ARGS[@]}" \
         -shortest "$OUT"
 else
-    ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${TEXT_ARGS[@]}" "${VIDEO_ARGS[@]}" | ffmpeg -y -loglevel error \
-        -f rawvideo -pix_fmt rgb24 -s "${WIDTH}x${HEIGHT}" -r "${FPS_NUM}/${FPS_DEN}" -i - \
+    ./engine-bin --config "$CFG" "${CLI_FLAGS[@]}" "${RENDER_ALPHA_FLAGS[@]}" "${TEXT_ARGS[@]}" "${VIDEO_ARGS[@]}" | ffmpeg -y -loglevel error \
+        -f rawvideo -pix_fmt "$IN_PIXFMT" -s "${WIDTH}x${HEIGHT}" -r "${FPS_NUM}/${FPS_DEN}" -i - \
         -vf "$VF" "${CARGS[@]}" "${V_ARGS[@]}" "$OUT"
 fi
 

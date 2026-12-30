@@ -268,8 +268,36 @@ pub fn eval_animation(reg: AnimRegistry, name: str, local_s: f64, dur_s: f64) ->
             let u = std.f64.clamp(local_s / std.f64.min(1.4, std.f64.max(dur_s * 0.5, 0.3)), 0.0, 1.0)
             AnimPose { dx: 0.0, dy: 0.0, scale: 1.0, angle_deg: 0.0, opacity: 1.0, reveal: u }
         }
+        "smooth" | "snappy" | "gentle" => {
+            let p = motion_preset_eval(name, local_s, dur_s)
+            let sc = std.f64.clamp(0.88 + 0.12 * p, 0.5, 1.35)
+            AnimPose { dx: 0.0, dy: (1.0 - p) * 24.0, scale: sc, angle_deg: 0.0, opacity: std.f64.clamp(local_s / 0.25, 0.0, 1.0), reveal: 1.0 }
+        }
         _ => identity_pose()
     }
+}
+
+/// Returns `true` for the four named spring motion presets (`"smooth"`, `"snappy"`, `"gentle"`, `"bounce"`).
+pub fn is_motion_preset(name: str) -> bool {
+    name == "smooth" || name == "snappy" || name == "gentle" || name == "bounce"
+}
+
+/// Returns `(mass, stiffness, damping)` spring parameters for a named motion preset.
+/// Defaults to `"smooth"` for unrecognized names.
+pub fn motion_preset_spring(name: str) -> (f64, f64, f64) {
+    match name {
+        "snappy" => (1.0, 320.0, 26.0)
+        "gentle" => (1.2, 85.0, 19.0)
+        "bounce" => (1.0, 280.0, 12.0)
+        _ => (1.0, 120.0, 22.0)
+    }
+}
+
+/// Evaluates a named spring motion preset (`"smooth"`, `"snappy"`, `"gentle"`, `"bounce"`) at `local_s`.
+pub fn motion_preset_eval(name: str, local_s: f64, dur_s: f64) -> f64 {
+    let (mass, stiff, damp) = motion_preset_spring(name)
+    let clamp_overshoot = name != "snappy" && name != "gentle" && name != "bounce"
+    spring_custom(local_s, mass, stiff, damp, clamp_overshoot, dur_s, false, 0.0)
 }
 
 /// Lists built-in, code-level, and JSON custom animation names.
@@ -282,6 +310,9 @@ pub fn list_animations(reg: AnimRegistry) -> Vec<str> {
         "fade (built-in)",
         "pop (built-in)",
         "bounce (built-in)",
+        "smooth (built-in)",
+        "snappy (built-in)",
+        "gentle (built-in)",
         "zoom_in (built-in)",
         "elastic_drop (built-in)",
         "float_wave (built-in)",

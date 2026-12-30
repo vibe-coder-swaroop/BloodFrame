@@ -51,7 +51,7 @@ pub fn mesh_from_tris(name: str, tris: Vec<LTri>) -> Mesh3 {
         nidx.push(ni)
         nidx.push(ni)
     }
-    Mesh3 { name, pos, nrm, pidx, nidx }
+    Mesh3 { name: name.clone(), pos, nrm, pidx, nidx }
 }
 
 /// UV sphere with smooth normals (each normal is its unit position).
@@ -85,7 +85,7 @@ pub fn mesh_sphere(name: str, rings: u64, segs: u64) -> Mesh3 {
         }
     }
     nidx = pidx.clone()
-    Mesh3 { name, pos, nrm, pidx, nidx }
+    Mesh3 { name: name.clone(), pos, nrm, pidx, nidx }
 }
 
 fn cube_tris() -> Vec<LTri> {
@@ -290,5 +290,5 @@ pub fn parse_obj(source: str, name: str) -> ObjLoad {
             }
         }
     }
-    ObjLoad { mesh: Mesh3 { name, pos, nrm, pidx, nidx }, errors }
+    ObjLoad { mesh: Mesh3 { name: name.clone(), pos, nrm, pidx, nidx }, errors }
 }

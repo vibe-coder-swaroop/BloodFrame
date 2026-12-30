@@ -1,0 +1,149 @@
+namespace engine
+
+/// Result returned by `--pick X,Y,FRAME` identifying the topmost layer affecting pixel `(x, y)`.
+@derive(std.Json)
+pub struct PickResult {
+    pub x: u64
+    pub y: u64
+    pub frame: u64
+    pub layer_index: i64
+    pub kind: str
+    pub title: str
+    pub shape: str
+    pub rgb_hex: str
+}
+
+priv fn read_canvas_rgba_at(c: Canvas, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let pi = y * c.width + x
+    let at = pi * 3
+    let px = c.pixels.view_of()
+    let a = if c.has_alpha { c.alpha.view_of()[pi] } else { 255u8 }
+    (px[at], px[at + 1], px[at + 2], a)
+}
+
+/// Renders `frame` layer-by-layer and returns the topmost active layer that modified pixel `(x, y)`.
+/// Returns `layer_index = -1, kind = "background"` when no layer touched `(x, y)`.
+pub fn pick_layer_at(
+    cfg: Config,
+    styles: StyleRegistry,
+    anims: AnimRegistry,
+    tb: timeline.Timebase,
+    assets: AssetStore,
+    sprites: TextSprites,
+    env: AudioEnvelope,
+    lotties: LottieStore,
+    caps: Vec<Caption>,
+    x: u64,
+    y: u64,
+    frame: u64,
+) -> PickResult fails { CliError } {
+    if x >= cfg.width || y >= cfg.height {
+        fail CliError { msg: "--pick coordinates (${x},${y}) out of bounds for ${cfg.width}x${cfg.height}" }
+    }
+    let total = total_frames(cfg)
+    if frame >= total {
+        fail CliError { msg: "--pick frame ${frame} out of range (0..${total})" }
+    }
+
+    let c = if cfg.transparent { canvas_new_rgba(cfg.width, cfg.height) } else { canvas_new(cfg.width, cfg.height) }
+    let theme = cfg_theme(cfg, styles)
+    if cfg.transparent {
+        canvas_clear_transparent(mut c)
+    } else {
+        fill_gradient(mut c, cfg_bg_top(cfg, styles), cfg_bg_bottom(cfg, styles), false)
+        let grid = cfg_grid_mode(cfg, styles)
+        if !grid.is_empty() && grid != "none" {
+            apply_grid_overlay(mut c, grid, cfg_text_color(cfg, styles), cfg_accent(cfg, styles), theme.is_light)
+        }
+    }
+
+    let t_ns = tb.frame_to_ns(frame)
+    let cam = sample_camera(cfg, tb, t_ns)
+    let frame_ix = tb.ns_to_frame(t_ns)
+
+    // Stable z_index sort matching render_scene_at_ns.
+    let order: Vec<u64> = []
+    for k in 0..cfg.layers.len() { order.push(k) }
+    let oi: u64 = 1
+    while oi < order.len() {
+        let cur = order[oi]
+        let cur_z = cfg.layers[cur].z_index
+        let j = oi
+        while j > 0 && cfg.layers[order[j - 1]].z_index > cur_z {
+            order[j] = order[j - 1]
+            j = j - 1
+        }
+        order[j] = cur
+        oi = oi + 1
+    }
+
+    let (r0, g0, b0, a0) = read_canvas_rgba_at(c, x, y)
+    let picked_ix: i64 = -1
+    let picked_kind = "background"
+    let picked_title = ""
+    let picked_shape = ""
+
+    for oi2 in 0..order.len() {
+        let i = order[oi2]
+        let layer = cfg.layers[i]
+        if layer.hidden {
+            continue
+        }
+        let start_ns = tb.frame_to_ns(layer.from)
+        let end_ns = tb.frame_to_ns(layer.from + layer.duration)
+        if t_ns >= start_ns && t_ns < end_ns {
+            let raw_dur = end_ns - start_ns
+            let eff_local = remap_layer_time_ns(cfg, styles, layer, tb, t_ns - start_ns, raw_dur)
+            draw_layer(cfg, styles, anims, tb, layer, i, cam, assets, sprites, env, frame_ix, lotties, eff_local, raw_dur, mut c)
+            let (r1, g1, b1, a1) = read_canvas_rgba_at(c, x, y)
+            if r1 != r0 || g1 != g0 || b1 != b0 || a1 != a0 {
+                picked_ix = i.to_i64()
+                picked_kind = layer.kind.clone()
+                picked_title = layer.title.clone()
+                picked_shape = layer.shape.clone()
+                r0 = r1
+                g0 = g1
+                b0 = b1
+                a0 = a1
+            }
+        }
+    }
+
+    if cfg.captions_burn_in && caps.len() > 0 {
+        let t_ms = t_ns / timeline.NS_PER_MS
+        match active_caption(caps, t_ms) {
+            .Some(ci) => {
+                draw_caption(mut c, caps[ci], ci, sprites, styles, anims, cfg, t_ms)
+                let (r1, g1, b1, a1) = read_canvas_rgba_at(c, x, y)
+                if r1 != r0 || g1 != g0 || b1 != b0 || a1 != a0 {
+                    picked_ix = -2
+                    picked_kind = "caption"
+                    picked_title = caps[ci].text.clone()
+                    picked_shape = ""
+                    r0 = r1
+                    g0 = g1
+                    b0 = b1
+                    a0 = a1
+                }
+            }
+            .None => {}
+        }
+    }
+
+    PickResult {
+        x,
+        y,
+        frame,
+        layer_index: picked_ix,
+        kind: picked_kind,
+        title: picked_title,
+        shape: picked_shape,
+        rgb_hex: rgb_to_hex(Rgb { r: r0, g: g0, b: b0 }),
+    }
+}
+
+/// Serializes a `PickResult` as pretty JSON.
+pub fn format_pick_json(r: PickResult) -> str {
+    let raw = std.json.encode_pretty(r)
+    "${raw}\n"
+}

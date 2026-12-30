@@ -275,11 +275,11 @@ pub fn xf_dir(xf: Xf, n: V3) -> V3 {
 
 pub fn clip_new(name: str, looped: bool) -> Clip3 {
     let keys: Vec<Key3> = []
-    Clip3 { name, keys, looped, smooth: true }
+    Clip3 { name: name.clone(), keys, looped, smooth: true }
 }
 
 /// Appends a keyframe. Keys must be added in increasing time order.
-pub fn clip_key(mut clip: Clip3, t: f64, pos: V3, rot: V3, scale: f64) -> Clip3 {
+pub fn clip_key(move clip: Clip3, t: f64, pos: V3, rot: V3, scale: f64) -> Clip3 {
     clip.keys.push(Key3 { t, pos, rot, scale })
     clip
 }
@@ -297,7 +297,7 @@ pub fn clip_sample(clip: Clip3, t_s: f64) -> Pose3 {
     }
     let first = clip.keys[0]
     let last = clip.keys[n - 1]
-    let mut t = t_s
+    let t = t_s
     if clip.looped && last.t > 0.0 {
         t = t_s - std.f64.floor(t_s / last.t) * last.t
     }
@@ -347,10 +347,10 @@ pub struct Clip3Def {
 
 /// Converts a decoded JSON clip definition into a sampled `Clip3`.
 pub fn clip_from_def(def: Clip3Def) -> Clip3 {
-    let clip = Clip3 { name: def.name, keys: [], looped: def.looped, smooth: def.smooth }
+    let clip = Clip3 { name: def.name.clone(), keys: [], looped: def.looped, smooth: def.smooth }
     for i in 0..def.keys.len() {
         let k = def.keys[i]
-        clip = clip_key(clip, k.t, sc_v3(k.x, k.y, k.z), sc_v3(k.rx, k.ry, k.rz), k.scale)
+        clip = clip_key(move clip, k.t, sc_v3(k.x, k.y, k.z), sc_v3(k.rx, k.ry, k.rz), k.scale)
     }
     clip
 }
@@ -361,22 +361,22 @@ pub fn clip_library(name: str) -> Clip3 {
         "bounce" => {
             // Squash on contact, stretch on the rise, loops every 1.2 s.
             let c = clip_new("bounce", true)
-            let c = clip_key(c, 0.0, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
-            let c = clip_key(c, 0.6, sc_v3(0.0, -1.6, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
-            let c = clip_key(c, 1.2, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
+            let c = clip_key(move c, 0.0, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
+            let c = clip_key(move c, 0.6, sc_v3(0.0, -1.6, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
+            let c = clip_key(move c, 1.2, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
             c
         }
         "spin" => {
             let c = clip_new("spin", true)
-            let c = clip_key(c, 0.0, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
-            let c = clip_key(c, 2.0, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 360.0, 0.0), 1.0)
+            let c = clip_key(move c, 0.0, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
+            let c = clip_key(move c, 2.0, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 360.0, 0.0), 1.0)
             c
         }
         "tumble" => {
             let c = clip_new("tumble", true)
-            let c = clip_key(c, 0.0, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
-            let c = clip_key(c, 1.5, sc_v3(0.0, -0.4, 0.0), sc_v3(180.0, 90.0, 0.0), 0.8)
-            let c = clip_key(c, 3.0, sc_v3(0.0, 0.0, 0.0), sc_v3(360.0, 180.0, 0.0), 1.0)
+            let c = clip_key(move c, 0.0, sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 0.0, 0.0), 1.0)
+            let c = clip_key(move c, 1.5, sc_v3(0.0, -0.4, 0.0), sc_v3(180.0, 90.0, 0.0), 0.8)
+            let c = clip_key(move c, 3.0, sc_v3(0.0, 0.0, 0.0), sc_v3(360.0, 180.0, 0.0), 1.0)
             c
         }
         _ => clip_new("none", false),
@@ -414,7 +414,7 @@ pub fn resolve_mesh(scene: Scene3, shape: str) -> Mesh3 {
     if shape.starts_with("obj:") {
         let k = find_mesh(scene, shape.replace("obj:", "").trim())
         if k >= 0 {
-            return scene.meshes[k.to_u64()]
+            return scene.meshes[k.to_u64()].clone()
         }
     }
     builtin_mesh(shape)
@@ -493,7 +493,7 @@ fn shadow_at(sm: ShadowMap, pw: V3) -> f64 {
             let y = std.num.min(std.num.max(cyi + dy.to_i64() - 1, 0), nn - 1)
             let occ = sm.depth[(y * nn + x).to_u64()]
             if occ + sm.bias >= q.z {
-                lit = lit + 1.0
+                lit = lit + 1.0f64
             }
         }
     }
@@ -859,5 +859,10 @@ pub fn build_lit_scene(name: str) -> Scene3 {
 pub fn draw_lit_scene(mut c: Canvas, name: str, local_s: f64, dur_s: f64) {
     let _len = dur_s
     let scene = build_lit_scene(name)
+    // The presets are framed for a 320x220 view: fit that view to the real canvas.
+    let fit = std.f64.min(c.width.to_f64() / 320.0, c.height.to_f64() / 220.0)
+    scene.cam.focal = scene.cam.focal * fit
+    scene.cam.cx = c.width.to_f64() / 2.0
+    scene.cam.cy = c.height.to_f64() / 2.0
     render_scene3(mut c, scene, local_s)
 }
