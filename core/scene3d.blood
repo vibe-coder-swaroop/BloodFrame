@@ -594,6 +594,15 @@ fn s3_smooth(e0: f64, e1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Keeps values up to 0.75 as they are and eases brighter ones towards 1.0, so highlights keep detail.
+pub fn soft_clip(v: f64) -> f64 {
+    if v <= 0.75 {
+        return std.f64.max(v, 0.0)
+    }
+    let over = v - 0.75
+    0.75 + 0.25 * over / (over + 0.25)
+}
+
 /// Direct light at view-space point `p` (world point `pw`) with view-space normal `n`.
 /// The first directional light is multiplied by its shadow factor. Returns (diffuse RGB, specular RGB).
 fn shade_point(lights: Vec<Light3>, cam: Cam3, p: V3, n: V3, eye: V3, shininess: f64, sm: ShadowMap, pw: V3) -> (V3, V3) {
@@ -708,9 +717,9 @@ fn s3_raster_z(mut c: Canvas, mut zb: Vec<f64>, t: ZTri, transparent: bool, ligh
             let pw = sc_scale(sc_add(sc_add(sc_scale(t.wa, wa * t.az), sc_scale(t.wb, wb * t.bz)), sc_scale(t.wc, wc * t.cz)), inv_z)
             let nv = sc_norm(sc_add(sc_add(sc_scale(t.na, wa * t.az), sc_scale(t.nb, wb * t.bz)), sc_scale(t.nc, wc * t.cz)))
             let (dif, spe) = shade_point(lights, cam, pv, nv, eye, t.shininess, sm, pw)
-            let r = std.f64.clamp(t.albedo.x * dif.x + spe.x * t.specular, 0.0, 1.0) * 255.0
-            let g = std.f64.clamp(t.albedo.y * dif.y + spe.y * t.specular, 0.0, 1.0) * 255.0
-            let b = std.f64.clamp(t.albedo.z * dif.z + spe.z * t.specular, 0.0, 1.0) * 255.0
+            let r = soft_clip(t.albedo.x * dif.x + spe.x * t.specular) * 255.0
+            let g = soft_clip(t.albedo.y * dif.y + spe.y * t.specular) * 255.0
+            let b = soft_clip(t.albedo.z * dif.z + spe.z * t.specular) * 255.0
             let at = pix * 3
             if transparent {
                 let inv_a = 1.0 - al
@@ -837,15 +846,15 @@ pub fn build_lit_scene(name: str) -> Scene3 {
     let cam = Cam3 { dist: 7.0, focal: 150.0, yaw_deg: -18.0, pitch_deg: 12.0, cx: 160.0, cy: 110.0 }
     let lights: Vec<Light3> = []
     lights.push(Light3 { kind: "ambient", pos: sc_v3(0.0, 0.0, 0.0), dir: sc_v3(0.0, 0.0, 1.0), r: 0.9, g: 0.95, b: 1.0, intensity: 0.18, range: 0.0, cone_deg: 0.0 })
-    lights.push(Light3 { kind: "directional", pos: sc_v3(0.0, 0.0, 0.0), dir: sc_v3(-0.45, 0.8, 0.5), r: 1.0, g: 0.86, b: 0.7, intensity: 0.85, range: 0.0, cone_deg: 0.0 })
+    lights.push(Light3 { kind: "directional", pos: sc_v3(0.0, 0.0, 0.0), dir: sc_v3(-0.45, 0.8, 0.5), r: 1.0, g: 0.86, b: 0.7, intensity: 0.65, range: 0.0, cone_deg: 0.0 })
     let objects: Vec<Object3> = []
     objects.push(Object3 { name: "floor", shape: "plane", clip: "", parent: "", base: Pose3 { pos: sc_v3(0.0, 1.2, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 1.6 }, r: 0.55, g: 0.6, b: 0.7, specular: 0.05, shininess: 8.0, opacity: 1.0 })
     if name == "studio_orbit" {
-        lights.push(Light3 { kind: "point", pos: sc_v3(2.5, -1.5, -1.0), dir: sc_v3(0.0, 0.0, 0.0), r: 0.3, g: 0.6, b: 1.0, intensity: 6.0, range: 9.0, cone_deg: 0.0 })
+        lights.push(Light3 { kind: "point", pos: sc_v3(2.5, -1.5, -1.0), dir: sc_v3(0.0, 0.0, 0.0), r: 0.3, g: 0.6, b: 1.0, intensity: 4.0, range: 9.0, cone_deg: 0.0 })
         objects.push(Object3 { name: "hub", shape: "cube", clip: "spin", parent: "", base: Pose3 { pos: sc_v3(0.0, 0.0, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 0.9 }, r: 0.85, g: 0.3, b: 0.25, specular: 0.5, shininess: 40.0, opacity: 1.0 })
         objects.push(Object3 { name: "moon", shape: "sphere", clip: "bounce", parent: "hub", base: Pose3 { pos: sc_v3(2.2, 0.0, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 0.5 }, r: 0.9, g: 0.9, b: 0.95, specular: 0.9, shininess: 60.0, opacity: 1.0 })
     } else {
-        lights.push(Light3 { kind: "spot", pos: sc_v3(0.0, -3.0, -2.0), dir: sc_v3(0.0, 1.0, 0.6), r: 1.0, g: 0.98, b: 0.95, intensity: 9.0, range: 12.0, cone_deg: 28.0 })
+        lights.push(Light3 { kind: "spot", pos: sc_v3(0.0, -3.0, -2.0), dir: sc_v3(0.0, 1.0, 0.6), r: 1.0, g: 0.98, b: 0.95, intensity: 4.5, range: 12.0, cone_deg: 28.0 })
         lights.push(Light3 { kind: "point", pos: sc_v3(-2.5, -0.5, 1.5), dir: sc_v3(0.0, 0.0, 0.0), r: 0.4, g: 0.8, b: 1.0, intensity: 4.0, range: 8.0, cone_deg: 0.0 })
         objects.push(Object3 { name: "ball", shape: "sphere", clip: "bounce", parent: "", base: Pose3 { pos: sc_v3(0.0, 0.2, 0.0), rot: sc_v3(0.0, 0.0, 0.0), scale: 1.0 }, r: 0.95, g: 0.55, b: 0.2, specular: 0.7, shininess: 48.0, opacity: 1.0 })
         objects.push(Object3 { name: "gem", shape: "octahedron", clip: "tumble", parent: "", base: Pose3 { pos: sc_v3(1.8, -0.4, 0.8), rot: sc_v3(0.0, 0.0, 0.0), scale: 0.6 }, r: 0.3, g: 0.9, b: 0.7, specular: 1.0, shininess: 90.0, opacity: 1.0 })
