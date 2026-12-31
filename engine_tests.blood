@@ -1303,3 +1303,13 @@ test "3D JSON models: builds valid specs and skips unusable ones" {
     assert scene.meshes.len() == 1
     assert mesh_tri_count(scene.meshes[0]) == 8
 }
+
+test "3D JSON models: bad specs get a clear message, also when nested" {
+    let one: Vec<Point2> = [Point2 { x: 0.0, y: 0.0 }]
+    let typo = Layer { kind: "lit_scene_3d", models: [ModelSpec { tool: "lath" }] }
+    assert check_models([typo]) == "models[0]: tool must be 'lathe' or 'extrude', got 'lath'"
+    let short = Layer { kind: "lit_scene_3d", models: [ModelSpec { tool: "lathe", profile: one.clone() }] }
+    let group = Layer { kind: "group", children: [short] }
+    assert check_models([group]) == "models[0]: lathe needs 2 to 128 profile points, got 1"
+    assert check_models([Layer { kind: "rect" }]) == ""
+}
