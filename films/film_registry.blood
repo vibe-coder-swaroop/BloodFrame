@@ -46,6 +46,12 @@ pub fn build_model_scene(models: Vec<ModelSpec>) -> Scene3 {
             meshes.push(mesh_lathe(name, outline, std.num.min(spec.segments, 96)))
         } else if spec.tool == "extrude" && outline.len() >= 3 {
             meshes.push(mesh_extrude(name, outline, spec.depth))
+        } else if spec.tool == "sweep" && spec.path.len() >= 2 {
+            let path: Vec<V3> = []
+            for k in 0..std.num.min(spec.path.len(), 128) {
+                path.push(sc_v3(spec.path[k].x, spec.path[k].y, spec.path[k].z))
+            }
+            meshes.push(mesh_sweep(name, path, spec.radius, std.num.min(spec.segments, 96)))
         } else {
             continue
         }

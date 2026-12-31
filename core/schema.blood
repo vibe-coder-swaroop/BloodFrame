@@ -106,11 +106,21 @@ pub struct Point2 {
     pub y: f64
 }
 
+/// One point of a sweep path.
+@derive(std.Json)
+pub struct Point3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64 = 0.0
+}
+
 /// A shape described in JSON for a `lit_scene_3d` layer.
 @derive(std.Json)
 pub struct ModelSpec {
     pub tool: str
     pub profile: Vec<Point2> = []
+    pub path: Vec<Point3> = []
+    pub radius: f64 = 0.15
     pub segments: u64 = 24
     pub depth: f64 = 0.35
     pub x: f64 = 0.0
@@ -404,13 +414,17 @@ pub fn check_models(layers: [Layer]) -> str {
         }
         for m in 0..count {
             let spec = layers[i].models[m].clone()
-            let points = spec.profile.len()
-            if spec.tool != "lathe" && spec.tool != "extrude" {
-                return "models[${m}]: tool must be 'lathe' or 'extrude', got '${spec.tool}'"
+            if spec.tool != "lathe" && spec.tool != "extrude" && spec.tool != "sweep" {
+                return "models[${m}]: tool must be 'lathe', 'extrude' or 'sweep', got '${spec.tool}'"
             }
-            let least = if spec.tool == "lathe" { 2 } else { 3 }
+            let points = if spec.tool == "sweep" { spec.path.len() } else { spec.profile.len() }
+            let what = if spec.tool == "sweep" { "path" } else { "profile" }
+            let least = if spec.tool == "extrude" { 3 } else { 2 }
             if points < least || points > 128 {
-                return "models[${m}]: ${spec.tool} needs ${least} to 128 profile points, got ${points}"
+                return "models[${m}]: ${spec.tool} needs ${least} to 128 ${what} points, got ${points}"
+            }
+            if spec.radius <= 0.0 {
+                return "models[${m}]: radius must be above 0"
             }
             if spec.segments < 3 || spec.segments > 96 {
                 return "models[${m}]: segments must be between 3 and 96"

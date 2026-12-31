@@ -10,6 +10,8 @@ pub struct Mesh3 {
     pub nrm: Vec<V3>
     pub pidx: Vec<u64>
     pub nidx: Vec<u64>
+    /// True when every face is listed counter-clockwise seen from outside.
+    pub wound: bool = false
 }
 
 /// OBJ import result. `errors` counts lines or faces that were skipped as malformed.
@@ -293,14 +295,23 @@ pub fn parse_obj(source: str, name: str) -> ObjLoad {
     ObjLoad { mesh: Mesh3 { name: name.clone(), pos, nrm, pidx, nidx }, errors }
 }
 
+/// Marks a generated mesh so the renderer culls by winding instead of guessing from its centre.
+fn wound_mesh(name: str, tris: Vec<LTri>) -> Mesh3 {
+    let mesh = mesh_from_tris(name, tris)
+    mesh.wound = true
+    mesh
+}
+
 /// Spins a profile around the Y axis. Each profile point is (x = radius, y = height); z is ignored.
 /// List points with y increasing. Start and end at radius 0 to get a closed solid.
 pub fn mesh_lathe(name: str, profile: Vec<V3>, segs: u64) -> Mesh3 {
     let tris: Vec<LTri> = []
     let n = std.num.max(segs, 3)
+    // Faces point outwards when y increases along the profile, so read it backwards if needed.
+    let flip = profile.len() > 1 && profile[profile.len() - 1].y < profile[0].y
     for i in 1..profile.len() {
-        let hi = profile[i - 1]
-        let lo = profile[i]
+        let hi = if flip { profile[profile.len() - i] } else { profile[i - 1] }
+        let lo = if flip { profile[profile.len() - 1 - i] } else { profile[i] }
         for s in 0..n {
             let a = lathe_point(hi, s, n)
             let b = lathe_point(lo, s, n)
@@ -315,7 +326,7 @@ pub fn mesh_lathe(name: str, profile: Vec<V3>, segs: u64) -> Mesh3 {
             }
         }
     }
-    mesh_from_tris(name, tris)
+    wound_mesh(name, tris)
 }
 
 fn lathe_point(p: V3, s: u64, segs: u64) -> V3 {
@@ -343,8 +354,8 @@ pub fn mesh_extrude(name: str, outline: Vec<V3>, depth: f64) -> Mesh3 {
         let p = if area >= 0.0 { outline[i] } else { outline[count - 1 - i] }
         left.push(p)
     }
-    let back = -depth / 2.0
-    let front = depth / 2.0
+    let back = -std.f64.abs(depth) / 2.0
+    let front = std.f64.abs(depth) / 2.0
     for i in 0..count {
         let p = left[i]
         let q = left[(i + 1) % count]
@@ -368,7 +379,7 @@ pub fn mesh_extrude(name: str, outline: Vec<V3>, depth: f64) -> Mesh3 {
         }
         left = rest
     }
-    mesh_from_tris(name, tris)
+    wound_mesh(name, tris)
 }
 
 fn turn2(a: V3, b: V3, c: V3) -> f64 {
@@ -399,4 +410,58 @@ fn find_ear(poly: Vec<V3>) -> u64 {
         }
     }
     0
+}
+
+/// Runs a round tube of the given radius along a path, closed at both ends.
+/// The ring is carried from point to point so the tube does not twist. Very sharp
+/// bends pinch the tube, and a path that doubles back will cross itself.
+pub fn mesh_sweep(name: str, path: Vec<V3>, radius: f64, sides: u64) -> Mesh3 {
+    let tris: Vec<LTri> = []
+    let pts: Vec<V3> = []
+    for i in 0..path.len() {
+        if pts.len() == 0 || sc_len(sc_sub(path[i], pts[pts.len() - 1])) > 0.000001 {
+            pts.push(path[i])
+        }
+    }
+    let count = pts.len()
+    if count < 2 {
+        return mesh_from_tris(name, tris)
+    }
+    let n = std.num.max(sides, 3)
+    let normal = sc_v3(0.0, 0.0, 0.0)
+    let prev: Vec<V3> = []
+    for i in 0..count {
+        let before = if i > 0 { sc_norm(sc_sub(pts[i], pts[i - 1])) } else { sc_norm(sc_sub(pts[1], pts[0])) }
+        let after = if i + 1 < count { sc_norm(sc_sub(pts[i + 1], pts[i])) } else { before }
+        let sum = sc_add(before, after)
+        let dir = if sc_len(sum) > 0.000001 { sc_norm(sum) } else { after }
+        // Remove the part of the last ring's axis that now points along the path.
+        let flat = sc_sub(normal, sc_scale(dir, sc_dot(normal, dir)))
+        if sc_len(flat) < 0.000001 {
+            let helper = if std.f64.abs(dir.y) < 0.9 { sc_v3(0.0, 1.0, 0.0) } else { sc_v3(1.0, 0.0, 0.0) }
+            flat = sc_cross(helper, dir)
+        }
+        normal = sc_norm(flat)
+        let side = sc_cross(dir, normal)
+        let ring: Vec<V3> = []
+        for s in 0..n {
+            let angle = 2.0 * std.f64.PI * s.to_f64() / n.to_f64()
+            let offset = sc_add(sc_scale(normal, std.f64.cos(angle)), sc_scale(side, std.f64.sin(angle)))
+            ring.push(sc_add(pts[i], sc_scale(offset, radius)))
+        }
+        for s in 0..n {
+            let t = (s + 1) % n
+            if i == 0 {
+                tris.push(mesh_tri(pts[0], ring[t], ring[s]))
+            } else {
+                tris.push(mesh_tri(prev[s], ring[t], ring[s]))
+                tris.push(mesh_tri(prev[s], prev[t], ring[t]))
+            }
+            if i + 1 == count {
+                tris.push(mesh_tri(pts[i], ring[s], ring[t]))
+            }
+        }
+        prev = ring
+    }
+    wound_mesh(name, tris)
 }
