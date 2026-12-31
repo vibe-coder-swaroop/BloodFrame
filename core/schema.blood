@@ -392,7 +392,46 @@ pub fn config_timebase(cfg: Config) -> timeline.Timebase fails { timeline.Error 
 }
 
 /// Validates config bounds before rendering starts. Returns an error message or `""` when valid.
+/// Returns why a `models` entry cannot be built, or "" when every model in the layers is usable.
+pub fn check_models(layers: [Layer]) -> str {
+    for i in 0..layers.len() {
+        let count = layers[i].models.len()
+        if count > 0 && layers[i].kind != "lit_scene_3d" {
+            return "models only work on a lit_scene_3d layer, not '${layers[i].kind}'"
+        }
+        if count > 16 {
+            return "a layer can have at most 16 models, got ${count}"
+        }
+        for m in 0..count {
+            let spec = layers[i].models[m].clone()
+            let points = spec.profile.len()
+            if spec.tool != "lathe" && spec.tool != "extrude" {
+                return "models[${m}]: tool must be 'lathe' or 'extrude', got '${spec.tool}'"
+            }
+            let least = if spec.tool == "lathe" { 2 } else { 3 }
+            if points < least || points > 128 {
+                return "models[${m}]: ${spec.tool} needs ${least} to 128 profile points, got ${points}"
+            }
+            if spec.segments < 3 || spec.segments > 96 {
+                return "models[${m}]: segments must be between 3 and 96"
+            }
+            if spec.scale <= 0.0 {
+                return "models[${m}]: scale must be above 0"
+            }
+        }
+        let nested = check_models(layers[i].children.view_of())
+        if !nested.is_empty() {
+            return nested
+        }
+    }
+    ""
+}
+
 pub fn validate_config(cfg: Config) -> str {
+    let model_err = check_models(cfg.layers.view_of())
+    if !model_err.is_empty() {
+        return model_err
+    }
     if cfg.width < 16 || cfg.width > 4096 {
         return "width must be between 16 and 4096"
     }

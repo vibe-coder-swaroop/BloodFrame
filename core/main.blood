@@ -812,6 +812,7 @@ pub fn main() fails {
                 std.sys.Process.exit(2u8)
                 return
             }
+            std.sys.Stdio.eprintln("error: invalid config: ${err}")
             fail CliError { msg: "invalid config: ${err}" }
         }
         if !resolution_spec.is_empty() {

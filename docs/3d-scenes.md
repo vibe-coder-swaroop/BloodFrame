@@ -140,5 +140,5 @@ Give a `lit_scene_3d` layer a `models` list (see `examples/models_3d.json`).
 - `tool`: `lathe` or `extrude`. `profile`: points with `x` and `y` (y points down).
 - Optional: `x`, `y`, `z`, `scale`, `spin`, `red`, `green`, `blue` (0 to 1), `depth` (extrude), `segments` (lathe).
 
-A model with an unknown tool or too few points is skipped without an error.
+A model with an unknown tool, too few points or another bad value stops the render with a message.
 Limits: 16 models, 128 points each, 96 segments.
