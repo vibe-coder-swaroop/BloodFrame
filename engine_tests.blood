@@ -1297,7 +1297,7 @@ test "3D lathe builds a closed cylinder with outward faces" {
 test "3D JSON models: builds valid specs and skips unusable ones" {
     let tri: Vec<Point2> = [Point2 { x: 0.0, y: 0.0 }, Point2 { x: 1.0, y: 0.0 }, Point2 { x: 0.0, y: 1.0 }]
     let good = ModelSpec { tool: "extrude", profile: tri.clone() }
-    let bad = ModelSpec { tool: "sweep", profile: tri.clone() }
+    let bad = ModelSpec { tool: "swep", profile: tri.clone() }
     let scene = build_model_scene([good, bad])
     assert scene.objects.len() == 2
     assert scene.meshes.len() == 1
@@ -1307,9 +1307,24 @@ test "3D JSON models: builds valid specs and skips unusable ones" {
 test "3D JSON models: bad specs get a clear message, also when nested" {
     let one: Vec<Point2> = [Point2 { x: 0.0, y: 0.0 }]
     let typo = Layer { kind: "lit_scene_3d", models: [ModelSpec { tool: "lath" }] }
-    assert check_models([typo]) == "models[0]: tool must be 'lathe' or 'extrude', got 'lath'"
+    assert check_models([typo]) == "models[0]: tool must be 'lathe', 'extrude' or 'sweep', got 'lath'"
     let short = Layer { kind: "lit_scene_3d", models: [ModelSpec { tool: "lathe", profile: one.clone() }] }
     let group = Layer { kind: "group", children: [short] }
     assert check_models([group]) == "models[0]: lathe needs 2 to 128 profile points, got 1"
     assert check_models([Layer { kind: "rect" }]) == ""
+}
+
+test "3D sweep: closed tube with outward faces, also when pointing straight up" {
+    let flat: Vec<V3> = [sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 0.0, 1.0), sc_v3(0.0, 0.0, 3.0)]
+    let up: Vec<V3> = [sc_v3(0.0, 0.0, 0.0), sc_v3(0.0, 3.0, 0.0)]
+    let want = 3.0 * std.f64.sin(std.f64.PI / 3.0) * 0.25 * 3.0
+    assert std.f64.abs(mesh_volume(mesh_sweep("a", flat, 0.5, 6)) - want) < 0.000001
+    assert std.f64.abs(mesh_volume(mesh_sweep("b", up, 0.5, 6)) - want) < 0.000001
+}
+
+test "3D generated meshes are marked wound and a reversed lathe profile still faces out" {
+    let p: Vec<V3> = [sc_v3(0.0, 2.0, 0.0), sc_v3(1.0, 2.0, 0.0), sc_v3(1.0, 0.0, 0.0), sc_v3(0.0, 0.0, 0.0)]
+    let m = mesh_lathe("can", p, 6)
+    assert m.wound
+    assert mesh_volume(m) > 0.0
 }

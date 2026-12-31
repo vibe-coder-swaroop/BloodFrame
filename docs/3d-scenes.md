@@ -138,6 +138,7 @@ The `studio_model` preset shows both. These are Blood functions, not JSON settin
 Give a `lit_scene_3d` layer a `models` list (see `examples/models_3d.json`).
 
 - `tool`: `lathe` or `extrude`. `profile`: points with `x` and `y` (y points down).
+- `tool`: `sweep` makes a round tube. `path`: points with `x`, `y`, `z`. Optional `radius` (default 0.15); `segments` sets its sides.
 - Optional: `x`, `y`, `z`, `scale`, `spin`, `red`, `green`, `blue` (0 to 1), `depth` (extrude), `segments` (lathe).
 
 A model with an unknown tool, too few points or another bad value stops the render with a message.

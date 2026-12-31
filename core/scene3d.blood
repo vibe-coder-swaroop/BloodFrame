@@ -783,7 +783,8 @@ pub fn render_scene3(mut c: Canvas, scene: Scene3, t_s: f64) {
                     }
                 } else {
                     // Outward = away from the object origin; then cull faces turned from the eye.
-                    if sc_dot(fnrm, sc_sub(centre, ctr)) < 0.0 {
+                    // Generated meshes already point outwards; guessing breaks curved shapes.
+                    if !mesh.wound && sc_dot(fnrm, sc_sub(centre, ctr)) < 0.0 {
                         fnrm = sc_scale(fnrm, -1.0)
                     }
                     if sc_dot(fnrm, sc_sub(eye, centre)) <= 0.0 {
